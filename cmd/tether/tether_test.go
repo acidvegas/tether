@@ -1,0 +1,633 @@
+// tether - Developed by acidvegas in Go (https://github.com/acidvegas)
+// cmd/tether/tether_test.go
+
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestSlugAndNames(t *testing.T) {
+	cases := map[string]string{
+		"/home/u/dev/local-ai/tether":   "tether",
+		"/home/u/My Project.v2":         "my-project-v2",
+		"/":                             "root",
+		"/home/u/日本":                    "root",
+		"/x/" + strings.Repeat("a", 50): strings.Repeat("a", 32),
+	}
+	for in, want := range cases {
+		if got := slug(in); got != want {
+			t.Errorf("slug(%q) = %q, want %q", in, got, want)
+		}
+		if name := "claude-" + slug(in) + "-1"; !validName(name) {
+			t.Errorf("validName(%q) = false", name)
+		}
+	}
+	for _, bad := range []string{"", "claude-x", "foo-tether-1", "claude-tether-1;rm", "claude-../x-1", "claude-a:b-1", "claude-tether-1\n"} {
+		if validName(bad) {
+			t.Errorf("validName(%q) = true", bad)
+		}
+	}
+}
+
+func TestClaudeArgv(t *testing.T) {
+	got := strings.Join(claudeArgv("claude", "--resume", "x"), " ")
+	if got != "claude --settings "+claudeSettings+" --resume x" {
+		t.Errorf("claudeArgv = %q", got)
+	}
+	for _, own := range [][]string{{"--settings", "f.json"}, {"--settings=f.json"}} {
+		if got := claudeArgv("claude", own...); strings.Contains(strings.Join(got, " "), claudeSettings) {
+			t.Errorf("claudeArgv(%v) overrode the caller's settings: %v", own, got)
+		}
+	}
+}
+
+func TestResumeArgs(t *testing.T) {
+	id := "0123abcd-0000-4000-8000-000000000001"
+	cases := []struct {
+		args       []string
+		id         string
+		bare, cont bool
+	}{
+		{[]string{"--dangerously-skip-permissions"}, "", false, false},
+		{[]string{"--resume"}, "", true, false},
+		{[]string{"-r", id}, id, false, false},
+		{[]string{"--resume=" + id}, id, false, false},
+		{[]string{"--resume", "my search"}, "", true, false},
+		{[]string{"-c"}, "", false, true},
+	}
+	for _, c := range cases {
+		gotID, bare, cont := resumeArgs(c.args)
+		if gotID != c.id || bare != c.bare || cont != c.cont {
+			t.Errorf("resumeArgs(%v) = %q %v %v", c.args, gotID, bare, cont)
+		}
+	}
+}
+
+func TestNewestTranscriptID(t *testing.T) {
+	t.Setenv("TETHER_PROJECTS_DIR", t.TempDir())
+	dir := filepath.Join(projectsDir(), "-home-u-dev-my-app-v2")
+	os.MkdirAll(dir, 0o700)
+	old := filepath.Join(dir, "0123abcd-0000-4000-8000-000000000001.jsonl")
+	newer := filepath.Join(dir, "0123abcd-0000-4000-8000-000000000002.jsonl")
+	os.WriteFile(old, nil, 0o600)
+	os.WriteFile(newer, nil, 0o600)
+	os.Chtimes(old, time.Now().Add(-time.Hour), time.Now().Add(-time.Hour))
+	if got := newestTranscriptID("/home/u/dev/my.app_v2"); got != "0123abcd-0000-4000-8000-000000000002" {
+		t.Errorf("newestTranscriptID = %q", got)
+	}
+}
+
+func TestWaitingText(t *testing.T) {
+	in := `{"questions":[{"question":"Pick a color","options":[{"label":"Red"},{"label":"Blue"}]},{"question":"Pets?","options":[{"label":"Cat"}]}]}`
+	if got := waitingText("AskUserQuestion", json.RawMessage(in), ""); got != "Pick a color\nRed · Blue\n(+1 more)" {
+		t.Errorf("ask = %q", got)
+	}
+	if got := waitingText("", nil, "Claude needs your permission to use Bash"); got != "Claude needs your permission to use Bash" {
+		t.Errorf("notification = %q", got)
+	}
+	if got := waitingText("ExitPlanMode", nil, ""); !strings.Contains(got, "plan") {
+		t.Errorf("plan = %q", got)
+	}
+}
+
+func TestPushOnlyOnTransition(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir()) // no ntfy.env: startPush must be a no-op
+	if pushConfig() != nil {
+		t.Fatal("pushConfig without a file should be nil")
+	}
+	cfgDir := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "tether")
+	os.MkdirAll(cfgDir, 0o700)
+	os.WriteFile(filepath.Join(cfgDir, "ntfy.env"), []byte("# c\nNTFY_URL=https://x\nNTFY_TOPIC=T\nNTFY_TOKEN='tk_abc'\n"), 0o600)
+	if c := pushConfig(); c == nil || c["NTFY_TOKEN"] != "tk_abc" || c["NTFY_TOPIC"] != "T" {
+		t.Fatalf("pushConfig = %v", c)
+	}
+}
+
+func TestHookToState(t *testing.T) {
+	cases := []struct{ event, tool, note, want string }{
+		{"SessionStart", "", "", "idle"},
+		{"UserPromptSubmit", "", "", "working"},
+		{"PreToolUse", "Bash", "", "working"},
+		{"PreToolUse", "AskUserQuestion", "", "waiting"},
+		{"PostToolUse", "AskUserQuestion", "", "working"},
+		{"Notification", "", "permission_prompt", "waiting"},
+		{"Notification", "", "idle_prompt", "idle"},
+		{"Stop", "", "", "idle"},
+		{"SubagentStop", "", "", ""},
+	}
+	for _, c := range cases {
+		if got := hookToState(c.event, c.tool, c.note); got != c.want {
+			t.Errorf("hookToState(%s,%s,%s) = %q, want %q", c.event, c.tool, c.note, got, c.want)
+		}
+	}
+}
+
+func TestSessionState(t *testing.T) {
+	now := Session{Activity: time.Now()}
+	old := Session{Activity: time.Now().Add(-time.Minute)}
+	if got := sessionState(now, HookState{}); got != "running" {
+		t.Errorf("no state = %q", got)
+	}
+	if got := sessionState(now, HookState{State: "working"}); got != "working" {
+		t.Errorf("fresh working = %q", got)
+	}
+	if got := sessionState(old, HookState{State: "working"}); got != "idle" {
+		t.Errorf("stale working = %q", got)
+	}
+	if got := sessionState(old, HookState{State: "waiting"}); got != "waiting" {
+		t.Errorf("stale waiting = %q", got)
+	}
+}
+
+func TestStateWriteReadReap(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	writeState("claude-a-1", HookState{State: "idle", SessionID: "x"})
+	writeState("claude-b-1", HookState{State: "working"})
+	if st := readStates(); len(st) != 2 || st["claude-a-1"].SessionID != "x" {
+		t.Fatalf("readStates = %+v", st)
+	}
+	// Age b's file past the grace period; a is live and must survive.
+	old := time.Now().Add(-time.Minute)
+	os.Chtimes(filepath.Join(sessionsDir(), "claude-b-1.json"), old, old)
+	os.WriteFile(filepath.Join(sessionsDir(), ".tmp-123"), nil, 0o600)
+	os.Chtimes(filepath.Join(sessionsDir(), ".tmp-123"), old, old)
+	reapStates([]Session{{Name: "claude-a-1"}})
+	entries, _ := os.ReadDir(sessionsDir())
+	if len(entries) != 1 || entries[0].Name() != "claude-a-1.json" {
+		t.Fatalf("after reap: %v", entries)
+	}
+}
+
+func TestTranscriptTimeIsLastMessage(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := filepath.Join(projectsDir(), "-home-u-x")
+	os.MkdirAll(dir, 0o700)
+	path := filepath.Join(dir, "65ff20b8-2318-44ea-9d4d-e24233af57bd.jsonl")
+	os.WriteFile(path, []byte(`{"type":"user","timestamp":"2026-12-05T03:55:37.447Z","cwd":"/x","message":{"role":"user","content":"hi"}}
+{"type":"assistant","timestamp":"2026-12-05T03:55:45.279Z","message":{"role":"assistant","content":[{"type":"text","text":"yo"}]}}
+{"type":"custom-title","customTitle":"eye tracking"}
+`), 0o600)
+	later := time.Now() // a rewrite that adds no message
+	os.Chtimes(path, later, later)
+	tr, ok := transcripts.byPath(path)
+	want, _ := time.Parse(time.RFC3339, "2026-12-05T03:55:45.279Z")
+	if !ok || !tr.Modified.Equal(want) || tr.Title != "eye tracking" {
+		t.Fatalf("got ok=%v modified=%v title=%q, want %v", ok, tr.Modified, tr.Title, want)
+	}
+}
+
+func TestQueuedMessage(t *testing.T) {
+	human := `{"type":"attachment","isSidechain":false,"timestamp":"2026-12-05T08:34:33Z","attachment":{"type":"queued_command","prompt":"For the spinner on the bottom","commandMode":"prompt","origin":{"kind":"human"},"timestamp":"2026-12-05T08:34:32.059Z"}}`
+	ev := lineEvents([]byte(human), 0)
+	if len(ev) != 1 || ev[0].K != "user" || ev[0].Text != "For the spinner on the bottom" || ev[0].TS != "2026-12-05T08:34:32.059Z" {
+		t.Fatalf("queued message = %+v", ev)
+	}
+	task := `{"type":"attachment","attachment":{"type":"queued_command","prompt":"<task-notification>done</task-notification>","commandMode":"task-notification","origin":{"kind":"task-notification","producer":"session-task"}}}`
+	if ev := lineEvents([]byte(task), 0); len(ev) != 0 {
+		t.Fatalf("task notification shown: %+v", ev)
+	}
+}
+
+func TestQueueOperations(t *testing.T) {
+	enq := `{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-05T15:01:55.760Z","content":"also testing interrupting you"}`
+	if ev := lineEvents([]byte(enq), 0); len(ev) != 1 || ev[0].K != "queued" || ev[0].Text != "also testing interrupting you" {
+		t.Fatalf("enqueue = %+v", ev)
+	}
+	task := `{"type":"queue-operation","operation":"enqueue","content":"<task-notification>x</task-notification>"}`
+	rm := `{"type":"queue-operation","operation":"remove","reason":"absorbed_mid_turn","content":"hi"}`
+	for _, l := range []string{task, rm} {
+		if ev := lineEvents([]byte(l), 0); len(ev) != 0 {
+			t.Fatalf("%s gave %+v", l, ev)
+		}
+	}
+	if ev := lineEvents([]byte(`{"type":"queue-operation","operation":"popAll","content":"hi"}`), 0); len(ev) != 1 || ev[0].K != "unqueued" {
+		t.Fatalf("popAll = %+v", ev)
+	}
+}
+
+func TestParseLimits(t *testing.T) {
+	got := parseLimits([]byte(`{"model":{},"rate_limits":{"five_hour":{"used_percentage":3,"resets_at":1796496600},"seven_day":{"used_percentage":86.5,"resets_at":1796515200}}}`))
+	if got["session"] != (Limit{3, 1796496600}) || got["week"] != (Limit{86.5, 1796515200}) {
+		t.Fatalf("parseLimits = %v", got)
+	}
+	if got := parseLimits([]byte(`{"rate_limits":{"seven_day":{"used_percentage":0,"resets_at":1796515200}}}`)); len(got) != 1 || got["week"] != (Limit{0, 1796515200}) {
+		t.Fatalf("missing session window = %v", got)
+	}
+	if parseLimits([]byte(`{"model":{}}`)) != nil || parseLimits([]byte("garbage")) != nil {
+		t.Fatal("no rate limits should give nil")
+	}
+}
+
+func TestWebUse(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if usedFromWeb("claude-a-1") {
+		t.Fatal("never opened in the web UI, but counted as used")
+	}
+	touchWebUse("claude-a-1")
+	if !usedFromWeb("claude-a-1") {
+		t.Fatal("just opened, but not counted as used")
+	}
+	old := time.Now().Add(-pushWindow - time.Minute)
+	os.Chtimes(filepath.Join(webUseDir(), "claude-a-1"), old, old)
+	if usedFromWeb("claude-a-1") {
+		t.Fatal("last used over an hour ago, but still counted")
+	}
+	touchWebUse("claude-a-1") // an old mark is refreshed, not skipped
+	if !usedFromWeb("claude-a-1") {
+		t.Fatal("refresh of an old mark failed")
+	}
+}
+
+func TestMarkInterrupted(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	writeState("claude-a-1", HookState{State: "waiting", SessionID: "x", Transcript: "/t.jsonl"})
+	markInterrupted("claude-a-1")
+	markInterrupted("claude-none-1") // no state file: nothing is created
+	st := readStates()
+	if a := st["claude-a-1"]; a.State != "idle" || a.SessionID != "x" || a.Transcript != "/t.jsonl" {
+		t.Fatalf("after interrupt = %+v", a)
+	}
+	if _, ok := st["claude-none-1"]; ok {
+		t.Fatal("state created for an unknown session")
+	}
+}
+
+func TestActivityText(t *testing.T) {
+	cases := map[string]string{
+		"* Causing problems… (7s · ↓ 207 tokens)":                       "Causing problems… (7s)",
+		"✻ Losing my mind… (14m 2s · ↓ 1.5k tokens · esc to interrupt)": "Losing my mind… (14m 2s)",
+		"✢ Thinking… (3s)":   "Thinking… (3s)",
+		"> some prompt text": "",
+	}
+	for in, want := range cases {
+		if got := activityText(in); got != want {
+			t.Errorf("activityText(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestUploads(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cases := map[string]string{"IMG_0042.HEIC": "IMG_0042.HEIC", "../../etc/passwd": "passwd", "my photo (1).jpg": "my_photo__1_.jpg", ".bashrc": "bashrc", "": "file", "/": "file", "naïve.png": "na_ve.png"}
+	for in, want := range cases {
+		if got := uploadName(in); got != want {
+			t.Errorf("uploadName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// a session's uploads are removed once it is gone, a live one's stay
+	for _, n := range []string{"claude-a-1", "claude-b-1"} {
+		os.MkdirAll(filepath.Join(uploadsDir(), n), 0o700)
+		os.WriteFile(filepath.Join(uploadsDir(), n, "x.png"), nil, 0o600)
+		old := time.Now().Add(-time.Minute)
+		os.Chtimes(filepath.Join(uploadsDir(), n), old, old)
+	}
+	reapStates([]Session{{Name: "claude-a-1"}})
+	entries, _ := os.ReadDir(uploadsDir())
+	if len(entries) != 1 || entries[0].Name() != "claude-a-1" {
+		t.Fatalf("uploads after reap: %v", entries)
+	}
+}
+
+func TestLinePrompt(t *testing.T) {
+	cases := map[string]string{
+		`{"type":"user","message":{"role":"user","content":"fix the   bug\nplease"}}`:                "fix the bug please",
+		`{"type":"user","message":{"role":"user","content":[{"type":"text","text":"hello"}]}}`:       "hello",
+		`{"type":"user","message":{"role":"user","content":"<command-name>/clear</command-name>"}}`:  "",
+		`{"type":"user","isMeta":true,"message":{"role":"user","content":"meta"}}`:                   "",
+		`{"type":"user","isSidechain":true,"message":{"role":"user","content":"sub"}}`:               "",
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"x"}]}}`: "",
+		`{"type":"assistant","message":{"role":"assistant","content":"hi"},"x":"\"type\":\"user\""}`: "",
+	}
+	for in, want := range cases {
+		if got := linePrompt([]byte(in)); got != want {
+			t.Errorf("linePrompt(%s) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestParseTranscript(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TETHER_PROJECTS_DIR", dir)
+	id := "0123abcd-0000-4000-8000-000000000001"
+	proj := filepath.Join(dir, "-home-u-p")
+	os.MkdirAll(proj, 0o700)
+	path := filepath.Join(proj, id+".jsonl")
+	lines := []string{
+		`{"type":"mode","mode":"normal"}`,
+		`{"type":"user","cwd":"/home/u/p","message":{"role":"user","content":"<local-command-caveat>x</local-command-caveat>"}}`,
+		`{"type":"user","cwd":"/home/u/p","message":{"role":"user","content":"first real prompt"}}`,
+		`{"type":"ai-title","aiTitle":"Old title"}`,
+		`{"type":"ai-title","aiTitle":"New title"}`,
+	}
+	os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	tr, ok := transcripts.byPath(path)
+	if !ok || tr.ID != id || tr.Cwd != "/home/u/p" || tr.Prompt != "first real prompt" || tr.Title != "New title" {
+		t.Fatalf("byPath = %+v %v", tr, ok)
+	}
+	os.WriteFile(path, []byte(strings.Join(append(lines, `{"type":"custom-title","customTitle":"Mine"}`), "\n")+"\n"), 0o600)
+	os.Chtimes(path, time.Now().Add(time.Second), time.Now().Add(time.Second))
+	if tr, _ := transcripts.find(id); tr.Title != "Mine" {
+		t.Fatalf("custom title not preferred after change: %+v", tr)
+	}
+	if r := transcripts.recent(time.Hour); len(r) != 1 || r[0].ID != id {
+		t.Fatalf("recent = %+v", r)
+	}
+	if _, ok := transcripts.byPath("/etc/passwd"); ok {
+		t.Fatal("byPath accepted a path outside the projects dir")
+	}
+	if _, ok := transcripts.find("../../etc/passwd"); ok {
+		t.Fatal("find accepted a non-uuid id")
+	}
+}
+
+func TestAllowedHost(t *testing.T) {
+	s := &server{hostname: "workstation"}
+	for _, h := range []string{"100.1.2.3:8080", "[fd7a::1]:8080", "localhost:8080", "workstation:8080", "WORKSTATION:8080"} {
+		if !s.allowedHost(h) {
+			t.Errorf("allowedHost(%q) = false", h)
+		}
+	}
+	for _, h := range []string{"evil.com:8080", "workstation.evil.com", "workstation.example.net", "100.1.2.3:8080; script-src *", "100.1.2.3:abc", ""} {
+		if s.allowedHost(h) {
+			t.Errorf("allowedHost(%q) = true", h)
+		}
+	}
+}
+
+func TestSameOrigin(t *testing.T) {
+	r := httptest.NewRequest("POST", "http://100.1.2.3:8080/api/kill", nil)
+	if sameOrigin(r) {
+		t.Error("missing Origin accepted")
+	}
+	r.Header.Set("Origin", "http://evil.com")
+	if sameOrigin(r) {
+		t.Error("foreign Origin accepted")
+	}
+	r.Header.Set("Origin", "http://100.1.2.3:8080")
+	if !sameOrigin(r) {
+		t.Error("same Origin rejected")
+	}
+}
+
+func TestCheckDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dev := newRoot()
+	os.MkdirAll(filepath.Join(dev, "proj"), 0o700)
+	os.Mkdir(filepath.Join(home, "notdev"), 0o700)
+	os.WriteFile(filepath.Join(dev, "file"), nil, 0o600)
+	os.Symlink(t.TempDir(), filepath.Join(dev, "scratch")) // points outside ~/dev
+	os.Symlink(filepath.Join(dev, "proj"), filepath.Join(home, "link-to-proj"))
+	for _, ok := range []string{filepath.Join(dev, "proj") + "/", dev, filepath.Join(home, "link-to-proj")} {
+		if _, err := checkDir(ok, dev); err != nil {
+			t.Errorf("checkDir(%q) rejected: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"proj", "/etc", home, filepath.Join(home, "notdev"), dev + "/../notdev", dev + "x", filepath.Join(dev, "file"), filepath.Join(dev, "missing"), filepath.Join(dev, "scratch")} {
+		if _, err := checkDir(bad, dev); err == nil {
+			t.Errorf("checkDir(%q) accepted", bad)
+		}
+	}
+	if _, err := checkDir(filepath.Join(home, "notdev"), home); err != nil {
+		t.Errorf("resume root (home) rejected a home dir: %v", err)
+	}
+}
+
+func TestCleanEnv(t *testing.T) {
+	t.Setenv("CLAUDECODE", "1")
+	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
+	t.Setenv("TMUX", "/tmp/x,1,0")
+	t.Setenv("GPG_TTY", "/dev/pts/9")
+	t.Setenv("TETHER_KEEP", "yes")
+	env := strings.Join(cleanEnv(), "\n")
+	for _, k := range []string{"CLAUDECODE=", "CLAUDE_CODE_ENTRYPOINT=", "TMUX=", "GPG_TTY="} {
+		if strings.Contains(env, k) {
+			t.Errorf("cleanEnv kept %s", k)
+		}
+	}
+	if !strings.Contains(env, "TETHER_KEEP=yes") {
+		t.Error("cleanEnv dropped an unrelated var")
+	}
+}
+
+// TestTmuxLifecycle runs against a real tmux server on a private socket.
+func TestTmuxLifecycle(t *testing.T) {
+	t.Setenv("TETHER_TMUX_SOCKET", "tether-gotest")
+	t.Setenv("TMUX_TMPDIR", t.TempDir()) // socket goes in a dir the test deletes
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	defer tmux("kill-server")
+
+	dir := t.TempDir()
+	a, err := newSession(dir, []string{"sleep", "60"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := newSession(dir, []string{"/bin/cat"}) // single-arg path goes through sh -c exec
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := slug(dir)
+	if a != "claude-"+base+"-1" || b != "claude-"+base+"-2" {
+		t.Fatalf("names = %s, %s", a, b)
+	}
+	// A prefix of a name must not match the session (tmux targets are prefix-matched without "=").
+	if sessionExists("claude-" + base) {
+		t.Fatal("prefix matched a session")
+	}
+	if err := killSession(a); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := newSession(dir, []string{"sh", "-c", "exit 0"}) // reuses the lowest free number
+	if c != a {
+		t.Fatalf("expected %s to be reused, got %s", a, c)
+	}
+	// The pane process exiting ends the session: no ghost sessions.
+	deadline := time.Now().Add(3 * time.Second)
+	for sessionExists(c) && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if sessionExists(c) {
+		t.Fatal("session outlived its process")
+	}
+	live, _ := listSessions()
+	if len(live) != 1 || live[0].Name != b || live[0].Cwd != dir {
+		t.Fatalf("live = %+v", live)
+	}
+}
+
+func TestReadChat(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	lines := []string{
+		`{"type":"user","message":{"role":"user","content":"hello **there**"}}`,
+		`{"type":"user","isMeta":true,"message":{"role":"user","content":"injected"}}`,
+		`{"type":"user","message":{"role":"user","content":"<command-name>/clear</command-name>"}}`,
+		`{"type":"attachment","attachment":{"type":"hook_success"}}`,
+		`{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"pondering","signature":"x"}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"Sure."}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls -la","description":"List files"}}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"a\nb"}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"q1","name":"AskUserQuestion","input":{"questions":[{"question":"Pick","header":"H","multiSelect":false,"options":[{"label":"A","description":"a"},{"label":"B","description":"b"}]}]}}]}}`,
+		`{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"subagent"}]}}`,
+	}
+	data := strings.Join(lines, "\n") + "\n"
+	os.WriteFile(path, []byte(data+`{"type":"assistant","message":{"content":[{"type":"text","text":"partial`), 0o600)
+	events, next, err := readChat(path, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, e := range events {
+		kinds = append(kinds, e.K)
+	}
+	if got := strings.Join(kinds, ","); got != "user,thinking,text,tool,result,ask" {
+		t.Fatalf("kinds = %s", got)
+	}
+	if events[3].Summary != "List files" || events[3].Code != "ls -la" || events[3].Lang != "bash" || events[4].ID != "t1" || len(events[5].Questions) != 1 {
+		t.Fatalf("events = %+v", events)
+	}
+	if next != int64(len(data)) {
+		t.Fatalf("next = %d, want %d (partial last line must not be consumed)", next, len(data))
+	}
+	if ask, ok := pendingAsk(path); !ok || ask.ID != "q1" {
+		t.Fatalf("pendingAsk = %+v %v", ask, ok)
+	}
+	// the partial line completes, plus the question's answer: both arrive from the saved offset
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(`"}]}}` + "\n" + `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"q1","content":"answered"}]}}` + "\n")
+	f.Close()
+	more, _, _ := readChat(path, next)
+	if len(more) != 2 || more[0].Text != "partial" || more[1].ID != "q1" {
+		t.Fatalf("incremental = %+v", more)
+	}
+	if _, ok := pendingAsk(path); ok {
+		t.Fatal("answered question still pending")
+	}
+}
+
+func TestToolCode(t *testing.T) {
+	cases := []struct{ name, input, code, lang string }{
+		{"Bash", `{"command":"ls -la"}`, "ls -la", "bash"},
+		{"Write", `{"file_path":"/x/main.go","content":"package main"}`, "package main", "go"},
+		{"Write", `{"file_path":"/x/notes.weird","content":"hi"}`, "hi", ""},
+		{"Edit", `{"file_path":"/x/a.py","old_string":"a = 1","new_string":"a = 2\nb = 3"}`, "- a = 1\n+ a = 2\n+ b = 3", "diff"},
+		{"Grep", `{"pattern":"x"}`, "{\n  \"pattern\": \"x\"\n}", "json"},
+	}
+	for _, c := range cases {
+		code, lang := toolCode(c.name, json.RawMessage(c.input))
+		if code != c.code || lang != c.lang {
+			t.Errorf("toolCode(%s) = %q %q, want %q %q", c.name, code, lang, c.code, c.lang)
+		}
+	}
+}
+
+func TestParsePrompt(t *testing.T) {
+	pane := []string{
+		"● Bash(git push)",
+		"────────────────────────────────────────",
+		" Bash command",
+		" Push the repo",
+		" │ git push",
+		" Rule Bash(git push:*) from user settings says to ask.",
+		" Do you want to proceed?",
+		" ❯ 1. Yes",
+		"   2. No",
+		" Esc to cancel · Tab to amend",
+	}
+	p, ok := parsePrompt(pane)
+	if !ok || p.Title != "Bash command" || p.Question != "Do you want to proceed?" || len(p.Options) != 2 || p.Options[1].Label != "No" {
+		t.Fatalf("parsePrompt = %+v %v", p, ok)
+	}
+	if _, ok := parsePrompt([]string{"❯ ", "some text", "  2. not a menu start"}); ok {
+		t.Fatal("parsed a menu that doesn't start at 1")
+	}
+	if _, ok := parsePrompt([]string{"──────────", "❯ "}); ok {
+		t.Fatal("parsed an idle prompt as a menu")
+	}
+}
+
+func TestTranscriptImage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	png := "iVBORw0KGgo=" // png magic, base64
+	first := `{"type":"user","message":{"role":"user","content":"hi"}}` + "\n"
+	img := `{"type":"user","message":{"role":"user","content":[{"type":"text","text":"look"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + png + `"}}]}}` + "\n"
+	res := `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"r1","content":[{"type":"text","text":"x"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + png + `"}}]}]}}` + "\n"
+	os.WriteFile(path, []byte(first+img+res), 0o600)
+	events, _, _ := readChat(path, -1)
+	var refs []string
+	for _, e := range events {
+		if e.Img != "" {
+			refs = append(refs, e.Img)
+		}
+	}
+	want := []string{fmt.Sprintf("%d:1", len(first)), fmt.Sprintf("%d:0:1", len(first)+len(img))}
+	if strings.Join(refs, " ") != strings.Join(want, " ") {
+		t.Fatalf("image refs = %v, want %v", refs, want)
+	}
+	for _, ref := range refs {
+		if mt, data, err := transcriptImage(path, ref); err != nil || mt != "image/png" || string(data[:4]) != "\x89PNG" {
+			t.Fatalf("transcriptImage(%s) = %q %v", ref, mt, err)
+		}
+	}
+	for _, bad := range []string{"", "x:1", "0:0", "-1:0", "0:9", fmt.Sprintf("%d:0", len(first))} {
+		if _, _, err := transcriptImage(path, bad); err == nil {
+			t.Errorf("transcriptImage(%q) accepted", bad)
+		}
+	}
+}
+
+func TestAnswerKeys(t *testing.T) {
+	q := func(multi bool, n int) Question {
+		var x Question
+		x.MultiSelect = multi
+		for i := 0; i < n; i++ {
+			x.Options = append(x.Options, struct {
+				Label       string `json:"label"`
+				Description string `json:"description"`
+			}{Label: strconv.Itoa(i + 1)})
+		}
+		return x
+	}
+	cases := []struct {
+		qs   []Question
+		ans  []Answer
+		want string
+	}{
+		{[]Question{q(false, 2)}, []Answer{{Choices: []int{2}}}, "2"},                                                       // lone single: no review
+		{[]Question{q(false, 2)}, []Answer{{Text: "Zed the cat"}}, "3 lit:Zed the cat Enter"},                               // free text
+		{[]Question{q(true, 3)}, []Answer{{Choices: []int{1, 3}}}, "1 3 Tab 1"},                                             // lone multi: review
+		{[]Question{q(false, 3), q(true, 3)}, []Answer{{Choices: []int{2}}, {Choices: []int{1, 3}}}, "2 1 3 Tab 1"},         // measured sequence
+		{[]Question{q(true, 2)}, []Answer{{Choices: []int{1}, Text: "Pineapple"}}, "1 Down Down lit:Pineapple Tab Enter 1"}, // measured: multi + free text
+	}
+	for _, c := range cases {
+		keys, err := answerKeys(c.qs, c.ans)
+		if got := strings.Join(keys, " "); err != nil || got != c.want {
+			t.Errorf("answerKeys = %q, %v; want %q", got, err, c.want)
+		}
+	}
+	bad := []struct {
+		qs  []Question
+		ans []Answer
+	}{
+		{[]Question{q(false, 2)}, nil},                                      // missing answer
+		{[]Question{q(false, 2)}, []Answer{{Choices: []int{3}}}},            // out of range
+		{[]Question{q(false, 2)}, []Answer{{Choices: []int{1, 2}}}},         // two picks on single
+		{[]Question{q(true, 2)}, []Answer{{Choices: []int{1, 1}}}},          // duplicate
+		{[]Question{q(true, 2)}, []Answer{{}}},                              // nothing picked
+		{[]Question{q(false, 2)}, []Answer{{Choices: []int{1}, Text: "x"}}}, // both
+	}
+	for _, b := range bad {
+		if _, err := answerKeys(b.qs, b.ans); err == nil {
+			t.Errorf("answerKeys(%+v) accepted", b.ans)
+		}
+	}
+}

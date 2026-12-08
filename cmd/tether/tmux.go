@@ -1,0 +1,163 @@
+// tether - Developed by acidvegas in Go (https://github.com/acidvegas)
+// cmd/tether/tmux.go
+
+package main
+
+import (
+	"bytes"
+	_ "embed"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+//go:embed assets/tmux.conf
+var tmuxConf []byte
+
+var (
+	nameRe   = regexp.MustCompile(`^claude-[a-z0-9_-]{1,32}-[0-9]{1,4}$`)
+	slugBad  = regexp.MustCompile(`[^a-z0-9_-]+`)
+	errNoRun = errors.New("no server running")
+)
+
+// Session is one live tmux session running claude.
+type Session struct {
+	Name     string
+	Created  time.Time
+	Activity time.Time // last pane output
+	Attached int
+	Cwd      string
+}
+
+func validName(name string) bool { return nameRe.MatchString(name) }
+
+// socketName is the dedicated tmux server; TETHER_TMUX_SOCKET overrides it for tests.
+func socketName() string {
+	if s := os.Getenv("TETHER_TMUX_SOCKET"); s != "" {
+		return s
+	}
+	return "tether"
+}
+
+func stateDir() string {
+	if d := os.Getenv("XDG_STATE_HOME"); d != "" {
+		return filepath.Join(d, "tether")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "state", "tether")
+}
+
+func confPath() string { return filepath.Join(stateDir(), "tmux.conf") }
+
+// tmuxArgs prefixes args with the socket and config. The config is only read when the
+// server starts, so it is (re)written here before any server can be started.
+func tmuxArgs(args ...string) []string {
+	if cur, err := os.ReadFile(confPath()); err != nil || !bytes.Equal(cur, tmuxConf) {
+		os.MkdirAll(stateDir(), 0o700)
+		os.WriteFile(confPath(), tmuxConf, 0o600)
+	}
+	return append([]string{"-L", socketName(), "-f", confPath()}, args...)
+}
+
+func tmux(args ...string) (string, error) {
+	cmd := exec.Command("tmux", tmuxArgs(args...)...)
+	cmd.Env = cleanEnv()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if strings.HasPrefix(msg, "no server running") || strings.HasPrefix(msg, "error connecting to") {
+			return "", errNoRun
+		}
+		return "", fmt.Errorf("tmux %s: %s", args[0], msg)
+	}
+	return string(out), nil
+}
+
+// slug turns a directory into the middle part of a session name.
+func slug(dir string) string {
+	s := strings.Trim(slugBad.ReplaceAllString(strings.ToLower(filepath.Base(dir)), "-"), "-")
+	if len(s) > 32 {
+		s = strings.Trim(s[:32], "-")
+	}
+	if s == "" {
+		s = "root"
+	}
+	return s
+}
+
+func listSessions() ([]Session, error) {
+	out, err := tmux("list-sessions", "-F", "#{session_name}\t#{session_created}\t#{window_activity}\t#{session_attached}\t#{pane_current_path}")
+	if err == errNoRun {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var list []Session
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		f := strings.Split(line, "\t")
+		if len(f) != 5 || !validName(f[0]) {
+			continue
+		}
+		created, _ := strconv.ParseInt(f[1], 10, 64)
+		activity, _ := strconv.ParseInt(f[2], 10, 64)
+		attached, _ := strconv.Atoi(f[3])
+		list = append(list, Session{Name: f[0], Created: time.Unix(created, 0), Activity: time.Unix(activity, 0), Attached: attached, Cwd: f[4]})
+	}
+	return list, nil
+}
+
+func sessionExists(name string) bool {
+	_, err := tmux("has-session", "-t", "="+name)
+	return err == nil
+}
+
+// newSession starts argv in a detached session named claude-<dir>-<n>, using the lowest free n.
+// tmux runs argv as the pane's only process, so the session ends when claude exits.
+func newSession(dir string, argv []string) (string, error) {
+	live, err := listSessions()
+	if err != nil {
+		return "", err
+	}
+	used := map[string]bool{}
+	for _, s := range live {
+		used[s.Name] = true
+	}
+
+	// With a single argument tmux hands the command to sh -c, so quote it and exec.
+	if len(argv) == 1 {
+		argv = []string{"exec " + shQuote(argv[0])}
+	}
+
+	base := slug(dir)
+	for n := 1; n < 10000; n++ {
+		name := fmt.Sprintf("claude-%s-%d", base, n)
+		if used[name] {
+			continue
+		}
+		args := append([]string{"new-session", "-d", "-s", name, "-c", dir, "-e", "TETHER_SESSION=" + name, "-e", "COLORTERM=truecolor", "--"}, argv...)
+		_, err := tmux(args...)
+		if err == nil {
+			return name, nil
+		}
+		if !strings.Contains(err.Error(), "duplicate session") {
+			return "", err
+		}
+	}
+	return "", errors.New("no free session name")
+}
+
+func killSession(name string) error {
+	_, err := tmux("kill-session", "-t", "="+name)
+	return err
+}
+
+func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

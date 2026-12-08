@@ -1,0 +1,593 @@
+// tether - Developed by acidvegas in JavaScript (https://github.com/acidvegas)
+// cmd/tether/assets/web/chat.js
+// Chat view: transcript events rendered as bubbles, groups, question and prompt cards.
+
+'use strict';
+
+DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+	if (node.tagName === 'A') { node.setAttribute('target', '_blank'); node.setAttribute('rel', 'noopener noreferrer'); }
+});
+
+const timeFmt = (ts) => (ts ? new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '');
+
+// Clipboard API needs HTTPS, which a plain IP address isn't, so fall back to a selected textarea.
+function copyText(text) {
+	if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+	const t = el('textarea');
+	t.value = text;
+	t.setAttribute('readonly', '');
+	t.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+	document.body.append(t);
+	t.select();
+	t.setSelectionRange(0, text.length);
+	const ok = document.execCommand('copy');
+	t.remove();
+	return ok ? Promise.resolve() : Promise.reject(new Error('copy failed'));
+}
+
+function copyButton(getText) {
+	const b = el('button', 'copy-btn', 'Copy');
+	b.type = 'button';
+	b.onclick = (e) => {
+		e.stopPropagation();
+		copyText(getText()).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1200); }, () => toast('copy failed'));
+	};
+	return b;
+}
+
+// highlighted code: a <pre><code> with highlight.js applied, or plain when the language is unknown
+function codeBlock(text, lang, cls) {
+	const pre = el('pre', cls);
+	const code = el('code', 'hljs');
+	if (lang === 'output') code.innerHTML = highlightOutput(text);
+	else if (lang && hljs.getLanguage(lang)) code.innerHTML = hljs.highlight(text, { language: lang, ignoreIllegals: true }).value;
+	else code.textContent = text;
+	pre.append(code);
+	return pre;
+}
+
+const PREVIEW_LINES = 6;
+const PREVIEW_CHARS = 700;
+const OUTPUT_LANGS = ['json', 'bash', 'diff', 'yaml', 'ini', 'xml', 'python', 'go', 'javascript', 'sql', 'makefile'];
+
+// The language a tool result is shown in: JSON when it parses, otherwise highlight.js's best guess
+// when it is confident, and bash for Bash output it can't place (so shell output is always coloured).
+function outputLang(text, tool) {
+	const t = text.trim();
+	if ((t.startsWith('{') || t.startsWith('[')) && (() => { try { JSON.parse(t); return true; } catch { return false; } })()) return 'json';
+	const guess = hljs.highlightAuto(text.slice(0, 2000), OUTPUT_LANGS);
+	if (guess.relevance >= 5) return guess.language;
+	return tool === 'Bash' ? 'output' : '';
+}
+
+// Plain command output (ls, seq, ps, logs...) has nothing a language grammar recognises, so it gets
+// terminal-style colouring instead: errors, URLs, paths, permission strings, times, numbers, strings.
+const OUTPUT_RE = /(?<bad>\b(?:error|errors|failed|failure|fatal|denied|refused|panic|not found)\b)|(?<good>\b(?:ok|success|succeeded|passed|done|active)\b)|(?<url>https?:\/\/[^\s'"<>]+)|(?<perm>(?<![\w-])[dlcbsp-][rwxsStT-]{9}[.+@]?(?!\w))|(?<path>(?:~|\.{1,2})?\/[\w.@%+-]+(?:\/[\w.@%+-]*)*|(?<![\w/])[\w.@%+-]+\/(?=\s|$))|(?<time>\b\d{1,2}:\d{2}(?::\d{2})?\b)|(?<num>\b\d+(?:\.\d+)?[kKmMgGtT]?\b)|(?<str>"[^"\n]*"|'[^'\n]*')/gi;
+const OUTPUT_CLS = { bad: 'hljs-deletion', good: 'hljs-addition', url: 'hljs-link', perm: 'hljs-keyword', path: 'hljs-attr', time: 'hljs-symbol', num: 'hljs-number', str: 'hljs-string' };
+const escapeHTML = (t) => t.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+
+function highlightOutput(text) {
+	let out = '';
+	let last = 0;
+	for (const m of text.matchAll(OUTPUT_RE)) {
+		const kind = Object.keys(m.groups).find((k) => m.groups[k] !== undefined);
+		out += escapeHTML(text.slice(last, m.index)) + `<span class="${OUTPUT_CLS[kind]}">${escapeHTML(m[0])}</span>`;
+		last = m.index + m[0].length;
+	}
+	return out + escapeHTML(text.slice(last));
+}
+
+// A code/output block that shows the first few lines, with a button to show the rest.
+function previewBlock(text, lang, cls) {
+	const lines = text.split('\n');
+	const long = lines.length > PREVIEW_LINES || text.length > PREVIEW_CHARS;
+	const wrap = el('div', 'pv');
+	let pre = codeBlock(long ? lines.slice(0, PREVIEW_LINES).join('\n').slice(0, PREVIEW_CHARS) : text, lang, cls);
+	wrap.append(pre);
+	if (long) {
+		const more = el('button', 'pv-more', `▸ show all ${lines.length} line${lines.length === 1 ? '' : 's'}`);
+		more.type = 'button';
+		more.onclick = () => { const full = codeBlock(text, lang, cls); pre.replaceWith(full); pre = full; more.remove(); };
+		wrap.append(more);
+	}
+	return wrap;
+}
+
+function renderMarkdown(target, text) {
+	target.innerHTML = DOMPurify.sanitize(marked.parse(text, { gfm: true }));
+	target.querySelectorAll('pre > code').forEach((code) => {
+		const lang = [...code.classList].find((c) => c.startsWith('language-'))?.slice(9);
+		if (lang && hljs.getLanguage(lang)) code.innerHTML = hljs.highlight(code.textContent, { language: lang, ignoreIllegals: true }).value;
+		else hljs.highlightElement(code);
+		code.classList.add('hljs');
+		const pre = code.parentElement;
+		pre.classList.add('has-copy');
+		pre.append(copyButton(() => code.textContent));
+	});
+}
+
+
+function startChat(v) {
+	if (!v.chat) v.chat = { offset: -1, transcript: null, tools: new Map(), asks: new Map(), timer: 0, busy: false, state: '', live: false, group: null, prevTS: 0, pending: [] };
+	pollChat(v, true);
+}
+
+function stopChat(v) {
+	if (v.chat) clearTimeout(v.chat.timer);
+}
+
+async function pollChat(v, now) {
+	const c = v.chat;
+	if (!c || v !== view || v.mode !== 'chat' || v.ended) return;
+	clearTimeout(c.timer);
+	if (!now && document.hidden) { c.timer = setTimeout(() => pollChat(v), 2000); return; }
+	if (c.busy) return;
+	c.busy = true;
+	try {
+		const q = new URLSearchParams({ name: v.name, offset: c.offset, transcript: c.transcript || '' });
+		const res = await fetch(`/api/chat?${q}`);
+		if (res.status === 404) { ended(v); return; }
+		const data = await res.json();
+		if (v !== view || v.mode !== 'chat') return;
+		const log = $('chat-log');
+		if (data.transcript !== c.transcript) { // first load, /clear, or a resume switched transcripts
+			log.replaceChildren();
+			c.tools.clear();
+			c.asks.clear();
+			c.group = null;
+			c.prevTS = 0;
+			c.followed = null;
+			c.pending = [];
+			c.transcript = data.transcript;
+			c.live = false;
+		}
+		const box = $('chat');
+		const nearBottom = !c.live || box.scrollHeight - box.scrollTop - box.clientHeight < 150;
+		for (const e of data.events) renderEvent(v, e);
+		c.offset = data.offset;
+		c.state = data.state;
+		if (!log.children.length) log.append(el('div', 'chat-empty', data.transcript ? 'No messages yet' : 'Waiting for the session to start…'));
+		else log.querySelector(':scope > .chat-empty')?.remove();
+		chatStatus(v, data.state, data.activity, data.prompt);
+		markSeen(v.name);
+		const s = live.find((x) => x.name === v.name);
+		if (s && data.title) s.title = data.title; // a /rename shows without waiting for the session list
+		viewHeader(v.name, data.state);
+		if (nearBottom) box.scrollTop = box.scrollHeight;
+		else if (data.events.length) $('jump').classList.add('new');
+		c.live = true;
+	} catch { /* network blip: try again on the next tick */ } finally {
+		c.busy = false;
+		if (v === view && v.mode === 'chat' && !v.ended) c.timer = setTimeout(() => pollChat(v), c.state === 'working' ? 800 : 2000);
+	}
+}
+
+const TOOL_VERBS = {
+	Bash: ['ran', 'shell command'], Read: ['read', 'file'], Write: ['wrote', 'file'], Edit: ['edited', 'file'],
+	MultiEdit: ['edited', 'file'], NotebookEdit: ['edited', 'notebook'], Grep: ['searched', 'time'], Glob: ['searched', 'time'],
+	WebFetch: ['fetched', 'page'], WebSearch: ['searched the web', 'time'], Agent: ['ran', 'agent'], Task: ['ran', 'agent'],
+	Skill: ['used', 'skill'], TodoWrite: ['updated', 'todo list'],
+};
+
+// Claude Code folds each run of thinking and tool calls into one line like "Thought for 20s, ran 2
+// shell commands". Same here: a group per run, closed by the next reply, message or question.
+function groupSummary(g) {
+	const parts = [];
+	if (g.think) parts.push(`thought for ${Math.max(1, Math.round(g.think))}s`);
+	const counts = new Map();
+	for (const name of g.tools) {
+		const [verb, noun] = TOOL_VERBS[name] || ['used', 'tool'];
+		const key = `${verb}|${noun}`;
+		counts.set(key, (counts.get(key) || 0) + 1);
+	}
+	for (const [key, n] of counts) {
+		const [verb, noun] = key.split('|');
+		parts.push(noun === 'time' ? `${verb} ${n} time${n === 1 ? '' : 's'}` : `${verb} ${n} ${noun}${n === 1 ? '' : 's'}`);
+	}
+	const text = parts.join(', ') || 'working';
+	g.label.textContent = text[0].toUpperCase() + text.slice(1);
+	g.el.classList.toggle('running', g.running > 0);
+}
+
+function currentGroup(v) {
+	const c = v.chat;
+	if (c.group) return c.group;
+	const d = el('details', 'group');
+	const sum = el('summary');
+	const label = el('span', 'group-label');
+	sum.append(label);
+	const body = el('div', 'group-body');
+	d.append(sum, body);
+	d.open = true; // thinking stays readable; each tool call folds on its own
+	const g = { el: d, label, body, think: 0, tools: [], running: 0 };
+	$('chat-log').append(d);
+	c.group = g;
+	groupSummary(g);
+	return g;
+}
+
+function endGroup(v) {
+	unfollow(v.chat);
+	// a finished run (Claude replied, or a new message came) folds to its summary line
+	if (v.chat.group) v.chat.group.el.open = false;
+	v.chat.group = null;
+}
+
+// Follow along: while Claude works, the newest thinking or tool call is open; it folds again when the
+// next one arrives or Claude replies. Items you opened yourself are left alone.
+function follow(c, item) {
+	if (!c.live) return;
+	unfollow(c);
+	item.open = true;
+	c.followed = item;
+}
+function unfollow(c) {
+	if (c.followed) c.followed.open = false;
+	c.followed = null;
+}
+
+// An image from the transcript; tap to open it full size.
+function chatImage(v, ref) {
+	const src = `/api/image?${new URLSearchParams({ name: v.name, transcript: v.chat.transcript, ref })}`;
+	const a = el('a', 'chat-img');
+	a.href = src;
+	a.target = '_blank';
+	a.rel = 'noopener';
+	const img = el('img');
+	img.src = src;
+	img.alt = 'image';
+	img.loading = 'lazy';
+	a.append(img);
+	return a;
+}
+
+function stamp(ts) {
+	return el('div', 'msg-time', timeFmt(ts));
+}
+
+// The compose box shows the message right away instead of waiting for it to reach the transcript;
+// the user event matches it by text like a queued one. Slash and ! commands never show as messages.
+function showSent(v, text) {
+	const c = v.chat;
+	text = text.trim();
+	if (!c || !text || /^[\/!]/.test(text)) return null;
+	const wrap = el('div', 'msg-user-wrap');
+	const bubble = el('div', 'msg-user', text.replace(/\n{3,}/g, '\n\n'));
+	bubble.append(stamp(new Date().toISOString()));
+	wrap.append(bubble);
+	$('chat-log').querySelector(':scope > .chat-empty')?.remove();
+	$('chat-log').append(wrap);
+	const p = { text, wrap, ts: '', sent: true };
+	c.pending.push(p);
+	return p;
+}
+
+function unshowSent(v, p) {
+	if (!p) return;
+	p.wrap.remove();
+	const i = v.chat.pending.indexOf(p);
+	if (i >= 0) v.chat.pending.splice(i, 1);
+}
+
+function renderEvent(v, e) {
+	const c = v.chat;
+	const log = $('chat-log');
+	const ts = e.ts ? Date.parse(e.ts) : 0;
+	const since = ts && c.prevTS ? Math.max(1, Math.round((ts - c.prevTS) / 1000)) : 1;
+	if (ts) c.prevTS = ts;
+	switch (e.k) {
+	case 'queued': {
+		// sent while Claude works: show it now, marked queued, until Claude takes it in
+		const sent = c.pending.find((p) => p.sent && p.text === e.text);
+		if (sent) { // already on screen from the compose box: just mark it queued
+			sent.sent = false;
+			sent.wrap.classList.add('queued');
+			sent.wrap.querySelector('.msg-time').textContent = 'Queued';
+			break;
+		}
+		const wrap = el('div', 'msg-user-wrap queued');
+		const bubble = el('div', 'msg-user', e.text.replace(/\n{3,}/g, '\n\n'));
+		bubble.append(el('div', 'msg-time', 'Queued'));
+		wrap.append(bubble);
+		log.append(wrap);
+		c.pending.push({ text: e.text, wrap, ts: e.ts });
+		break;
+	}
+	case 'unqueued':
+		for (const p of c.pending) p.wrap.remove(); // pulled back into Claude's input box
+		c.pending = [];
+		break;
+	case 'user': {
+		endGroup(v);
+		const i = c.pending.findIndex((p) => p.text === (e.text || '').trim());
+		if (i >= 0) { // the queued bubble, now delivered: move it to where Claude took it in
+			const [p] = c.pending.splice(i, 1);
+			p.wrap.classList.remove('queued');
+			p.wrap.querySelector('.msg-time').replaceWith(stamp(e.ts || p.ts));
+			log.append(p.wrap);
+			break;
+		}
+		const wrap = el('div', 'msg-user-wrap');
+		const bubble = el('div', 'msg-user', e.text ? e.text.replace(/\n{3,}/g, '\n\n') : null);
+		if (e.img) bubble.append(chatImage(v, e.img));
+		bubble.append(stamp(e.ts));
+		wrap.append(bubble);
+		log.append(wrap);
+		break;
+	}
+	case 'text': {
+		endGroup(v);
+		const d = el('div', 'msg-ai');
+		const body = el('div', 'msg-body');
+		d.append(body, stamp(e.ts));
+		log.append(d);
+		renderMarkdown(body, e.text);
+		break;
+	}
+	case 'thinking': {
+		// one tappable line with its first words, or the whole text, as set in Settings
+		const g = currentGroup(v);
+		g.think += e.ms ? e.ms / 1000 : since; // recorded duration; older transcripts: time since the previous event
+		const text = e.text.trim();
+		const item = el('details', 'think-item');
+		const head = el('summary', 'think-head');
+		head.append(el('span', 'think-label', 'Thinking'), el('span', 'think-preview', text.split('\n')[0]));
+		item.append(head, el('div', 'think-line', text));
+		g.body.append(item);
+		follow(c, item);
+		groupSummary(g);
+		break;
+	}
+	case 'tool': {
+		const g = currentGroup(v);
+		const item = el('details', 'tool-item running'); // collapsed: tap the line for the command and output
+		const head = el('summary', 'tool-head');
+		head.append(el('span', 'tool-dot', '●'), el('span', 'tool-name', e.name), e.summary ? el('span', 'tool-sum', ` · ${e.summary}`) : '');
+		item.append(head);
+		if (e.code) item.append(previewBlock(e.code, e.lang));
+		item.toolName = e.name;
+		g.body.append(item);
+		follow(c, item);
+		g.tools.push(e.name);
+		g.running++;
+		c.tools.set(e.id, { item, g });
+		groupSummary(g);
+		break;
+	}
+	case 'result': {
+		const ask = c.asks.get(e.id);
+		if (ask) { ask.answered(e.text); break; }
+		const t = c.tools.get(e.id);
+		if (!t) break;
+		t.item.classList.remove('running');
+		t.g.running = Math.max(0, t.g.running - 1);
+		if (e.text || e.img) {
+			const out = el('div', `tool-out${e.error ? ' err' : ''}`);
+			if (e.text) out.append(previewBlock(e.text, e.error ? '' : outputLang(e.text, t.item.toolName), e.error ? 'err' : null));
+			if (e.img) out.append(chatImage(v, e.img));
+			t.item.append(out);
+		}
+		groupSummary(t.g);
+		break;
+	}
+	case 'ask':
+		endGroup(v);
+		log.append(askCard(v, e));
+		break;
+	}
+}
+
+// A question card. One question shows directly; several (or a multi-select) get tabs like Claude's
+// own menu: one question at a time, then a SUBMIT tab that reviews the answers. Every question has
+// a "type your own" box. The server turns the answers into the keys Claude's menu expects.
+function askCard(v, e) {
+	const qs = e.questions;
+	const card = el('div', 'ask');
+	const picks = qs.map(() => new Set());
+	const texts = qs.map(() => '');
+	const tabbed = qs.length > 1 || qs[0]?.multiSelect;
+	let active = 0;
+
+	const answered = (i) => picks[i].size > 0 || texts[i] !== '';
+	const answerLabel = (i) => [...[...picks[i]].sort((a, b) => a - b).map((n) => qs[i].options[n - 1].label), texts[i]].filter(Boolean).join(', ');
+
+	const tabs = el('div', 'ask-tabs');
+	const panel = el('div', 'ask-panel');
+	const err = el('div', 'ask-err');
+	card.append(...(tabbed ? [tabs] : []), panel, err);
+
+	// Cancel presses Esc in Claude, which declines the question the same way it does in the terminal.
+	const cancelButton = () => {
+		const b = el('button', 'btn ghost', 'Cancel');
+		b.onclick = async () => {
+			b.disabled = true;
+			err.textContent = '';
+			try {
+				await api('/api/key', { name: v.name, key: 'escape' });
+				pollChat(v, true);
+			} catch (x) {
+				err.replaceChildren(x.message);
+				b.disabled = false;
+			}
+		};
+		return b;
+	};
+
+	const submit = async (btn) => {
+		const answers = qs.map((q, i) => ({ choices: [...picks[i]].sort((a, b) => a - b), text: texts[i] }));
+		btn.disabled = true;
+		err.textContent = '';
+		try {
+			await api('/api/answer', { name: v.name, id: e.id, answers });
+			btn.textContent = 'Sent';
+			pollChat(v, true);
+		} catch (x) {
+			err.replaceChildren(x.message);
+			if (/terminal/i.test(x.message)) {
+				const t = el('button', 'btn', 'Open terminal');
+				t.onclick = () => setMode(v, 'term');
+				err.append(' ', t);
+			}
+			btn.disabled = false;
+		}
+	};
+
+	const show = (i) => {
+		active = i;
+		tabs.replaceChildren();
+		qs.forEach((q, k) => {
+			const t = el('button', `ask-tab${k === active ? ' on' : ''}`, `${answered(k) ? '☒' : '☐'} ${q.header || `Q${k + 1}`}`);
+			t.type = 'button';
+			t.onclick = () => show(k);
+			tabs.append(t);
+		});
+		const st = el('button', `ask-tab${active === qs.length ? ' on' : ''}`, 'Review');
+		st.type = 'button';
+		st.onclick = () => show(qs.length);
+		tabs.append(st);
+
+		panel.replaceChildren();
+		if (active === qs.length) { // review tab
+			qs.forEach((q, k) => {
+				const row = el('div', 'ask-review');
+				row.append(el('div', 'ask-text', q.question), el('div', answered(k) ? 'ask-pick' : 'ask-missing', answered(k) ? `→ ${answerLabel(k)}` : '→ not answered'));
+				panel.append(row);
+			});
+			const b = el('button', 'btn', 'Submit');
+			b.disabled = !qs.every((q, k) => answered(k));
+			b.onclick = () => submit(b);
+			const foot = el('div', 'ask-foot');
+			foot.append(cancelButton(), b);
+			panel.append(foot);
+			return;
+		}
+		const q = qs[i];
+		if (q.header) panel.append(el('div', 'ask-head', q.header.toUpperCase()));
+		panel.append(el('div', 'ask-text', q.question));
+		const opts = el('div', 'ask-opts');
+		const refresh = () => opts.querySelectorAll('.ask-opt').forEach((x, k) => x.classList.toggle('on', picks[i].has(k + 1)));
+		q.options.forEach((o, j) => {
+			const b = el('button', 'ask-opt', o.label);
+			b.type = 'button';
+			if (o.description && o.description !== o.label) b.append(el('small', null, o.description));
+			b.onclick = () => {
+				if (q.multiSelect) {
+					picks[i].has(j + 1) ? picks[i].delete(j + 1) : picks[i].add(j + 1);
+					refresh();
+					if (tabbed) show(i);
+				} else {
+					picks[i].clear();
+					picks[i].add(j + 1);
+					texts[i] = '';
+					if (tabbed) show(i + 1); // like Claude: a single pick moves on
+					else { refresh(); other.value = ''; }
+				}
+			};
+			opts.append(b);
+		});
+		panel.append(opts);
+		const other = el('input', 'ask-other');
+		other.placeholder = q.multiSelect ? 'add your own answer…' : 'or type your own answer…';
+		other.value = texts[i];
+		other.oninput = () => {
+			texts[i] = other.value.trim();
+			if (!q.multiSelect && texts[i]) { picks[i].clear(); refresh(); }
+		};
+		panel.append(other);
+		refresh();
+		const foot = el('div', 'ask-foot');
+		foot.append(cancelButton());
+		if (tabbed) {
+			const next = el('button', 'btn', 'Next');
+			next.onclick = () => show(i + 1);
+			foot.append(next);
+		} else {
+			const b = el('button', 'btn', 'Submit');
+			b.onclick = () => {
+				if (!answered(0)) { err.textContent = 'pick an option or type an answer'; return; }
+				submit(b);
+			};
+			foot.append(b);
+		}
+		panel.append(foot);
+	};
+
+	card.answered = (text) => {
+		card.classList.add('done');
+		tabs.remove();
+		err.remove();
+		panel.replaceChildren();
+		qs.forEach((q) => panel.append(el('div', 'ask-text', q.question)));
+		panel.append(el('div', 'ask-answer', /^The user doesn't want to proceed/.test(text) ? 'Cancelled' : text));
+	};
+	show(0);
+	v.chat.asks.set(e.id, card);
+	return card;
+}
+
+// The line under the chat: what Claude is doing right now (its live status line), a prompt the chat
+// can't show, or the session ending.
+function chatStatus(v, state, activity, prompt) {
+	const s = $('chat-status');
+	const openAsk = [...v.chat.asks.values()].some((a) => !a.classList.contains('done'));
+	const key = JSON.stringify([state, activity || '', prompt || null, openAsk]);
+	if (s.dataset.key === key) return; // unchanged: keep the card (and any error on it) as is
+	s.dataset.key = key;
+	// still working, only the timer moved: change the text and keep the stop button under the finger
+	const txt = s.querySelector('.status-text');
+	if (state === 'working' && s.classList.contains('working') && txt) { txt.textContent = activity || 'Working…'; return; }
+	s.className = 'chat-status';
+	s.replaceChildren();
+	if (state === 'waiting' && prompt) {
+		s.classList.add('has-prompt');
+		const card = el('div', 'ask');
+		if (prompt.title) card.append(el('div', 'ask-head', prompt.title.toUpperCase()));
+		const running = [...v.chat.tools.values()].reverse().find((t) => t.item.classList.contains('running'));
+		if (running) card.append(running.item.querySelector('.tool-head').cloneNode(true));
+		card.append(el('div', 'ask-text', prompt.question));
+		const opts = el('div', 'ask-opts');
+		const err = el('div', 'ask-err');
+		prompt.options.forEach((o) => {
+			const b = el('button', 'ask-opt', o.label);
+			b.type = 'button';
+			b.onclick = async () => {
+				opts.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+				err.replaceChildren();
+				try {
+					await api('/api/prompt', { name: v.name, question: prompt.question, n: o.n });
+					pollChat(v, true);
+				} catch (x) {
+					err.replaceChildren(x.message);
+					opts.querySelectorAll('button').forEach((x2) => { x2.disabled = false; });
+				}
+			};
+			opts.append(b);
+		});
+		const term = el('button', 'btn', 'Open terminal');
+		term.onclick = () => setMode(v, 'term');
+		const foot = el('div', 'ask-foot');
+		foot.append(term);
+		card.append(opts, err, foot);
+		s.append(card);
+	} else if (state === 'working') {
+		s.classList.add('working');
+		const stop = el('button', 'status-stop');
+		stop.type = 'button';
+		stop.title = 'Stop Claude (Esc)';
+		stop.setAttribute('aria-label', 'Stop Claude');
+		stop.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+		stop.onclick = () => api('/api/key', { name: v.name, key: 'escape' }).catch((e) => toast(e.message));
+		s.append(el('span', 'status-text', activity || 'Working…'), stop);
+	} else if (state === 'waiting' && !openAsk) {
+		s.classList.add('waiting');
+		const b = el('button', 'btn', 'Open terminal');
+		b.onclick = () => setMode(v, 'term');
+		s.append(el('span', null, 'Claude is waiting on a prompt the chat view cannot show.'), b);
+	} else if (state === 'ended') {
+		s.textContent = 'session ended';
+	} else {
+		s.hidden = true;
+		return;
+	}
+	s.hidden = false;
+}

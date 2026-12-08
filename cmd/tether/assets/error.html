@@ -1,0 +1,28 @@
+<!-- tether - Developed by acidvegas in HTML (https://github.com/acidvegas) -->
+<!-- cmd/tether/assets/error.html -->
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#121212">
+<title>{{.Title}} · tether</title>
+<link rel="icon" href="/icons/favicon.svg" type="image/svg+xml">
+<style>
+@font-face { font-family: "JetBrains Mono"; src: url(/fonts/JetBrainsMono-Bold.woff2) format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
+html, body { margin: 0; background: #121212; -webkit-text-size-adjust: 100%; -webkit-font-smoothing: antialiased; }
+{{.CSS}}
+</style>
+</head>
+<body>
+<main class="error-screen">
+	<svg class="error-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/></svg>
+	<p class="error-code">{{.Code}}</p>
+	<h1 class="error-title">{{.Title}}</h1>
+	<p class="error-text">{{.Text}}</p>
+	<a class="error-btn" href="/">{{.Action}}</a>
+</main>
+</body>
+</html>

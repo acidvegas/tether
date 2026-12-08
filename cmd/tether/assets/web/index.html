@@ -1,0 +1,174 @@
+<!-- tether - Developed by acidvegas in HTML (https://github.com/acidvegas) -->
+<!-- cmd/tether/assets/web/index.html -->
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#121212">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="tether">
+<meta name="application-name" content="tether">
+<meta name="format-detection" content="telephone=no">
+<title>tether</title>
+<link rel="icon" href="/icons/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/icons/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="preload" href="/fonts/JetBrainsMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/vendor/xterm.css">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/error.css">
+</head>
+<body>
+<div class="edge-fill" aria-hidden="true"></div>
+
+<main id="home" class="home">
+	<header class="topbar">
+		<h1 class="title">tether</h1>
+		<div id="limits" class="limits" hidden></div>
+	</header>
+	<p class="stats" id="stats" aria-live="polite"></p>
+
+	<div class="search">
+		<input id="recent-filter" type="search" placeholder="Search" spellcheck="false" autocapitalize="off" autocorrect="off">
+	</div>
+
+	<section id="live-panel" hidden>
+		<h2 class="section">Live <span class="count" id="live-count">0</span></h2>
+		<div id="live" class="list"></div>
+	</section>
+
+	<section>
+		<h2 class="section"><button type="button" id="recent-toggle" class="section-toggle" aria-expanded="false" aria-controls="recent">Recent <span class="count" id="recent-count">0</span></button></h2>
+		<div id="recent" class="list"></div>
+		<p id="recent-empty" class="empty" hidden>Nothing in the last 7 days.</p>
+	</section>
+
+	<button id="new-btn" class="fab" type="button" aria-label="New session" title="New session">
+		<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+	</button>
+</main>
+
+<main id="missing" class="error-screen" hidden>
+	<svg class="error-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/></svg>
+	<p class="error-code">404</p>
+	<h1 class="error-title">Session not found</h1>
+	<p class="error-text" id="missing-text"></p>
+	<a class="error-btn" href="#">Back to sessions</a>
+</main>
+
+<section id="view" class="view" data-mode="chat" hidden>
+	<header class="view-bar">
+		<button class="icon-btn" id="back" title="Back" aria-label="Back">
+			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+		</button>
+		<span id="view-avatar" class="avatar small" aria-hidden="true"></span>
+		<div class="view-title">
+			<span id="view-name" class="view-name"></span>
+			<span id="view-state" class="view-state"></span>
+		</div>
+		<button class="icon-btn" id="menu-btn" title="More" aria-label="More" aria-haspopup="menu">
+			<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>
+		</button>
+		<div id="menu" class="menu" role="menu" hidden>
+			<button id="mode-item" role="menuitem" title="Open terminal"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M12.5 15H17"/></svg><span class="label">Open terminal</span></button>
+			<button id="font-up" role="menuitem" title="Larger text"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19l5-13 5 13M5 14h6M17 8v6M14 11h6"/></svg><span class="label">Larger text</span></button>
+			<button id="font-down" role="menuitem" title="Smaller text"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19l5-13 5 13M5 14h6M14 11h6"/></svg><span class="label">Smaller text</span></button>
+			<button id="compose-attach" role="menuitem" title="Attach photo or file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg><span class="label">Attach photo or file</span></button>
+			<button id="notify-item" role="menuitem"></button>
+			<button id="sound-item" role="menuitem"></button>
+			<button id="rename-btn" role="menuitem" title="Rename"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"/></svg><span class="label">Rename</span></button>
+			<button id="view-kill" role="menuitem" class="danger" title="End session"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M6.3 7a8 8 0 1 0 11.4 0"/></svg><span class="label">End session</span></button>
+		</div>
+	</header>
+	<div id="chat" class="chat" aria-live="polite">
+		<div id="chat-log" class="chat-log"></div>
+		<div id="chat-status" class="chat-status" hidden></div>
+		<div class="jump-wrap"><button type="button" id="jump" class="jump" title="Jump to latest" aria-label="Jump to latest" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5.5 12.5L12 19l6.5-6.5"/></svg></button></div>
+	</div>
+	<div class="term-wrap">
+		<div id="term" class="term"></div>
+		<div id="term-msg" class="term-msg" hidden></div>
+	</div>
+	<nav class="keybar" id="keybar" aria-label="Special keys">
+		<button data-key="esc">Esc</button>
+		<button data-key="tab">Tab</button>
+		<button data-key="stab">⇧Tab</button>
+		<button data-key="ctrl" class="toggle">Ctrl</button>
+		<button data-key="up" aria-label="Up">↑</button>
+		<button data-key="down" aria-label="Down">↓</button>
+		<button data-key="left" aria-label="Left">←</button>
+		<button data-key="right" aria-label="Right">→</button>
+		<button data-key="ctrlc">^C</button>
+		<button data-key="enter">⏎</button>
+		<button data-key="1">1</button>
+		<button data-key="2">2</button>
+		<button data-key="3">3</button>
+		<button data-key="4">4</button>
+		<button data-key="kbd" aria-label="Type into terminal">⌨</button>
+	</nav>
+	<form id="compose" class="compose" autocomplete="off">
+		<input id="compose-file" type="file" multiple hidden>
+		<textarea id="compose-input" rows="1" placeholder="Message" enterkeyhint="enter" aria-label="Message"></textarea>
+		<button type="submit" class="round-btn send" aria-label="Send" title="Send">
+			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg>
+		</button>
+	</form>
+</section>
+
+<dialog id="new-dialog" class="dialog">
+	<form id="new-form" autocomplete="off">
+		<p class="dialog-title">New session</p>
+		<p class="dialog-sub">Starts Claude in a folder under ~/dev.</p>
+		<input id="new-dir" name="dir" list="dirs" placeholder="~/dev/…" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="go" required>
+		<datalist id="dirs"></datalist>
+		<div class="dialog-actions">
+			<button type="button" class="btn ghost" id="new-cancel">Cancel</button>
+			<button type="submit" class="btn primary">Start</button>
+		</div>
+	</form>
+</dialog>
+
+<dialog id="rename-dialog" class="dialog">
+	<form id="rename-form" autocomplete="off">
+		<p class="dialog-title">Rename session</p>
+		<input id="rename-input" maxlength="100" placeholder="Name" spellcheck="false" enterkeyhint="done" required>
+		<div class="dialog-actions">
+			<button type="button" class="btn ghost" id="rename-cancel">Cancel</button>
+			<button type="submit" class="btn primary">Rename</button>
+		</div>
+	</form>
+</dialog>
+
+<dialog id="confirm" class="dialog">
+	<form method="dialog">
+		<p class="dialog-title">End session?</p>
+		<p id="confirm-text" class="dialog-sub"></p>
+		<div class="dialog-actions">
+			<button value="cancel" class="btn ghost">Cancel</button>
+			<button value="ok" class="btn danger">End</button>
+		</div>
+	</form>
+</dialog>
+
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script src="/vendor/xterm.js"></script>
+<script src="/vendor/addon-fit.js"></script>
+<script src="/vendor/addon-webgl.js"></script>
+<script src="/vendor/addon-unicode11.js"></script>
+<script src="/vendor/marked.js"></script>
+<script src="/vendor/purify.js"></script>
+<script src="/vendor/highlight.js"></script>
+<script src="/core.js"></script>
+<script src="/home.js"></script>
+<script src="/view.js"></script>
+<script src="/chat.js"></script>
+<script src="/alerts.js"></script>
+<script src="/main.js"></script>
+</body>
+</html>

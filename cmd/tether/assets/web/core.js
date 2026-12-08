@@ -1,0 +1,95 @@
+// tether - Developed by acidvegas in JavaScript (https://github.com/acidvegas)
+// cmd/tether/assets/web/core.js
+// Shared state, constants and small helpers used by the other scripts.
+
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+const enc = new TextEncoder();
+
+const THEME = {
+	background: '#121212',
+	foreground: '#e9e9e9',
+	cursor: '#5a8ff5',
+	cursorAccent: '#121212',
+	selectionBackground: 'rgba(44, 107, 237, 0.45)',
+	selectionForeground: '#ffffff',
+	black: '#1e1e1e', red: '#f25d55', green: '#4cc26e', yellow: '#f0c75e',
+	blue: '#5a8ff5', magenta: '#c792ea', cyan: '#56c6d6', white: '#d6d6d6',
+	brightBlack: '#767676', brightRed: '#ff8a80', brightGreen: '#7ee29a', brightYellow: '#ffe08a',
+	brightBlue: '#8fb3ff', brightMagenta: '#e0b3ff', brightCyan: '#8ee6f2', brightWhite: '#ffffff',
+};
+
+const STATE_LABEL = { working: 'working…', waiting: 'waiting for you', idle: 'idle', running: 'running', ended: 'session ended' };
+const AVATAR_COLORS = ['#2c6bed', '#c13c56', '#6b4fbb', '#1a8c6d', '#b8650f', '#a33d8f', '#3d7a99', '#5b7b2e', '#9a4a2f', '#3c5bd0'];
+
+const KEYS = {
+	esc: '\x1b', tab: '\t', stab: '\x1b[Z', ctrlc: '\x03', enter: '\r',
+	1: '1', 2: '2', 3: '3', 4: '4',
+};
+const ARROWS = { up: 'A', down: 'B', right: 'C', left: 'D' };
+
+let live = [];
+let recent = [];
+let pollTimer = null;
+let view = null; // the open terminal view, see openView()
+
+
+function el(tag, cls, text) {
+	const e = document.createElement(tag);
+	if (cls) e.className = cls;
+	if (text != null) e.textContent = text;
+	return e;
+}
+
+// LRM marks keep a path left-to-right wherever it is shown.
+function tilde(p) { return `‎${(p || '').replace(/^\/home\/[^/]+/, '~')}‎`; }
+
+function ago(t) {
+	const s = Math.max(0, (Date.now() - new Date(t).getTime()) / 1000);
+	if (s < 60) return `${Math.floor(s)}s`;
+	if (s < 3600) return `${Math.floor(s / 60)}m`;
+	if (s < 86400) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+	return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
+}
+
+let toastTimer;
+function toast(msg) {
+	const t = $('toast');
+	t.textContent = msg;
+	t.hidden = false;
+	clearTimeout(toastTimer);
+	toastTimer = setTimeout(() => { t.hidden = true; }, 4000);
+}
+
+async function api(path, body) {
+	const opts = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+	const res = await fetch(path, opts);
+	const data = await res.json().catch(() => ({}));
+	if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+	return data;
+}
+
+function badge(node, state, base = 'state-chip') {
+	node.className = `${base} ${state}`;
+	node.textContent = STATE_LABEL[state] || state;
+}
+
+const dirName = (p) => (p || '').split('/').filter(Boolean).pop() || '~';
+
+// A coloured circle with two letters, like a Signal contact; the colour is stable per key.
+function avatar(node, key, label, state) {
+	let h = 0;
+	for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+	node.style.background = AVATAR_COLORS[h % AVATAR_COLORS.length];
+	const letters = label.replace(/[^a-z0-9]/gi, '').slice(0, 2) || '?';
+	if (node.firstChild?.nodeType === 3) node.firstChild.textContent = letters;
+	else node.prepend(letters);
+	let dot = node.querySelector('.dot');
+	if (state) {
+		if (!dot) { dot = el('span'); node.append(dot); }
+		dot.className = `dot ${state}`;
+	} else if (dot) {
+		dot.remove();
+	}
+}

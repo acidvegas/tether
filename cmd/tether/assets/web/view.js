@@ -1,0 +1,452 @@
+// tether - Developed by acidvegas in JavaScript (https://github.com/acidvegas)
+// cmd/tether/assets/web/view.js
+// Session view: header, menu, terminal, key bar, compose box, uploads.
+
+'use strict';
+
+function fontSize() {
+	const saved = parseInt(localStorage.getItem('tether.fontSize'), 10);
+	if (saved >= 7 && saved <= 28) return saved;
+	return window.innerWidth < 600 ? 11 : 14;
+}
+
+function wsURL(name, cols, rows) {
+	const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+	return `${proto}//${location.host}/ws?name=${encodeURIComponent(name)}&cols=${cols}&rows=${rows}`;
+}
+
+async function openView(name) {
+	closeView();
+	// a link to a session that ended or never existed: say so instead of opening an empty view
+	if (!live.some((s) => s.name === name)) {
+		const known = await api('/api/sessions').then((d) => (d.live || []).some((s) => s.name === name), () => true);
+		if (location.hash !== `#/s/${encodeURIComponent(name)}`) return; // moved on while checking
+		if (!known) {
+			$('home').hidden = true;
+			$('view').hidden = true;
+			$('missing-text').textContent = `No live session named ${name}. It may have ended.`;
+			$('missing').hidden = false;
+			return;
+		}
+	}
+	$('missing').hidden = true;
+	$('home').hidden = true;
+	$('view').hidden = false;
+	viewHeader(name, 'running');
+	$('compose-input').value = localStorage.getItem(draftKey(name)) || '';
+	growCompose();
+	$('jump').hidden = true;
+
+	await document.fonts.load(`${fontSize()}px "JetBrains Mono"`).catch(() => {});
+	await document.fonts.load(`bold ${fontSize()}px "JetBrains Mono"`).catch(() => {});
+
+	const term = new Terminal({
+		fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+		fontSize: fontSize(),
+		lineHeight: 1.1,
+		cursorBlink: true,
+		cursorStyle: 'block',
+		allowProposedApi: true,
+		scrollback: 2000,
+		theme: THEME,
+		macOptionIsMeta: true,
+		rightClickSelectsWord: true,
+		drawBoldTextInBrightColors: false,
+		minimumContrastRatio: 1,
+	});
+	const fit = new FitAddon.FitAddon();
+	term.loadAddon(fit);
+	term.loadAddon(new Unicode11Addon.Unicode11Addon());
+	term.unicode.activeVersion = '11';
+	term.open($('term'));
+	// WebGL on desktop only: at phone pixel ratios (3x) its glyphs rendered 3x too large in
+	// testing, while the DOM renderer is correct there and fast enough for a phone screen.
+	if (window.matchMedia('(pointer: fine)').matches) {
+		try {
+			const webgl = new WebglAddon.WebglAddon();
+			webgl.onContextLoss(() => webgl.dispose());
+			term.loadAddon(webgl);
+		} catch { /* DOM renderer fallback */ }
+	}
+	const v = { name, term, fit, ws: null, ctrl: false, ended: false, retry: 0, retryTimer: null, ro: null, mode: '', chat: null };
+	view = v;
+
+	term.onData((d) => {
+		if (v.ctrl && d.length === 1) {
+			const c = d.toUpperCase().charCodeAt(0);
+			if (c >= 64 && c <= 95) d = String.fromCharCode(c & 31);
+			setCtrl(false);
+		}
+		send(enc.encode(d));
+	});
+	term.onBinary((d) => send(Uint8Array.from(d, (ch) => ch.charCodeAt(0))));
+	term.onResize(({ cols, rows }) => sendJSON({ t: 'resize', cols, rows }));
+
+	let fitTimer;
+	v.ro = new ResizeObserver(() => { clearTimeout(fitTimer); fitTimer = setTimeout(() => { if (v.mode === 'term') fit.fit(); }, 60); });
+	v.ro.observe($('term'));
+	touchScroll(v);
+	updateViewState();
+	startPolling();
+	setMode(v, localStorage.getItem('tether.mode') === 'term' ? 'term' : 'chat');
+}
+
+// Chat mode reads the transcript and needs no terminal; the terminal only attaches (and only resizes
+// the tmux window to this screen) while terminal mode is open.
+const MODE_ICONS = {
+	term: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M12.5 15H17"/></svg>',
+	chat: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>',
+};
+
+function setMode(v, mode) {
+	if (v !== view || v.mode === mode) return;
+	v.mode = mode;
+	localStorage.setItem('tether.mode', mode);
+	$('view').dataset.mode = mode;
+	const modeLabel = mode === 'chat' ? 'Open terminal' : 'Back to chat';
+	$('mode-item').innerHTML = (mode === 'chat' ? MODE_ICONS.term : MODE_ICONS.chat) + `<span class="label">${modeLabel}</span>`;
+	$('mode-item').title = modeLabel;
+	applyFont(v);
+	if (mode === 'term') {
+		stopChat(v);
+		msg(null);
+		requestAnimationFrame(() => { v.fit.fit(); if (!v.ended) connect(v); });
+		if (window.matchMedia('(pointer: fine)').matches) v.term.focus();
+	} else {
+		clearTimeout(v.retryTimer);
+		if (v.ws) { v.ws.onclose = null; v.ws.close(1000); v.ws = null; }
+		startChat(v);
+	}
+}
+
+function connect(v) {
+	if (v !== view || v.ended || v.mode !== 'term') return;
+	const ws = new WebSocket(wsURL(v.name, v.term.cols, v.term.rows));
+	ws.binaryType = 'arraybuffer';
+	v.ws = ws;
+	ws.onopen = () => {
+		v.retry = 0;
+		msg(null);
+		v.fit.fit();
+		sendJSON({ t: 'resize', cols: v.term.cols, rows: v.term.rows });
+	};
+	ws.onmessage = (e) => {
+		if (typeof e.data !== 'string') { v.term.write(new Uint8Array(e.data)); v.seenAt = v.seenAt || setTimeout(() => { v.seenAt = 0; markSeen(v.name); }, 2000); return; }
+		try { if (JSON.parse(e.data).t === 'exit') ended(v); } catch { /* ignore */ }
+	};
+	ws.onclose = (e) => {
+		if (v !== view || v.ws !== ws) return;
+		if (e.code === 1000 || v.ended) { ended(v); return; }
+		// Lost connection (phone slept, network blip): retry, tmux redraws the screen on attach.
+		const delay = Math.min(1000 * 2 ** v.retry++, 10000);
+		msg(['Reconnecting…']);
+		v.retryTimer = setTimeout(() => reconnect(v), delay);
+	};
+}
+
+function reconnect(v) {
+	if (v !== view || v.ended || v.mode !== 'term') return;
+	clearTimeout(v.retryTimer);
+	if (v.ws) { v.ws.onclose = null; v.ws.close(); }
+	v.term.reset();
+	connect(v);
+}
+
+function ended(v) {
+	if (v.ended) return;
+	v.ended = true;
+	badge($('view-state'), 'ended', 'view-state');
+	localStorage.removeItem(draftKey(v.name));
+	stopChat(v);
+	if (v.mode === 'term') msg(['Session ended'], true);
+	else chatStatus(v, 'ended');
+}
+
+function msg(lines, withBack) {
+	const box = $('term-msg');
+	if (!lines) { box.hidden = true; return; }
+	box.replaceChildren(...lines.map((l) => el('div', null, l)));
+	if (withBack) {
+		const b = el('button', 'btn', 'Back to sessions');
+		b.onclick = () => go(null);
+		box.append(b);
+	}
+	box.hidden = false;
+}
+
+function closeView() {
+	const v = view;
+	if (!v) return;
+	view = null;
+	clearTimeout(v.retryTimer);
+	stopChat(v);
+	v.ro.disconnect();
+	if (v.ws) { v.ws.onclose = null; v.ws.close(1000); }
+	v.term.dispose();
+	$('term').replaceChildren();
+	$('chat-log').replaceChildren();
+	$('chat-status').hidden = true;
+	msg(null);
+	setCtrl(false);
+	renderStats(); // back to the home screen's title
+}
+
+function send(bytes) {
+	if (view && view.ws && view.ws.readyState === WebSocket.OPEN) view.ws.send(bytes);
+}
+
+function sendJSON(obj) {
+	if (view && view.ws && view.ws.readyState === WebSocket.OPEN) view.ws.send(JSON.stringify(obj));
+}
+
+function updateViewState() {
+	if (!view || view.ended) return;
+	const s = live.find((x) => x.name === view.name);
+	if (s) viewHeader(view.name, s.state);
+}
+
+// Header of the session view: avatar, the session's title (or its folder) and what it's doing.
+function viewHeader(name, state) {
+	const s = live.find((x) => x.name === name);
+	$('view-name').textContent = s ? (s.title || s.prompt || dirName(s.cwd)) : name;
+	document.title = `${$('view-name').textContent} - tether`;
+	$('view-name').title = name;
+	avatar($('view-avatar'), name, s ? dirName(s.cwd) : name.replace(/^claude-/, ''));
+	badge($('view-state'), state, 'view-state');
+}
+
+function setCtrl(on) {
+	if (view) view.ctrl = on;
+	document.querySelector('[data-key="ctrl"]').classList.toggle('on', on);
+}
+
+// Swipes become mouse-wheel events, one per row of finger travel. tmux passes them to Claude, which
+// tether starts with wheel acceleration off, so each event scrolls exactly one line and the view stays
+// under the finger. A flick keeps going with momentum; touching the screen stops it.
+function touchScroll(v) {
+	const screen = $('term');
+	let lastY = null;
+	let lastT = 0;
+	let vel = 0; // px per ms, positive = finger moving down = older output
+	let acc = 0; // px not yet turned into whole rows
+	let pending = 0; // wheel events not yet sent, positive = up
+	let frame = 0;
+	let fling = 0;
+
+	const take = () => {
+		const row = screen.clientHeight / v.term.rows;
+		const lines = Math.trunc(acc / row);
+		if (!lines) return;
+		acc -= lines * row;
+		pending += lines;
+		if (!frame) frame = requestAnimationFrame(() => {
+			frame = 0;
+			const n = Math.min(Math.abs(pending), 200);
+			const x = Math.ceil(v.term.cols / 2);
+			const y = Math.ceil(v.term.rows / 2);
+			if (n) send(enc.encode(`\x1b[<${pending > 0 ? 64 : 65};${x};${y}M`.repeat(n)));
+			pending = 0;
+		});
+	};
+
+	screen.addEventListener('touchstart', (e) => {
+		cancelAnimationFrame(fling);
+		if (e.touches.length !== 1) { lastY = null; return; }
+		lastY = e.touches[0].clientY;
+		lastT = e.timeStamp;
+		vel = 0;
+		acc = 0;
+	}, { passive: true, capture: true });
+
+	screen.addEventListener('touchmove', (e) => {
+		if (lastY === null || e.touches.length !== 1) return;
+		e.preventDefault();
+		e.stopPropagation();
+		const cy = e.touches[0].clientY;
+		const dt = Math.max(1, e.timeStamp - lastT);
+		vel = 0.6 * ((cy - lastY) / dt) + 0.4 * vel;
+		acc += cy - lastY;
+		lastY = cy;
+		lastT = e.timeStamp;
+		take();
+	}, { passive: false, capture: true });
+
+	screen.addEventListener('touchend', (e) => {
+		if (lastY === null) return;
+		lastY = null;
+		if (e.timeStamp - lastT > 60 || Math.abs(vel) < 0.4) return; // finger stopped before lifting
+		vel = Math.max(-3, Math.min(3, vel));
+		let prev = performance.now();
+		const tick = (now) => {
+			const dt = Math.min(now - prev, 50);
+			prev = now;
+			acc += vel * dt;
+			vel *= Math.pow(0.994, dt);
+			take();
+			if (Math.abs(vel) > 0.03) fling = requestAnimationFrame(tick);
+		};
+		fling = requestAnimationFrame(tick);
+	}, { passive: true, capture: true });
+}
+
+// Key bar: act on pointerdown and cancel it, so the phone keyboard and terminal focus stay put.
+$('keybar').addEventListener('pointerdown', (e) => {
+	const b = e.target.closest('button');
+	if (!b || !view) return;
+	e.preventDefault();
+	const k = b.dataset.key;
+	if (k === 'ctrl') { setCtrl(!view.ctrl); return; }
+	if (k === 'kbd') { view.term.focus(); return; }
+	if (ARROWS[k]) {
+		send(enc.encode((view.term.modes.applicationCursorKeysMode ? '\x1bO' : '\x1b[') + ARROWS[k]));
+		return;
+	}
+	if (KEYS[k]) send(enc.encode(KEYS[k]));
+});
+$('keybar').addEventListener('click', (e) => e.preventDefault());
+
+// Compose box: a whole message at once, so autocorrect and dictation work. The server pastes it
+// into Claude as one bracketed paste and presses Enter.
+$('compose').onsubmit = async (e) => {
+	e.preventDefault();
+	if (!view) return;
+	const input = $('compose-input');
+	const text = input.value;
+	input.value = '';
+	if (window.matchMedia('(pointer: coarse)').matches) input.blur(); // close the phone keyboard
+	saveDraft();
+	growCompose();
+	const v = view;
+	const sent = v.mode === 'chat' ? showSent(v, text) : null;
+	if (sent) $('chat').scrollTop = $('chat').scrollHeight;
+	try {
+		await api('/api/send', { name: v.name, text });
+		if (view.mode === 'chat') { $('chat').scrollTop = $('chat').scrollHeight; pollChat(view, true); }
+	} catch (err) {
+		unshowSent(v, sent);
+		input.value = text;
+		saveDraft();
+		growCompose();
+		toast(err.message);
+	}
+};
+
+// Half-typed messages are kept per session, across switching sessions, modes and reloads.
+const draftKey = (name) => `tether.draft.${name}`;
+function saveDraft() {
+	if (!view) return;
+	const t = $('compose-input').value;
+	if (t) localStorage.setItem(draftKey(view.name), t);
+	else localStorage.removeItem(draftKey(view.name));
+}
+
+// Attach: each file is saved on the server for this session and its path is added to the message.
+$('compose-attach').onclick = () => $('compose-file').click();
+$('compose-file').onchange = async () => {
+	const files = [...$('compose-file').files];
+	$('compose-file').value = '';
+	if (!view || !files.length) return;
+	const name = view.name;
+	const btn = $('compose-attach');
+	btn.disabled = true;
+	toast(files.length === 1 ? 'Uploading…' : `Uploading ${files.length} files…`);
+	try {
+		for (const f of files) {
+			const q = new URLSearchParams({ name, filename: f.name });
+			const res = await fetch(`/api/upload?${q}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: f });
+			const data = await res.json().catch(() => ({}));
+			if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+			if (!view || view.name !== name) return;
+			// desktop terminal view has no message box: type the path into the terminal instead
+			if (getComputedStyle($('compose')).display === 'none') { send(enc.encode(`${data.path} `)); continue; }
+			const input = $('compose-input');
+			input.value = (input.value && !/\s$/.test(input.value) ? `${input.value} ` : input.value) + `${data.path} `;
+			saveDraft();
+			growCompose();
+		}
+		if (view) (getComputedStyle($('compose')).display === 'none' ? view.term : $('compose-input')).focus();
+	} catch (err) {
+		toast(err.message);
+	} finally {
+		btn.disabled = false;
+	}
+};
+
+// Jump to latest: shown when scrolled up, with a dot when new messages arrived meanwhile.
+$('chat').addEventListener('scroll', () => {
+	const box = $('chat');
+	if (box.scrollHeight - box.scrollTop - box.clientHeight < 150) { $('jump').hidden = true; $('jump').classList.remove('new'); }
+	else $('jump').hidden = false;
+}, { passive: true });
+$('jump').onclick = () => { const box = $('chat'); box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); };
+$('mode-item').onclick = () => { if (view) setMode(view, view.mode === 'chat' ? 'term' : 'chat'); };
+$('menu-btn').onclick = (e) => { e.stopPropagation(); $('menu').hidden = !$('menu').hidden; };
+$('menu').addEventListener('click', () => { $('menu').hidden = true; });
+document.addEventListener('click', (e) => { if (!$('menu').hidden && !e.target.closest('#menu')) $('menu').hidden = true; });
+// Desktop (real keyboard): Enter sends, Shift-Enter adds a line. Phones: the return key adds a line
+// and the send button sends.
+const desktop = window.matchMedia('(hover: hover) and (pointer: fine)');
+$('compose-input').setAttribute('enterkeyhint', desktop.matches ? 'send' : 'enter');
+$('compose-input').addEventListener('keydown', (e) => {
+	if (e.key === 'Enter' && !e.isComposing && e.shiftKey !== desktop.matches) {
+		e.preventDefault();
+		$('compose').requestSubmit();
+	}
+});
+function growCompose() {
+	const t = $('compose-input');
+	t.style.height = 'auto';
+	t.style.height = `${t.scrollHeight}px`;
+}
+$('compose-input').addEventListener('input', () => { growCompose(); saveDraft(); });
+let pinChatUntil = 0;
+function chatToBottom() { const box = $('chat'); box.scrollTop = box.scrollHeight; }
+$('compose-input').addEventListener('focus', () => {
+	if (!view || view.mode !== 'chat') return;
+	pinChatUntil = Date.now() + 1000;
+	chatToBottom();
+});
+
+function chatFont() {
+	const saved = parseInt(localStorage.getItem('tether.chatFont'), 10);
+	return saved >= 10 && saved <= 24 ? saved : 14;
+}
+
+function applyFont(v) {
+	$('chat').style.setProperty('--chat-fs', `${chatFont()}px`);
+}
+
+function setFont(delta) {
+	if (!view) return;
+	if (view.mode === 'chat') {
+		localStorage.setItem('tether.chatFont', Math.max(10, Math.min(24, chatFont() + delta)));
+		applyFont(view);
+		return;
+	}
+	const size = Math.max(7, Math.min(28, view.term.options.fontSize + delta));
+	localStorage.setItem('tether.fontSize', size);
+	view.term.options.fontSize = size;
+	view.fit.fit();
+}
+$('font-down').onclick = () => setFont(-1);
+$('font-up').onclick = () => setFont(1);
+$('view-kill').onclick = () => { if (view) confirmKill(view.name); };
+$('back').onclick = () => go(null);
+
+// Keep the terminal view sized to the visible viewport when the phone keyboard opens.
+// The keyboard is taken as open when the visible height drops well below the tallest seen so far
+// (window.innerHeight can't be compared against: iOS standalone shrinks it along with the viewport).
+let tallestViewport = 0;
+function fitViewport() {
+	const vv = window.visualViewport;
+	if (!vv) return;
+	tallestViewport = Math.max(tallestViewport, vv.height);
+	document.documentElement.style.setProperty('--vvh', `${vv.height}px`);
+	document.documentElement.classList.toggle('kbd', vv.height < tallestViewport - 120);
+	$('view').style.transform = vv.offsetTop ? `translateY(${vv.offsetTop}px)` : '';
+	if (Date.now() < pinChatUntil) chatToBottom();
+}
+if (window.visualViewport) {
+	visualViewport.addEventListener('resize', fitViewport);
+	visualViewport.addEventListener('scroll', fitViewport);
+}

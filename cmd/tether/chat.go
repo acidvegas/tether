@@ -1,0 +1,653 @@
+// tether - Developed by acidvegas in Go (https://github.com/acidvegas)
+// cmd/tether/chat.go
+
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	chatInitialBytes = 2 << 20 // first load shows what fits in the transcript's last 2MB
+	chatMaxBytes     = 8 << 20 // most read per request; the client keeps polling for the rest
+	chatResultMax    = 3000    // characters of a tool result shown in the chat
+	chatInputMax     = 1500    // characters of a tool call's input shown in the chat
+	chatCodeMax      = 8000    // characters of a command, written file or edit shown in the chat
+	keyGap           = 350 * time.Millisecond
+)
+
+// ChatEvent is one item of the chat view, built from a session transcript.
+type ChatEvent struct {
+	K         string     `json:"k"` // user, queued, unqueued, text, thinking, tool, result, ask
+	ID        string     `json:"id,omitempty"`
+	Text      string     `json:"text,omitempty"`
+	Name      string     `json:"name,omitempty"`
+	Summary   string     `json:"summary,omitempty"`
+	Img       string     `json:"img,omitempty"`  // "offset:block[:part]" of an image in the transcript, for /api/image
+	Code      string     `json:"code,omitempty"` // a tool call's input: the command for Bash, JSON otherwise
+	Lang      string     `json:"lang,omitempty"` // highlight.js language of Code
+	TS        string     `json:"ts,omitempty"`
+	Error     bool       `json:"error,omitempty"`
+	MS        int64      `json:"ms,omitempty"` // how long a thinking block took, as Claude Code recorded it
+	Questions []Question `json:"questions,omitempty"`
+}
+
+// Question is one AskUserQuestion question.
+type Question struct {
+	Question    string `json:"question"`
+	Header      string `json:"header"`
+	MultiSelect bool   `json:"multiSelect"`
+	Options     []struct {
+		Label       string `json:"label"`
+		Description string `json:"description"`
+	} `json:"options"`
+}
+
+// readChat parses transcript lines from offset (or the last chatInitialBytes when offset < 0 or
+// past the end) and returns the events plus the offset to continue from. Only complete lines
+// are consumed, so a line Claude is still writing is picked up on the next call.
+func readChat(path string, offset int64) ([]ChatEvent, int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
+	size := info.Size()
+	start := offset
+	if start < 0 || start > size {
+		start = max(0, size-chatInitialBytes)
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return nil, 0, err
+	}
+	r := bufio.NewReaderSize(io.LimitReader(f, chatMaxBytes), 64<<10)
+	pos := start
+	if start > 0 && start != offset {
+		skipped, _ := r.ReadBytes('\n') // landed mid-line: start at the next one
+		pos += int64(len(skipped))
+	}
+	var events []ChatEvent
+	for {
+		line, err := r.ReadBytes('\n')
+		if err != nil {
+			break // EOF or a partial last line: leave it for next time
+		}
+		events = append(events, lineEvents(line, pos)...)
+		pos += int64(len(line))
+	}
+	return events, pos, nil
+}
+
+// lineEvents turns one transcript line into chat events; at is the line's byte offset, used to
+// point image events back at the line.
+func lineEvents(line []byte, at int64) []ChatEvent {
+	var l struct {
+		Type      string `json:"type"`
+		Sidechain bool   `json:"isSidechain"`
+		Meta      bool   `json:"isMeta"`
+		Timestamp string `json:"timestamp"`
+		ThinkMS   int64  `json:"thinkingDurationMs"`
+		Message   struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
+		Attachment struct {
+			Type   string `json:"type"`
+			Prompt string `json:"prompt"`
+			Mode   string `json:"commandMode"`
+			Origin struct {
+				Kind string `json:"kind"`
+			} `json:"origin"`
+			Timestamp string `json:"timestamp"`
+		} `json:"attachment"`
+	}
+	if json.Unmarshal(line, &l) != nil || l.Sidechain || l.Meta {
+		return nil
+	}
+	// A message typed while Claude works is written as "enqueue" right away; the message itself only
+	// lands when Claude takes it in, which can be many seconds later. "popAll" pulled the queue back
+	// into Claude's input box. Content starting with "<" is a background task notification.
+	if l.Type == "queue-operation" {
+		var q struct {
+			Op      string `json:"operation"`
+			Content string `json:"content"`
+		}
+		json.Unmarshal(line, &q)
+		text := strings.TrimSpace(q.Content)
+		switch {
+		case q.Op == "enqueue" && text != "" && !strings.HasPrefix(text, "<"):
+			return []ChatEvent{{K: "queued", Text: text, TS: l.Timestamp}}
+		case q.Op == "popAll":
+			return []ChatEvent{{K: "unqueued"}}
+		}
+		return nil
+	}
+	// A message typed while Claude was working is absorbed into the running turn and saved as a
+	// queued_command attachment, not a user message. (Background task notifications use the same
+	// attachment with another origin; those stay hidden.)
+	if a := l.Attachment; l.Type == "attachment" && a.Type == "queued_command" && a.Origin.Kind == "human" && a.Mode == "prompt" && strings.TrimSpace(a.Prompt) != "" {
+		ts := a.Timestamp
+		if ts == "" {
+			ts = l.Timestamp
+		}
+		return []ChatEvent{{K: "user", Text: strings.TrimSpace(a.Prompt), TS: ts}}
+	}
+	if l.Type != "user" && l.Type != "assistant" {
+		return nil
+	}
+	var text string
+	if json.Unmarshal(l.Message.Content, &text) == nil {
+		if l.Type == "user" && !isNoise(text) {
+			return []ChatEvent{{K: "user", Text: strings.TrimSpace(text), TS: l.Timestamp}}
+		}
+		return nil
+	}
+	var blocks []struct {
+		Type      string          `json:"type"`
+		Text      string          `json:"text"`
+		Thinking  string          `json:"thinking"`
+		ID        string          `json:"id"`
+		Name      string          `json:"name"`
+		Input     json.RawMessage `json:"input"`
+		ToolUseID string          `json:"tool_use_id"`
+		Content   json.RawMessage `json:"content"`
+		IsError   bool            `json:"is_error"`
+	}
+	if json.Unmarshal(l.Message.Content, &blocks) != nil {
+		return nil
+	}
+	var events []ChatEvent
+	for bi, b := range blocks {
+		switch {
+		case b.Type == "text" && l.Type == "user" && !isNoise(b.Text):
+			events = append(events, ChatEvent{K: "user", Text: strings.TrimSpace(b.Text)})
+		case b.Type == "image" && l.Type == "user":
+			events = append(events, ChatEvent{K: "user", Img: fmt.Sprintf("%d:%d", at, bi)})
+		case b.Type == "text" && l.Type == "assistant" && strings.TrimSpace(b.Text) != "":
+			events = append(events, ChatEvent{K: "text", Text: b.Text})
+		case b.Type == "thinking" && strings.TrimSpace(b.Thinking) != "":
+			events = append(events, ChatEvent{K: "thinking", Text: b.Thinking, MS: l.ThinkMS})
+		case b.Type == "tool_use" && b.Name == "AskUserQuestion":
+			var in struct {
+				Questions []Question `json:"questions"`
+			}
+			json.Unmarshal(b.Input, &in)
+			events = append(events, ChatEvent{K: "ask", ID: b.ID, Questions: in.Questions})
+		case b.Type == "tool_use":
+			code, lang := toolCode(b.Name, b.Input)
+			events = append(events, ChatEvent{K: "tool", ID: b.ID, Name: b.Name, Summary: toolSummary(b.Name, b.Input), Code: code, Lang: lang})
+		case b.Type == "tool_result":
+			ev := ChatEvent{K: "result", ID: b.ToolUseID, Text: clip(resultText(b.Content), chatResultMax), Error: b.IsError}
+			if part := firstImagePart(b.Content); part >= 0 {
+				ev.Img = fmt.Sprintf("%d:%d:%d", at, bi, part)
+			}
+			events = append(events, ev)
+		}
+	}
+	for i := range events {
+		events[i].TS = l.Timestamp
+	}
+	return events
+}
+
+// toolCode is the body shown inside a tool call: the command for Bash, the file content for Write
+// (highlighted by extension), a diff for Edit, indented JSON for anything else.
+func toolCode(name string, input json.RawMessage) (string, string) {
+	var in struct {
+		Command   string `json:"command"`
+		FilePath  string `json:"file_path"`
+		Content   string `json:"content"`
+		OldString string `json:"old_string"`
+		NewString string `json:"new_string"`
+	}
+	json.Unmarshal(input, &in)
+	switch {
+	case name == "Bash" && in.Command != "":
+		return clip(in.Command, chatCodeMax), "bash"
+	case name == "Write" && in.Content != "":
+		return clip(in.Content, chatCodeMax), langForPath(in.FilePath)
+	case name == "Edit" && (in.OldString != "" || in.NewString != ""):
+		return clip(diffLines(in.OldString, in.NewString), chatCodeMax), "diff"
+	}
+	var buf bytes.Buffer
+	if json.Indent(&buf, input, "", "  ") == nil {
+		return clip(buf.String(), chatInputMax), "json"
+	}
+	return clip(string(input), chatInputMax), ""
+}
+
+// diffLines shows an edit as removed (-) and added (+) lines.
+func diffLines(oldText, newText string) string {
+	var b strings.Builder
+	for _, l := range strings.Split(oldText, "\n") {
+		b.WriteString("- " + l + "\n")
+	}
+	for _, l := range strings.Split(newText, "\n") {
+		b.WriteString("+ " + l + "\n")
+	}
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// langForPath picks the highlight.js language for a file name.
+func langForPath(path string) string {
+	ext := strings.ToLower(filepath.Ext(path))
+	langs := map[string]string{
+		".go": "go", ".py": "python", ".js": "javascript", ".mjs": "javascript", ".ts": "typescript", ".sh": "bash",
+		".bash": "bash", ".zsh": "bash", ".json": "json", ".yml": "yaml", ".yaml": "yaml", ".md": "markdown",
+		".html": "xml", ".xml": "xml", ".svg": "xml", ".css": "css", ".rs": "rust", ".c": "c", ".h": "c",
+		".cpp": "cpp", ".lua": "lua", ".sql": "sql", ".toml": "ini", ".ini": "ini", ".conf": "ini", ".service": "ini",
+		".php": "php", ".rb": "ruby", ".java": "java", ".kt": "kotlin", ".swift": "swift", ".mk": "makefile",
+	}
+	if l, ok := langs[ext]; ok {
+		return l
+	}
+	if strings.EqualFold(filepath.Base(path), "Makefile") {
+		return "makefile"
+	}
+	return ""
+}
+
+// toolSummary is the one-line label of a tool call.
+func toolSummary(name string, input json.RawMessage) string {
+	var in map[string]any
+	json.Unmarshal(input, &in)
+	for _, k := range []string{"description", "command", "file_path", "path", "pattern", "url", "query", "prompt", "skill"} {
+		if s, ok := in[k].(string); ok && s != "" {
+			return clip(strings.Join(strings.Fields(s), " "), 140)
+		}
+	}
+	return ""
+}
+
+// firstImagePart returns the index of the first image inside a tool result's content, or -1.
+func firstImagePart(raw json.RawMessage) int {
+	var parts []struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(raw, &parts) != nil {
+		return -1
+	}
+	for i, p := range parts {
+		if p.Type == "image" {
+			return i
+		}
+	}
+	return -1
+}
+
+type imageSource struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type"`
+	Data      string `json:"data"`
+}
+
+// transcriptImage reads the image a ChatEvent.Img ref points at: the line at offset, its content
+// block, and for a tool result the part inside it. Only base64 png/jpeg/gif/webp is served.
+func transcriptImage(path, ref string) (string, []byte, error) {
+	f := strings.Split(ref, ":")
+	if len(f) < 2 || len(f) > 3 {
+		return "", nil, errors.New("bad image ref")
+	}
+	n := make([]int64, len(f))
+	for i, x := range f {
+		v, err := strconv.ParseInt(x, 10, 64)
+		if err != nil || v < 0 {
+			return "", nil, errors.New("bad image ref")
+		}
+		n[i] = v
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return "", nil, err
+	}
+	defer file.Close()
+	if _, err := file.Seek(n[0], io.SeekStart); err != nil {
+		return "", nil, err
+	}
+	line, err := bufio.NewReaderSize(file, 64<<10).ReadBytes('\n')
+	if err != nil {
+		return "", nil, errors.New("image line not found")
+	}
+	var l struct {
+		Message struct {
+			Content []struct {
+				Type    string          `json:"type"`
+				Source  imageSource     `json:"source"`
+				Content json.RawMessage `json:"content"`
+			} `json:"content"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(line, &l) != nil || int(n[1]) >= len(l.Message.Content) {
+		return "", nil, errors.New("image not found")
+	}
+	block := l.Message.Content[n[1]]
+	src := block.Source
+	if len(n) == 3 {
+		var parts []struct {
+			Type   string      `json:"type"`
+			Source imageSource `json:"source"`
+		}
+		if json.Unmarshal(block.Content, &parts) != nil || int(n[2]) >= len(parts) || parts[n[2]].Type != "image" {
+			return "", nil, errors.New("image not found")
+		}
+		src = parts[n[2]].Source
+	} else if block.Type != "image" {
+		return "", nil, errors.New("image not found")
+	}
+	switch src.MediaType {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+	default:
+		return "", nil, errors.New("unsupported image type")
+	}
+	if src.Type != "base64" {
+		return "", nil, errors.New("unsupported image source")
+	}
+	data, err := base64.StdEncoding.DecodeString(src.Data)
+	if err != nil {
+		return "", nil, errors.New("bad image data")
+	}
+	return src.MediaType, data, nil
+}
+
+func resultText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	json.Unmarshal(raw, &parts)
+	var out []string
+	for _, p := range parts {
+		switch p.Type {
+		case "text":
+			out = append(out, p.Text)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
+}
+
+// pendingAsk returns the latest AskUserQuestion in the transcript that has no answer yet.
+func pendingAsk(path string) (ChatEvent, bool) {
+	events, _, err := readChat(path, -1)
+	if err != nil {
+		return ChatEvent{}, false
+	}
+	answered := map[string]bool{}
+	for _, e := range events {
+		if e.K == "result" {
+			answered[e.ID] = true
+		}
+	}
+	for i := len(events) - 1; i >= 0; i-- {
+		if e := events[i]; e.K == "ask" {
+			if answered[e.ID] {
+				return ChatEvent{}, false
+			}
+			return e, true
+		}
+	}
+	return ChatEvent{}, false
+}
+
+// Answer is the reply to one question: 1-based option numbers, or free text for a single-select question.
+type Answer struct {
+	Choices []int  `json:"choices"`
+	Text    string `json:"text"`
+}
+
+// answerKeys turns answers into the keystrokes Claude Code's question menu expects (measured on
+// Claude Code 2.1.336): a single-select option is its number, which also moves to the next
+// question; free text is the "Type something" number, the text, then Enter; multi-select options
+// toggle with their numbers and Tab moves on; free text on a multi-select question means moving
+// the cursor down to the "Type something" row, typing, then Tab and Enter. A review screen follows, where 1 submits, unless the
+// whole thing was one single-select question, which submits straight away. Each item is a tmux
+// key name, or text to type when prefixed with "lit:".
+func answerKeys(qs []Question, answers []Answer) ([]string, error) {
+	if len(qs) == 0 || len(answers) != len(qs) {
+		return nil, errors.New("answer every question")
+	}
+	var keys []string
+	for i, q := range qs {
+		a, n := answers[i], len(q.Options)
+		if n == 0 || n > 8 {
+			return nil, fmt.Errorf("question %d: unsupported option count", i+1)
+		}
+		seen := map[int]bool{}
+		for _, c := range a.Choices {
+			if c < 1 || c > n || seen[c] {
+				return nil, fmt.Errorf("question %d: bad option %d", i+1, c)
+			}
+			seen[c] = true
+		}
+		text := strings.TrimSpace(strings.ReplaceAll(a.Text, "\n", " "))
+		switch {
+		case q.MultiSelect:
+			if len(a.Choices) == 0 && text == "" {
+				return nil, fmt.Errorf("question %d: pick at least one option", i+1)
+			}
+			for _, c := range a.Choices {
+				keys = append(keys, strconv.Itoa(c))
+			}
+			if text == "" {
+				keys = append(keys, "Tab")
+				break
+			}
+			for range n {
+				keys = append(keys, "Down")
+			}
+			keys = append(keys, "lit:"+text, "Tab", "Enter")
+		case text != "" && len(a.Choices) == 0:
+			keys = append(keys, strconv.Itoa(n+1), "lit:"+text, "Enter")
+		case len(a.Choices) == 1 && text == "":
+			keys = append(keys, strconv.Itoa(a.Choices[0]))
+		default:
+			return nil, fmt.Errorf("question %d: pick one option or type an answer", i+1)
+		}
+	}
+	if len(qs) > 1 || qs[0].MultiSelect {
+		keys = append(keys, "1")
+	}
+	return keys, nil
+}
+
+var keyLocks sync.Map // session name -> *sync.Mutex, so two key sequences never interleave
+
+func sessionLock(name string) *sync.Mutex {
+	m, _ := keyLocks.LoadOrStore(name, &sync.Mutex{})
+	return m.(*sync.Mutex)
+}
+
+// sendKeys types keys into the session one at a time, pausing so each is handled before the next.
+func sendKeys(name string, keys []string) error {
+	mu := sessionLock(name)
+	mu.Lock()
+	defer mu.Unlock()
+	target := "=" + name + ":"
+	for i, k := range keys {
+		if i > 0 {
+			time.Sleep(keyGap)
+		}
+		var err error
+		if lit, ok := strings.CutPrefix(k, "lit:"); ok {
+			_, err = tmux("send-keys", "-t", target, "-l", "--", lit)
+		} else {
+			_, err = tmux("send-keys", "-t", target, k)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sendText pastes text into the session as one bracketed paste (so "?" or "/" at the start are not
+// read as shortcuts and newlines stay inside the message), then presses Enter.
+func sendText(name, text string) error {
+	mu := sessionLock(name)
+	mu.Lock()
+	defer mu.Unlock()
+	target := "=" + name + ":"
+	if text != "" {
+		buf := "tether-" + name
+		if _, err := tmux("set-buffer", "-b", buf, "--", text); err != nil {
+			return err
+		}
+		if _, err := tmux("paste-buffer", "-p", "-d", "-b", buf, "-t", target); err != nil {
+			return err
+		}
+		time.Sleep(120 * time.Millisecond)
+	}
+	_, err := tmux("send-keys", "-t", target, "Enter")
+	return err
+}
+
+// activityRe matches Claude Code's live status line, like "* Causing problems… (7s · ↓ 207 tokens)",
+// capturing the words and the elapsed time; token counts and hints after a "·" are dropped.
+var activityRe = regexp.MustCompile(`^\S\s(.+…)\s*\((\d+[smh][^·)]*?)\s*(?:·[^)]*)?\)\s*$`)
+
+// activityText returns "Causing problems… (7s)" for a status line, or "".
+func activityText(line string) string {
+	m := activityRe.FindStringSubmatch(strings.TrimSpace(line))
+	if m == nil {
+		return ""
+	}
+	return m[1] + " (" + m[2] + ")"
+}
+
+// paneActivity returns what Claude's status line says it is doing right now, read from the pane.
+func paneActivity(name string) string {
+	out, err := tmux("capture-pane", "-p", "-t", "="+name+":")
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	for i := len(lines) - 1; i >= 0 && i >= len(lines)-20; i-- {
+		if a := activityText(lines[i]); a != "" {
+			return a
+		}
+	}
+	return ""
+}
+
+// Prompt is a numbered menu Claude is showing that its transcript doesn't describe: a permission
+// prompt ("Do you want to proceed? 1. Yes 2. No") or a plan approval.
+type Prompt struct {
+	Title    string         `json:"title"`
+	Question string         `json:"question"`
+	Options  []PromptOption `json:"options"`
+}
+
+type PromptOption struct {
+	N     int    `json:"n"`
+	Label string `json:"label"`
+}
+
+var (
+	promptOptionRe = regexp.MustCompile(`^\s*(?:❯\s*)?([1-9])\.\s+(.+?)\s*$`)
+	promptRuleRe   = regexp.MustCompile(`^\s*[─━]{10,}\s*$`)
+)
+
+// panePrompt reads the numbered menu at the bottom of the pane: the option lines (numbered from 1),
+// the question line above them and the title under the last horizontal rule.
+func panePrompt(name string) (Prompt, bool) {
+	out, err := tmux("capture-pane", "-p", "-t", "="+name+":")
+	if err != nil {
+		return Prompt{}, false
+	}
+	return parsePrompt(strings.Split(strings.TrimRight(out, "\n"), "\n"))
+}
+
+func parsePrompt(lines []string) (Prompt, bool) {
+	end := -1
+	for i := len(lines) - 1; i >= 0 && i >= len(lines)-25; i-- {
+		if promptOptionRe.MatchString(lines[i]) {
+			end = i
+			break
+		}
+	}
+	if end < 0 {
+		return Prompt{}, false
+	}
+	start := end
+	for start > 0 && promptOptionRe.MatchString(lines[start-1]) {
+		start--
+	}
+	var p Prompt
+	for i := start; i <= end; i++ {
+		m := promptOptionRe.FindStringSubmatch(lines[i])
+		n, _ := strconv.Atoi(m[1])
+		if n != len(p.Options)+1 {
+			return Prompt{}, false // not a clean 1..n menu
+		}
+		p.Options = append(p.Options, PromptOption{N: n, Label: m[2]})
+	}
+	for i := start - 1; i >= 0; i-- {
+		if t := strings.TrimSpace(lines[i]); t != "" {
+			p.Question = t
+			break
+		}
+	}
+	for i := start - 1; i >= 0; i-- {
+		if promptRuleRe.MatchString(lines[i]) {
+			for j := i + 1; j < start; j++ {
+				if t := strings.TrimSpace(lines[j]); t != "" {
+					p.Title = t
+					break
+				}
+			}
+			break
+		}
+	}
+	if len(p.Options) < 2 || p.Question == "" {
+		return Prompt{}, false
+	}
+	return p, true
+}
+
+// waitCleared polls until gone reports true or the timeout passes; it reports whether it cleared.
+func waitCleared(timeout time.Duration, gone func() bool) bool {
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(300 * time.Millisecond) {
+		if gone() {
+			return true
+		}
+	}
+	return gone()
+}
+
+// sessionTranscript returns the transcript path the hooks recorded for a live session.
+func sessionTranscript(name string) (string, bool) {
+	st, ok := readStates()[name]
+	if !ok || st.Transcript == "" {
+		return "", false
+	}
+	if _, ok := transcripts.byPath(st.Transcript); !ok {
+		return "", false
+	}
+	return st.Transcript, true
+}

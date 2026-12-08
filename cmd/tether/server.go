@@ -1,0 +1,822 @@
+// tether - Developed by acidvegas in Go (https://github.com/acidvegas)
+// cmd/tether/server.go
+
+package main
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"html/template"
+	"io"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/creack/pty"
+)
+
+//go:embed assets/web
+var webFS embed.FS
+
+//go:embed assets/error.html
+var errorHTML string
+
+var errorTmpl = template.Must(template.New("error").Parse(errorHTML))
+
+const (
+	recentWindow = 7 * 24 * time.Hour
+	pingEvery    = 20 * time.Second
+	pingTimeout  = 25 * time.Second
+	writeTimeout = 10 * time.Second
+)
+
+type server struct {
+	claude   []string // claude binary plus any flags for web-launched sessions
+	hostname string
+	unix     bool            // listening on a private socket: only the HTTPS proxy in front can connect
+	root     context.Context // canceled on shutdown, ends every viewer
+	viewers  sync.WaitGroup
+
+	// The live list is reused for a second: every chat poll (each 0.8s per open tab while Claude
+	// works) needs it, and building it runs tmux and reads every state file.
+	liveMu   sync.Mutex
+	liveAt   time.Time
+	liveList []liveSession
+	liveIDs  map[string]bool
+}
+
+func serve(listen string, skipPermissions bool) error {
+	claude, err := claudePath()
+	if err != nil {
+		return err
+	}
+	hostname, _ := os.Hostname()
+	root, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	argv := claudeArgv(claude)
+	if skipPermissions {
+		argv = append(argv, "--dangerously-skip-permissions")
+	}
+	s := &server{claude: argv, hostname: strings.ToLower(hostname), root: root, unix: strings.HasPrefix(listen, "unix:")}
+
+	static, _ := fs.Sub(webFS, "assets/web")
+	mux := http.NewServeMux()
+	files := http.FileServerFS(static)
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+		if name == "" {
+			name = "."
+		}
+		if _, err := fs.Stat(static, name); err != nil && !isAPI(r) {
+			errorPage(w, http.StatusNotFound, "Page not found", "There's nothing at this address.")
+			return
+		}
+		files.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("GET /offline.html", func(w http.ResponseWriter, r *http.Request) {
+		errorPage(w, http.StatusOK, "Can't reach tether", "This device can't reach the server. tether may be restarting, or this device is off the network.")
+	})
+	mux.HandleFunc("GET /api/sessions", s.handleSessions)
+	mux.HandleFunc("GET /api/dirs", s.handleDirs)
+	mux.HandleFunc("POST /api/new", s.handleNew)
+	mux.HandleFunc("POST /api/resume", s.handleResume)
+	mux.HandleFunc("POST /api/kill", s.handleKill)
+	mux.HandleFunc("GET /ws", s.handleWS)
+	mux.HandleFunc("GET /api/chat", s.handleChat)
+	mux.HandleFunc("POST /api/send", s.handleSend)
+	mux.HandleFunc("POST /api/answer", s.handleAnswer)
+	mux.HandleFunc("POST /api/key", s.handleKey)
+	mux.HandleFunc("POST /api/prompt", s.handlePrompt)
+	mux.HandleFunc("GET /api/image", s.handleImage)
+	mux.HandleFunc("POST /api/upload", s.handleUpload)
+
+	srv := &http.Server{Handler: s.guard(mux), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
+	ln, err := listenOn(listen)
+	if err != nil {
+		return err
+	}
+	log.Printf("tether listening on %s", listen)
+
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Serve(ln) }()
+	select {
+	case err := <-errc:
+		return err
+	case <-root.Done():
+	}
+	log.Print("shutting down")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	srv.Shutdown(ctx)
+	s.viewers.Wait()
+	return nil
+}
+
+// listenOn opens a TCP address, or a Unix socket for "unix:/path". The socket is made private to
+// this user (a proxy running as root can still reach it), so no other local process or
+// container can talk to tether the way it could to a loopback port.
+func listenOn(addr string) (net.Listener, error) {
+	path, ok := strings.CutPrefix(addr, "unix:")
+	if !ok {
+		return net.Listen("tcp", addr)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	os.Remove(path) // left behind by a previous run
+	old := syscall.Umask(0o177)
+	ln, err := net.Listen("unix", path)
+	syscall.Umask(old)
+	return ln, err
+}
+
+// guard rejects requests for unknown Host names (DNS rebinding) and cross-site writes,
+// and sets the security headers.
+func (s *server) guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// On the Unix socket only the HTTPS proxy can connect, and its certificate already pins the
+		// name, so the host it forwards is trusted. It may send "Host: localhost" and the real name in
+		// X-Forwarded-Host.
+		if s.unix {
+			if fh := r.Header.Get("X-Forwarded-Host"); fh != "" {
+				r.Host = fh
+			}
+		} else if !s.allowedHost(r.Host) {
+			if isAPI(r) {
+				http.Error(w, "unknown host", http.StatusForbidden)
+			} else {
+				errorPage(w, http.StatusForbidden, "Unknown address", "tether only answers on this machine's own name or IP address.")
+			}
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			ct := r.Header.Get("Content-Type")
+			upload := r.URL.Path == "/api/upload" && ct == "application/octet-stream"
+			if !sameOrigin(r) || (ct != "application/json" && !upload) {
+				if isAPI(r) {
+					http.Error(w, "forbidden", http.StatusForbidden)
+				} else {
+					errorPage(w, http.StatusForbidden, "Request refused", "That request came from another site or in an unexpected form, so tether refused it.")
+				}
+				return
+			}
+		}
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ws://"+r.Host+" wss://"+r.Host+"; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Cache-Control", "no-cache")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// allowedHost accepts IP literals, localhost, and this machine's own hostname.
+func (s *server) allowedHost(hostport string) bool {
+	host, port, err := net.SplitHostPort(hostport)
+	if err != nil {
+		host = hostport
+	} else if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+		return false
+	}
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	if net.ParseIP(host) != nil || host == "localhost" {
+		return true
+	}
+	return s.hostname != "" && host == s.hostname
+}
+
+func sameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return false
+	}
+	return origin == "http://"+r.Host || origin == "https://"+r.Host
+}
+
+type liveSession struct {
+	Name      string    `json:"name"`
+	State     string    `json:"state"`
+	Cwd       string    `json:"cwd"`
+	Title     string    `json:"title"`
+	Prompt    string    `json:"prompt"`
+	SessionID string    `json:"session_id"`
+	Updated   time.Time `json:"updated"` // last transcript write: new messages
+	Created   time.Time `json:"created"`
+	Activity  time.Time `json:"activity"`
+	Attached  int       `json:"attached"`
+}
+
+func (s *server) live() ([]liveSession, map[string]bool, error) {
+	s.liveMu.Lock()
+	defer s.liveMu.Unlock()
+	if s.liveList != nil && time.Since(s.liveAt) < time.Second {
+		return s.liveList, s.liveIDs, nil
+	}
+	list, ids, err := scanLive()
+	if err != nil {
+		return nil, nil, err
+	}
+	s.liveList, s.liveIDs, s.liveAt = list, ids, time.Now()
+	return list, ids, nil
+}
+
+// forgetLive drops the cached live list after tether itself changed a session.
+func (s *server) forgetLive() {
+	s.liveMu.Lock()
+	s.liveList = nil
+	s.liveMu.Unlock()
+}
+
+// scanLive lists the live sessions with their state and transcript summary.
+func scanLive() ([]liveSession, map[string]bool, error) {
+	list, err := listSessions()
+	if err != nil {
+		return nil, nil, err
+	}
+	reapStates(list)
+	states := readStates()
+	ids := map[string]bool{}
+	out := make([]liveSession, 0, len(list))
+	for _, l := range list {
+		st := states[l.Name]
+		ls := liveSession{Name: l.Name, State: sessionState(l, st), Cwd: l.Cwd, SessionID: st.SessionID, Created: l.Created, Activity: l.Activity, Attached: l.Attached}
+		if t, ok := transcripts.byPath(st.Transcript); ok {
+			ls.Title, ls.Prompt, ls.Updated = t.Title, t.Prompt, t.Modified
+		}
+		if st.SessionID != "" {
+			ids[st.SessionID] = true
+		}
+		out = append(out, ls)
+	}
+	return out, ids, nil
+}
+
+func (s *server) handleSessions(w http.ResponseWriter, r *http.Request) {
+	live, ids, err := s.live()
+	if err != nil {
+		httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	recent := []Transcript{}
+	for _, t := range transcripts.recent(recentWindow) {
+		if !ids[t.ID] {
+			recent = append(recent, t)
+		}
+	}
+	writeJSON(w, map[string]any{"live": live, "recent": recent, "limits": planLimits()})
+}
+
+func (s *server) handleDirs(w http.ResponseWriter, r *http.Request) {
+	dirs := []string{}
+	for _, d := range transcripts.dirs() {
+		if _, err := checkDir(d, newRoot()); err == nil {
+			dirs = append(dirs, d)
+		}
+	}
+	writeJSON(w, dirs)
+}
+
+func (s *server) handleNew(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Dir string `json:"dir"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	dir, err := checkDir(req.Dir, newRoot())
+	if err != nil {
+		httpError(w, err, http.StatusBadRequest)
+		return
+	}
+	s.start(w, dir, s.claude)
+}
+
+func (s *server) handleResume(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID string `json:"id"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	t, ok := transcripts.find(req.ID)
+	if !ok {
+		httpError(w, errors.New("unknown session"), http.StatusNotFound)
+		return
+	}
+	// Resuming a transcript that is already open would run two claudes on one session.
+	live, _, err := s.live()
+	if err != nil {
+		httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	for _, l := range live {
+		if l.SessionID == t.ID {
+			writeJSON(w, map[string]string{"name": l.Name})
+			return
+		}
+	}
+	home, _ := os.UserHomeDir()
+	dir, err := checkDir(t.Cwd, home)
+	if err != nil {
+		httpError(w, err, http.StatusBadRequest)
+		return
+	}
+	s.start(w, dir, append(slices.Clone(s.claude), "--resume", t.ID))
+}
+
+func (s *server) start(w http.ResponseWriter, dir string, argv []string) {
+	name, err := newSession(dir, argv)
+	if err != nil {
+		httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	s.forgetLive()
+	log.Printf("started %s in %s", name, dir)
+	writeJSON(w, map[string]string{"name": name})
+}
+
+func (s *server) handleKill(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if !validName(req.Name) || !sessionExists(req.Name) {
+		httpError(w, errors.New("unknown session"), http.StatusNotFound)
+		return
+	}
+	if err := killSession(req.Name); err != nil {
+		httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	s.forgetLive()
+	log.Printf("killed %s", req.Name)
+	writeJSON(w, map[string]string{"name": req.Name})
+}
+
+// newRoot is the only tree new sessions can be started in from the web UI.
+func newRoot() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, "dev")
+}
+
+// liveSessionNamed returns the live session with this name.
+func (s *server) liveSessionNamed(name string) (liveSession, bool) {
+	if !validName(name) {
+		return liveSession{}, false
+	}
+	live, _, err := s.live()
+	if err != nil {
+		return liveSession{}, false
+	}
+	for _, l := range live {
+		if l.Name == name {
+			touchWebUse(name) // every chat poll, message, answer and key goes through here
+			return l, true
+		}
+	}
+	return liveSession{}, false
+}
+
+// handleChat returns chat events from a session's transcript, from offset onward (or the recent
+// tail when offset is missing). The transcript id lets the client notice /clear or a resume
+// switching the session to a new transcript.
+func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
+	l, ok := s.liveSessionNamed(r.URL.Query().Get("name"))
+	if !ok {
+		httpError(w, errors.New("unknown session"), http.StatusNotFound)
+		return
+	}
+	path, ok := sessionTranscript(l.Name)
+	if !ok {
+		writeJSON(w, map[string]any{"events": []ChatEvent{}, "offset": -1, "transcript": "", "state": l.State})
+		return
+	}
+	offset := int64(-1)
+	if o, err := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64); err == nil && r.URL.Query().Get("transcript") == l.SessionID {
+		offset = o
+	}
+	events, next, err := readChat(path, offset)
+	if err != nil {
+		httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	if events == nil {
+		events = []ChatEvent{}
+	}
+	resp := map[string]any{"events": events, "offset": next, "transcript": l.SessionID, "state": l.State, "title": l.Title}
+	switch l.State {
+	case "working":
+		resp["activity"] = paneActivity(l.Name)
+	case "waiting":
+		if _, asking := pendingAsk(path); !asking {
+			if p, ok := panePrompt(l.Name); ok {
+				resp["prompt"] = p
+			}
+		}
+	}
+	writeJSON(w, resp)
+}
+
+func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+		Text string `json:"text"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if _, ok := s.liveSessionNamed(req.Name); !ok {
+		httpError(w, errors.New("unknown session"), http.StatusNotFound)
+		return
+	}
+	if err := sendText(req.Name, req.Text); err != nil {
+		httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// handleAnswer answers the session's pending AskUserQuestion. The id must match the question that
+// is actually waiting, so a stale page can't type keys into a different prompt.
+func (s *server) handleAnswer(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name    string   `json:"name"`
+		ID      string   `json:"id"`
+		Answers []Answer `json:"answers"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if _, ok := s.liveSessionNamed(req.Name); !ok {
+		httpError(w, errors.New("unknown session"), http.StatusNotFound)
+		return
+	}
+	path, ok := sessionTranscript(req.Name)
+	if !ok {
+		httpError(w, errors.New("no transcript for this session"), http.StatusConflict)
+		return
+	}
+	ask, ok := pendingAsk(path)
+	if !ok || ask.ID != req.ID {
+		httpError(w, errors.New("that question is no longer waiting"), http.StatusConflict)
+		return
+	}
+	keys, err := answerKeys(ask.Questions, req.Answers)
+	if err != nil {
+		httpError(w, err, http.StatusBadRequest)
+		return
+	}
+	if err := sendKeys(req.Name, keys); err != nil {
+		httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	// The keys only work if Claude's menu behaves as measured; check the question really closed.
+	if !waitCleared(6*time.Second, func() bool { p, ok := pendingAsk(path); return !ok || p.ID != req.ID }) {
+		httpError(w, errors.New("claude did not take the answer: open the terminal and answer there"), http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// handlePrompt picks an option of the numbered menu Claude is showing (permission prompt, plan
+// approval). The question must still match what the pane shows, so a stale page can't press keys
+// into a different menu.
+func (s *server) handlePrompt(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name     string `json:"name"`
+		Question string `json:"question"`
+		N        int    `json:"n"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if _, ok := s.liveSessionNamed(req.Name); !ok {
+		httpError(w, errors.New("unknown session"), http.StatusNotFound)
+		return
+	}
+	p, ok := panePrompt(req.Name)
+	if !ok || p.Question != req.Question || req.N < 1 || req.N > len(p.Options) {
+		httpError(w, errors.New("that prompt is no longer showing"), http.StatusConflict)
+		return
+	}
+	if err := sendKeys(req.Name, []string{strconv.Itoa(req.N)}); err != nil {
+		httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	if !waitCleared(4*time.Second, func() bool { q, ok := panePrompt(req.Name); return !ok || q.Question != req.Question }) {
+		httpError(w, errors.New("claude did not take the choice: open the terminal and answer there"), http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// handleImage serves an image from the session's current transcript.
+func (s *server) handleImage(w http.ResponseWriter, r *http.Request) {
+	l, ok := s.liveSessionNamed(r.URL.Query().Get("name"))
+	if !ok {
+		http.Error(w, "unknown session", http.StatusNotFound)
+		return
+	}
+	path, ok := sessionTranscript(l.Name)
+	if !ok || r.URL.Query().Get("transcript") != l.SessionID {
+		http.Error(w, "unknown transcript", http.StatusNotFound)
+		return
+	}
+	mediaType, data, err := transcriptImage(path, r.URL.Query().Get("ref"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", mediaType)
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.Write(data)
+}
+
+// handleKey sends one of a few named keys: Esc interrupts Claude, Shift-Tab cycles its mode.
+func (s *server) handleKey(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+		Key  string `json:"key"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	key, ok := map[string]string{"escape": "Escape", "shift-tab": "BTab", "enter": "Enter", "ctrl-c": "C-c"}[req.Key]
+	if !ok {
+		httpError(w, errors.New("unknown key"), http.StatusBadRequest)
+		return
+	}
+	if _, ok := s.liveSessionNamed(req.Name); !ok {
+		httpError(w, errors.New("unknown session"), http.StatusNotFound)
+		return
+	}
+	if err := sendKeys(req.Name, []string{key}); err != nil {
+		httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	// Esc and Ctrl-C interrupt Claude, and Claude Code runs no hook on an interrupt, so the session
+	// would stay "working" or "waiting" (on a question that's gone) until its next turn.
+	if key == "Escape" || key == "C-c" {
+		markInterrupted(req.Name)
+		s.forgetLive()
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// checkDir accepts an existing directory at or below root. Symlinks are resolved first, so a
+// link inside root that points elsewhere (like ~/dev/scratch -> /tmp) is rejected.
+func checkDir(dir, root string) (string, error) {
+	if !filepath.IsAbs(dir) {
+		return "", errors.New("directory must be an absolute path")
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", errors.New("no such directory")
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", errors.New("no such directory: " + root)
+	}
+	if real != realRoot && !strings.HasPrefix(real, realRoot+string(filepath.Separator)) {
+		return "", errors.New("directory must be inside " + root)
+	}
+	if st, err := os.Stat(real); err != nil || !st.IsDir() {
+		return "", errors.New("not a directory")
+	}
+	return filepath.Clean(dir), nil
+}
+
+// handleWS attaches a tmux client on a PTY to the session and relays it over a WebSocket.
+// Binary frames carry terminal bytes both ways; text frames carry JSON control messages.
+func (s *server) handleWS(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name")
+	cols, _ := strconv.Atoi(r.URL.Query().Get("cols"))
+	rows, _ := strconv.Atoi(r.URL.Query().Get("rows"))
+	if !validName(name) || !sessionExists(name) {
+		http.Error(w, "unknown session", http.StatusNotFound)
+		return
+	}
+
+	// Accept rejects any Origin whose host differs from the request Host.
+	c, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	c.SetReadLimit(1 << 20)
+	touchWebUse(name)
+
+	s.viewers.Add(1)
+	defer s.viewers.Done()
+	ctx, cancel := context.WithCancel(s.root)
+	defer cancel()
+
+	cmd := exec.Command("tmux", tmuxArgs("attach-session", "-t", "="+name)...)
+	cmd.Env = append(cleanEnv(), "TERM=xterm-256color", "COLORTERM=truecolor")
+	ptmx, err := pty.StartWithAttrs(cmd, winsize(cols, rows), &syscall.SysProcAttr{Setsid: true, Setctty: true, Pdeathsig: syscall.SIGKILL})
+	if err != nil {
+		c.Close(websocket.StatusInternalError, "attach failed")
+		return
+	}
+	log.Printf("viewer attached to %s", name)
+	defer func() {
+		cmd.Process.Signal(syscall.SIGHUP) // tmux client detaches cleanly on hangup
+		ptmx.Close()
+		done := make(chan struct{})
+		go func() { cmd.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			cmd.Process.Kill()
+			<-done
+		}
+		log.Printf("viewer detached from %s", name)
+	}()
+
+	// PTY -> browser. EOF means the tmux client exited: session ended or was killed.
+	go func() {
+		defer cancel()
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := ptmx.Read(buf)
+			if n > 0 {
+				wctx, wcancel := context.WithTimeout(ctx, writeTimeout)
+				werr := c.Write(wctx, websocket.MessageBinary, buf[:n])
+				wcancel()
+				if werr != nil {
+					return
+				}
+			}
+			if err != nil {
+				wctx, wcancel := context.WithTimeout(ctx, time.Second)
+				c.Write(wctx, websocket.MessageText, []byte(`{"t":"exit"}`))
+				wcancel()
+				c.Close(websocket.StatusNormalClosure, "session ended")
+				return
+			}
+		}
+	}()
+
+	// Keepalive: a phone that sleeps leaves a dead socket; this notices and frees the viewer.
+	go func() {
+		t := time.NewTicker(pingEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				pctx, pcancel := context.WithTimeout(ctx, pingTimeout)
+				err := c.Ping(pctx)
+				pcancel()
+				if err != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+
+	// Browser -> PTY.
+	for {
+		typ, data, err := c.Read(ctx)
+		if err != nil {
+			c.CloseNow()
+			return
+		}
+		if typ == websocket.MessageBinary {
+			if _, err := ptmx.Write(data); err != nil {
+				return
+			}
+			continue
+		}
+		var msg struct {
+			T    string `json:"t"`
+			Cols int    `json:"cols"`
+			Rows int    `json:"rows"`
+		}
+		if json.Unmarshal(data, &msg) != nil {
+			continue
+		}
+		if msg.T == "resize" {
+			pty.Setsize(ptmx, winsize(msg.Cols, msg.Rows))
+		}
+	}
+}
+
+func winsize(cols, rows int) *pty.Winsize {
+	return &pty.Winsize{Cols: uint16(clamp(cols, 20, 500, 80)), Rows: uint16(clamp(rows, 5, 300, 24))}
+}
+
+func clamp(v, lo, hi, def int) int {
+	if v == 0 {
+		return def
+	}
+	return min(max(v, lo), hi)
+}
+
+// handleUpload saves a file sent from the page (a photo, a log) for a session and returns its path,
+// which the page puts into the message so Claude can read the file.
+func (s *server) handleUpload(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name")
+	if _, ok := s.liveSessionNamed(name); !ok {
+		httpError(w, errors.New("unknown session"), http.StatusNotFound)
+		return
+	}
+	dir := filepath.Join(uploadsDir(), name)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	f, err := os.CreateTemp(dir, time.Now().Format("150405")+"-*-"+uploadName(r.URL.Query().Get("filename")))
+	if err != nil {
+		httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	_, err = io.Copy(f, http.MaxBytesReader(w, r.Body, 50<<20))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		httpError(w, errors.New("upload failed (the limit is 50 MB)"), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, map[string]string{"path": f.Name()})
+}
+
+// uploadName keeps a short, safe file name: letters, digits, dot, dash and underscore only.
+func uploadName(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 128 && (r == '.' || r == '-' || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+			return r
+		}
+		return '_'
+	}, filepath.Base(s))
+	s = strings.TrimLeft(s, "._")
+	if len(s) > 80 {
+		s = s[len(s)-80:]
+	}
+	if s == "" {
+		return "file"
+	}
+	return s
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(v); err != nil {
+		httpError(w, errors.New("bad request"), http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}
+
+// isAPI reports whether the request is for the API or the terminal socket, which keep plain errors
+// for the app's own code to read instead of the HTML error page.
+func isAPI(r *http.Request) bool {
+	return strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/ws"
+}
+
+// errorPage answers a browser with the styled error page. The offline page is the same page with
+// status 200, so the service worker can cache it; it shows "offline" in place of the code.
+func errorPage(w http.ResponseWriter, code int, title, text string) {
+	css, _ := webFS.ReadFile("assets/web/error.css")
+	page := struct {
+		Code, Title, Text, Action string
+		CSS                       template.CSS
+	}{strconv.Itoa(code), title, text, "Back to sessions", template.CSS(css)}
+	if code == http.StatusOK {
+		page.Code, page.Action = "offline", "Try again"
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(code)
+	errorTmpl.Execute(w, page)
+}
+
+func httpError(w http.ResponseWriter, err error, code int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+}

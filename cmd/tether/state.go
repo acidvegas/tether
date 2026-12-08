@@ -1,0 +1,288 @@
+// tether - Developed by acidvegas in Go (https://github.com/acidvegas)
+// cmd/tether/state.go
+
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// idleAfter: a "working" session with no pane output for this long is shown as idle
+// (Claude Code fires no hook when the user interrupts a turn with Esc).
+const idleAfter = 45 * time.Second
+
+// HookState is what the Claude Code hooks last reported for a session.
+type HookState struct {
+	State      string `json:"state"` // working, waiting, idle
+	Event      string `json:"event"`
+	SessionID  string `json:"session_id"`
+	Transcript string `json:"transcript"`
+	Cwd        string `json:"cwd"`
+	Updated    int64  `json:"updated"`
+}
+
+func sessionsDir() string { return filepath.Join(stateDir(), "sessions") }
+
+func uploadsDir() string { return filepath.Join(stateDir(), "uploads") }
+
+// limitsPath holds the plan usage last seen by `tether limits`.
+func limitsPath() string { return filepath.Join(stateDir(), "limits.json") }
+
+// webUseDir holds one empty file per session, touched whenever the web UI views or drives it.
+func webUseDir() string { return filepath.Join(stateDir(), "webuse") }
+
+// pushWindow is how recently a session must have been used from the web UI to get "waiting" pushes.
+const pushWindow = time.Hour
+
+// touchWebUse records that the web UI just used this session (at most every 30s, to spare the disk).
+func touchWebUse(name string) {
+	p := filepath.Join(webUseDir(), name)
+	if info, err := os.Stat(p); err == nil && time.Since(info.ModTime()) < 30*time.Second {
+		return
+	}
+	os.MkdirAll(webUseDir(), 0o700)
+	now := time.Now()
+	if os.Chtimes(p, now, now) != nil {
+		os.WriteFile(p, nil, 0o600)
+	}
+}
+
+// usedFromWeb reports whether the web UI used this session within pushWindow.
+func usedFromWeb(name string) bool {
+	info, err := os.Stat(filepath.Join(webUseDir(), name))
+	return err == nil && time.Since(info.ModTime()) < pushWindow
+}
+
+// cmdHook is run by Claude Code for every configured hook event. It never prints and never
+// fails, so it cannot block or alter Claude; outside a tether session it does nothing.
+func cmdHook() {
+	name := os.Getenv("TETHER_SESSION")
+	if !validName(name) {
+		return
+	}
+	var in struct {
+		Event            string          `json:"hook_event_name"`
+		SessionID        string          `json:"session_id"`
+		Transcript       string          `json:"transcript_path"`
+		Cwd              string          `json:"cwd"`
+		Tool             string          `json:"tool_name"`
+		ToolInput        json.RawMessage `json:"tool_input"`
+		NotificationType string          `json:"notification_type"`
+		Message          string          `json:"message"`
+	}
+	data, _ := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+	if json.Unmarshal(data, &in) != nil {
+		return
+	}
+	st := hookToState(in.Event, in.Tool, in.NotificationType)
+	if st == "" {
+		return
+	}
+	prev := readStates()[name].State
+	writeState(name, HookState{State: st, Event: in.Event, SessionID: in.SessionID, Transcript: in.Transcript, Cwd: in.Cwd, Updated: time.Now().Unix()})
+	if st == "waiting" && prev != "waiting" && usedFromWeb(name) {
+		startPush(name, name+" needs you", waitingText(in.Tool, in.ToolInput, in.Message))
+	}
+}
+
+// waitingText is the body of a "waiting on you" alert: the question being asked when there is one.
+func waitingText(tool string, input json.RawMessage, message string) string {
+	switch tool {
+	case "AskUserQuestion":
+		var in struct {
+			Questions []Question `json:"questions"`
+		}
+		if json.Unmarshal(input, &in) == nil && len(in.Questions) > 0 {
+			q := in.Questions[0]
+			var opts []string
+			for _, o := range q.Options {
+				opts = append(opts, o.Label)
+			}
+			text := q.Question
+			if len(opts) > 0 {
+				text += "\n" + strings.Join(opts, " · ")
+			}
+			if len(in.Questions) > 1 {
+				text += fmt.Sprintf("\n(+%d more)", len(in.Questions)-1)
+			}
+			return clip(text, 400)
+		}
+	case "ExitPlanMode":
+		return "A plan is ready for your approval."
+	}
+	if message != "" {
+		return clip(message, 400)
+	}
+	return "Claude is waiting for your input."
+}
+
+func hookToState(event, tool, notification string) string {
+	switch event {
+	case "UserPromptSubmit", "PostToolUse":
+		return "working"
+	case "PreToolUse":
+		if tool == "AskUserQuestion" || tool == "ExitPlanMode" {
+			return "waiting"
+		}
+		return "working"
+	case "Notification":
+		if notification == "idle_prompt" {
+			return "idle"
+		}
+		return "waiting"
+	case "SessionStart", "Stop":
+		return "idle"
+	}
+	return ""
+}
+
+// markInterrupted records a session as idle after tether interrupted it; the next hook (a new
+// prompt or tool call) sets the real state again.
+func markInterrupted(name string) {
+	st, ok := readStates()[name]
+	if !ok || st.State == "idle" {
+		return
+	}
+	st.State, st.Event, st.Updated = "idle", "Interrupt", time.Now().Unix()
+	writeState(name, st)
+}
+
+func writeState(name string, st HookState) {
+	data, _ := json.Marshal(st)
+	writeAtomic(filepath.Join(sessionsDir(), name+".json"), data)
+}
+
+// writeAtomic replaces path in one step, so a reader never sees a half-written file.
+func writeAtomic(path string, data []byte) {
+	dir := filepath.Dir(path)
+	if os.MkdirAll(dir, 0o700) != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return
+	}
+	_, werr := tmp.Write(data)
+	cerr := tmp.Close()
+	if werr != nil || cerr != nil || os.Rename(tmp.Name(), path) != nil {
+		os.Remove(tmp.Name())
+	}
+}
+
+// Limit is one of the plan's usage windows: percent used and when it resets (unix seconds).
+type Limit struct {
+	Pct   float64 `json:"pct"`
+	Reset int64   `json:"reset"`
+}
+
+// cmdLimits reads the JSON Claude Code gives the status line on stdin and records the plan's
+// 5-hour and weekly usage for the web UI. Input without rate limits (API keys) changes nothing.
+func cmdLimits() {
+	data, _ := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+	if l := parseLimits(data); l != nil {
+		out, _ := json.Marshal(l)
+		writeAtomic(limitsPath(), out)
+	}
+}
+
+func parseLimits(data []byte) map[string]Limit {
+	var in struct {
+		RateLimits map[string]struct {
+			Pct   *float64 `json:"used_percentage"`
+			Reset float64  `json:"resets_at"`
+		} `json:"rate_limits"`
+	}
+	if json.Unmarshal(data, &in) != nil {
+		return nil
+	}
+	out := map[string]Limit{}
+	for src, key := range map[string]string{"five_hour": "session", "seven_day": "week"} {
+		if w, ok := in.RateLimits[src]; ok && w.Pct != nil {
+			out[key] = Limit{*w.Pct, int64(w.Reset)}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// planLimits returns the usage last recorded by `tether limits`, or nil.
+func planLimits() map[string]Limit {
+	data, err := os.ReadFile(limitsPath())
+	if err != nil {
+		return nil
+	}
+	var l map[string]Limit
+	if json.Unmarshal(data, &l) != nil || len(l) == 0 {
+		return nil
+	}
+	return l
+}
+
+func readStates() map[string]HookState {
+	states := map[string]HookState{}
+	entries, _ := os.ReadDir(sessionsDir())
+	for _, e := range entries {
+		name, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok || !validName(name) {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(sessionsDir(), e.Name()))
+		if err != nil {
+			continue
+		}
+		var st HookState
+		if json.Unmarshal(data, &st) == nil {
+			states[name] = st
+		}
+	}
+	return states
+}
+
+// reapStates deletes state for sessions that no longer exist, plus temp files left by a
+// hook that died mid-write. The grace period covers a session that is still starting.
+func reapStates(live []Session) {
+	alive := map[string]bool{}
+	for _, s := range live {
+		alive[s.Name+".json"] = true
+	}
+	entries, _ := os.ReadDir(sessionsDir())
+	for _, e := range entries {
+		if alive[e.Name()] {
+			continue
+		}
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > 30*time.Second {
+			os.Remove(filepath.Join(sessionsDir(), e.Name()))
+		}
+	}
+	// files uploaded from the page, and the web-use marks, go away with their session
+	for _, dir := range []string{uploadsDir(), webUseDir()} {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			if alive[e.Name()+".json"] {
+				continue
+			}
+			if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > 30*time.Second {
+				os.RemoveAll(filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+}
+
+// sessionState is the state shown for a live session.
+func sessionState(s Session, st HookState) string {
+	switch {
+	case st.State == "":
+		return "running"
+	case st.State == "working" && time.Since(s.Activity) > idleAfter:
+		return "idle"
+	}
+	return st.State
+}

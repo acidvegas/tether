@@ -1,0 +1,17 @@
+# tether web UI as a systemd user service
+# Install: cp contrib/tether.service ~/.config/systemd/user/ && systemctl --user enable --now tether
+
+[Unit]
+Description=tether - Claude Code sessions in tmux, web UI
+After=network-online.target
+
+[Service]
+# A login shell gives web-launched sessions the same PATH and environment as a terminal.
+ExecStart=/usr/bin/zsh -lic 'exec ~/.local/bin/tether serve -listen unix:$HOME/.local/state/tether/tether.sock'
+Restart=on-failure
+RestartSec=5
+# Only stop tether itself: the tmux server holding the Claude sessions may live in this cgroup and must survive restarts.
+KillMode=process
+
+[Install]
+WantedBy=default.target

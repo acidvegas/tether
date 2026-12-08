@@ -1,0 +1,209 @@
+<p align="center">
+	<img src="cmd/tether/assets/web/icons/favicon.svg" width="112" alt="tether icon">
+</p>
+
+<h1 align="center">tether</h1>
+
+<p align="center">
+	<b>Claude Code sessions in tmux, with a web UI for your phone and desktop.</b>
+</p>
+
+<p align="center">
+	<img src="https://img.shields.io/badge/go-1.27-2c6bed?style=flat-square&logo=go&logoColor=white" alt="Go 1.27">
+	<img src="https://img.shields.io/badge/claude_code-hooks-2c6bed?style=flat-square&logo=claude&logoColor=white" alt="Claude Code">
+	<img src="https://img.shields.io/badge/tmux-3.4%2B-2c6bed?style=flat-square&logo=tmux&logoColor=white" alt="tmux 3.4+">
+	<img src="https://img.shields.io/badge/platform-linux-2c6bed?style=flat-square&logo=linux&logoColor=white" alt="Linux">
+	<img src="https://img.shields.io/badge/PWA-iOS_%7C_Android-2c6bed?style=flat-square" alt="PWA">
+	<img src="https://img.shields.io/badge/license-ISC-2c6bed?style=flat-square" alt="ISC license">
+</p>
+
+<p align="center">
+	<img src=".screens/home.png" width="30%" alt="Session list">
+	&nbsp;
+	<img src=".screens/chat.png" width="30%" alt="Chat view">
+	&nbsp;
+	<img src=".screens/question.png" width="30%" alt="Question card">
+</p>
+
+Every interactive Claude Code session runs inside its own tmux session, and a small web UI lists them so you can attach from any browser, including your phone. Watch progress, answer questions, type replies, resume recent sessions or start new ones. Claude keeps running in tmux the whole time, so you can pick the same session back up from a terminal.
+
+## Features
+
+- **Live session list** with what each session is doing *(working, waiting for you, idle)*, unread markers and your plan usage.
+- **Chat view** built from the transcript: markdown replies, grouped tool calls with diffs and highlighted output, inline images.
+- **Answer from your phone**: question menus, permission prompts and plan approvals become tap-to-answer cards.
+- **Full terminal** when you need it, with a key bar and swipe scrolling on phones.
+- **Start, resume and end sessions** from the browser, in any project under `~/dev`.
+- **Notifications and sounds** when a session needs you, finishes or ends, plus optional ntfy pushes when the app is closed.
+- **Single binary**: the web UI, fonts and libraries are embedded. Nothing loads from a CDN.
+- **Private by default**: a mode-600 Unix socket behind your HTTPS proxy, strict CSP and same-origin checks.
+
+## How it works
+
+- `claude` in an interactive zsh shell runs `tether run`, which starts the real `claude` as the only process of a new tmux session named `claude-<dir>-<n>` on a dedicated tmux server *(`tmux -L tether`)* and attaches you to it.
+- Claude is started with `--settings '{"wheelScrollAccelerationEnabled":false}'` *(unless you pass your own `--settings`)*. Claude Code otherwise speeds up wheel scrolling based on event timing, which made phone swipes unpredictable; with it off, every wheel event scrolls one line, so a swipe tracks your finger.
+- `claude --resume <id>` or `claude -c` on a conversation that is already live attaches you to its tmux session instead of starting a second claude on the same transcript. A bare `claude --resume` first lists the sessions live in that directory so you can attach to one.
+- When `claude` exits, its tmux session ends with it. There are no leftover sessions to clean up.
+- Claude Code hooks call `tether hook`, which records each session's state *(working, waiting, idle)* and its session id in `~/.local/state/tether/sessions/`. State for sessions that no longer exist is removed automatically.
+- `tether serve` serves the web UI. The chat view is read from the session's transcript. The terminal view is a `tmux attach` running on a PTY and relayed over a WebSocket to [xterm.js](https://xtermjs.org/). Closing the tab, a sleeping phone *(detected by a 20s ping)* or tether itself exiting all end that viewer. The `claude` process is never touched.
+- Restarting or upgrading tether does not affect running sessions. Open browser tabs reconnect on their own.
+
+## Build
+
+```sh
+go build -o tether ./cmd/tether
+install -m755 tether ~/.local/bin/tether
+```
+
+The binary embeds the web UI, fonts and vendored xterm.js. Nothing is loaded from a CDN.
+
+## Setup
+
+**zsh wrapper** *(in your `.zshrc`)*
+
+```zsh
+function claude {
+	local a sub
+	for a in "$@"; do
+		[[ $a == (-p|--print|-v|--version|-h|--help) ]] && { command claude "$@"; return; }
+		[[ -z $sub && $a != -* ]] && sub=$a
+	done
+	if [[ -n $TETHER_SESSION || $TETHER == 0 || ! -t 0 || ! -t 1 ]] || (( ! $+commands[tether] )) \
+		|| [[ $sub == (agents|attach|auth|auto-mode|doctor|gateway|import|install|kill|logs|mcp|plugin|plugins|purge|respawn|rm|setup-token|stop|ultrareview|update|upgrade) ]]; then
+		command claude "$@"
+		return
+	fi
+	tether run -- "$@"
+}
+```
+
+Print mode, `--version`, `--help`, subcommands, pipes and anything already inside a tether session run `claude` directly. `TETHER=0 claude ...` skips the wrapper. All arguments pass through, so `claude --resume`, `claude -c` and `claude --resume <id>` work as usual.
+
+**Claude Code hooks** *(in `~/.claude/settings.json`)*
+
+Add this entry to the `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification` and `Stop` hook lists:
+
+```json
+{ "hooks": [{ "type": "command", "command": "/home/you/.local/bin/tether hook", "timeout": 5 }] }
+```
+
+The hook exits immediately unless `TETHER_SESSION` is set, so it costs nothing in sessions started outside tether.
+
+**Usage bars** *(optional, in your status line script)*
+
+Claude Code only hands your plan's usage to the status line command, so pass its input on to tether:
+
+```sh
+input=$(cat)
+command -v tether >/dev/null && tether limits <<<"$input"
+```
+
+If tether is your whole status line, set `"statusLine": {"type": "command", "command": "tether limits"}` instead *(it prints nothing)*.
+
+**Web UI** *(systemd user service)*
+
+```sh
+cp contrib/tether.service ~/.config/systemd/user/
+systemctl --user enable --now tether
+```
+
+The service runs `tether serve -listen unix:$HOME/.local/state/tether/tether.sock` through a login shell, so sessions started from the web UI get the same environment as a terminal. The socket is mode 600, so only you and root can reach tether; a loopback port would be open to every local process and container, and anything that reaches tether can type into Claude. `KillMode=process` keeps the tmux server *(and every Claude session)* alive when the service restarts. Put any HTTPS reverse proxy that can reach a Unix socket in front of it. [Tailscale Serve](https://tailscale.com/kb/1312/serve) is recommended, since it keeps tether off the public internet. There is no app-level login, so whoever can reach the proxy can use tether.
+
+Add `-skip-permissions` to the `ExecStart` line to start sessions launched from the web UI with `--dangerously-skip-permissions`, to match a `claude` alias that adds it. It is off by default.
+
+## Usage
+
+| Command                                           | Description                                                     |
+|---------------------------------------------------|-----------------------------------------------------------------|
+| `tether run [--] [args]`                          | start `claude [args]` in a new session and attach               |
+| `tether ls`                                       | list live sessions with state, viewers, age and directory       |
+| `tether attach <name>`                            | attach to a live session from a terminal                        |
+| `tether kill <name>`                              | end a session                                                   |
+| `tether serve [-listen addr] [-skip-permissions]` | serve the web UI *(default `127.0.0.1:3000`, or `unix:/path`)* |
+| `tether push <name> <title> <body>`               | send one ntfy alert, started by `tether hook`                   |
+| `tether hook`                                     | record session state, called by Claude Code hooks               |
+| `tether limits`                                   | record plan usage from the status line JSON on stdin            |
+
+Detach from a session in a terminal with `Ctrl-b d`. Claude keeps running and stays in the web UI. Since Claude Code uses `Ctrl-b` itself, press it twice to send it through.
+
+## Web UI
+
+<p align="center">
+	<img src=".screens/desktop.png" alt="Chat view on desktop">
+</p>
+
+- **Live**: every running session with its state, newest message first. A session waiting on you *(a question or permission prompt)* shows its time in red, and a dot marks sessions with new messages since you last opened them on that device. Zero counts are left out of the summary line.
+- **Usage**: two bars at the top right show the plan's 5-hour session and weekly usage, recorded by `tether limits` from your status line *(hidden until it has run, and on API keys, which have no plan limits)*.
+- **New session**: the + button starts one in a directory under `~/dev` *(symlinks are resolved, so a link pointing outside `~/dev` is refused)*. Known project directories under `~/dev` are suggested.
+- **Recent**: transcripts from the last 7 days that are not live, with their title and first prompt. Collapsed until you tap its header or search. Tapping one opens `claude --resume <id>` in the original directory, or attaches to it if it is already running.
+- **Chat**: the default view of a session, built from the session's transcript rather than the terminal screen. Reading it attaches nothing, so it never resizes the session on your PC.
+  - Replies render as markdown *(sanitized)* with highlighted, copyable code blocks and a timestamp on every message.
+  - Each run of thinking and tool calls sits under one line like Claude Code's own, e.g. "Thought for 20s, ran 2 shell commands, wrote 1 file" *(thinking time as Claude Code recorded it)*. Each thinking block and tool call is its own tappable line; opened, tool calls show the first lines of their command, file or diff and output, with "show all". Bash output, JSON and written files are syntax highlighted.
+  - While Claude works, the newest thinking or tool call opens live and folds when the next one arrives; when Claude replies, the whole run folds to its summary line. Tap any line to open it.
+  - The ⋮ menu has Open terminal, text size, Attach photo or file, notifications and sounds on/off, Rename *(runs Claude's `/rename`)* and End session *(with a confirm step)*; on desktop they are icon buttons in the header instead.
+  - AskUserQuestion menus become tabbed cards with a type-your-own box on every question and a Cancel button; permission prompts and plan approvals become button cards read from the terminal. tether types the matching keys into Claude and checks the prompt really closed, and offers the terminal if it didn't.
+  - Images in the conversation *(pasted screenshots, images Claude read)* are shown inline.
+  - The compose box sends messages *(one bracketed paste plus Enter)*. On desktop Enter sends and Shift-Enter adds a line; on phones the return key adds a line and the send button sends. While Claude works, a line at the bottom shows its status and elapsed time *(e.g. "Committing crimes… (5s)")*, with an × that stops it *(Esc)*. A message sent while Claude works shows at once as "Queued" until Claude takes it in. Half-typed messages are kept per session.
+  - Attach photo or file *(⋮ menu)*: each is saved to `~/.local/state/tether/uploads/<session>/` *(50 MB limit, removed when the session ends)* and its path is added to the message for Claude to read.
+  - A ↓ button appears when scrolled up, with a dot when new messages arrived.
+- **Terminal**: Open terminal in the ⋮ menu switches to the live terminal. Full color *(16, 256 and truecolor)*, Unicode 11 widths, box drawing and curses apps. On phones there is a key bar *(Esc, Tab, Shift-Tab, sticky Ctrl, arrows, ^C, Enter, 1-4 for menu picks)*, a compose box that sends a whole line so autocorrect and dictation work, and swipe scrolling through tmux history. On desktop you type straight into the terminal, so the key bar and compose box are hidden. Text size is adjustable and saved per device.
+- Installable to the home screen on iOS and Android.
+- **Notifications and sounds**: while tether is open *(a background tab counts on desktop)*, a chime plays and, if turned on, a system notification shows when any session starts waiting on you, Claude finishes, or a session ends. There's no notification for the session you're looking at. Tapping one opens the session. Sounds are on by default and need one tap on the page first; notifications are off until turned on in the ⋮ menu *(on iPhone only from the Home Screen app)*. Android also vibrates. Closed-app alerts are the ntfy pushes below.
+- **Error pages**: unknown pages and refused requests get a styled error page *(the API keeps plain errors)*, a link to an ended session shows "Session not found", and a service worker shows an offline page when tether can't be reached.
+
+The terminal size follows whichever client was used most recently *(`window-size latest`)*, so attaching from a phone fits the phone, and the PC snaps back as soon as you use it.
+
+## Push alerts
+
+When a session starts waiting on you *(a question, permission prompt or plan approval)*, and you have used that session from the web UI in the last hour, the hook sends one high-priority ntfy push with the question and its options. Tapping it opens that session in the web UI. Configure it in `~/.config/tether/ntfy.env` *(mode 600)*:
+
+```sh
+NTFY_URL=https://ntfy.example.com
+NTFY_TOPIC=tether
+NTFY_TOKEN=tk_...
+TETHER_URL=https://tether.example.com
+```
+
+No file means no pushes. The push is sent from a detached process, so a slow ntfy server never holds up Claude.
+
+## Tests
+
+```sh
+go test ./...
+```
+
+Unit and integration tests, including a real tmux server on a private socket.
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install -r tests/requirements.txt && .venv/bin/playwright install webkit
+TETHER_URL=https://tether.example.com .venv/bin/python tests/e2e.py
+```
+
+End-to-end test in WebKit with an iPhone profile: starts a throwaway session, drives the chat view through markdown, grouped tool calls, a tabbed question card, a permission card *(needs an `ask` rule for `git push`)*, an inline image and the unread markers, then kills the session. It talks to real Claude, so it uses a little of your plan.
+
+## Security
+
+- On a TCP port, requests with an unknown `Host` header are rejected, which blocks DNS rebinding. IP literals, `localhost` and this machine's hostname are allowed. On the Unix socket the HTTPS proxy's certificate already pins the name, so the host it forwards is trusted.
+- WebSocket upgrades and `POST` requests must come from the same origin, so another page open in your browser cannot drive a session.
+- Strict Content Security Policy, no third-party assets, session names and ids are validated, and tmux is always run without a shell.
+- Sessions get a cleaned environment: the parent's tmux, Claude Code and `GPG_TTY` variables are dropped so they do not leak into the new session.
+
+## Files
+
+| Path                                    | Purpose                                                            |
+|-----------------------------------------|--------------------------------------------------------------------|
+| `~/.local/state/tether/tether.sock`     | the web UI's socket, mode 600, behind your HTTPS proxy             |
+| `~/.local/state/tether/tmux.conf`       | config for the tether tmux server, written from the embedded copy  |
+| `~/.local/state/tether/sessions/`       | per-session state written by the hooks                             |
+| `~/.local/state/tether/uploads/`        | files attached from the web UI, removed when their session ends    |
+| `~/.local/state/tether/webuse/`         | when each session was last used from the web UI, for push alerts   |
+| `~/.claude/projects/*/*.jsonl`          | Claude Code transcripts, read for the recent list and the chat     |
+| `~/.local/state/tether/limits.json`     | plan usage recorded by `tether limits`, shown on the home screen   |
+| `~/.config/tether/ntfy.env`             | ntfy server, topic, token and tap link for push alerts             |
+
+## Credits
+
+- [xterm.js](https://github.com/xtermjs/xterm.js) *(MIT)*
+- [marked](https://github.com/markedjs/marked) *(MIT)*, [DOMPurify](https://github.com/cure53/DOMPurify) *(Apache-2.0 / MPL-2.0)* and [highlight.js](https://github.com/highlightjs/highlight.js) *(BSD-3-Clause)*
+- [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) *(SIL Open Font License)*
+- [Unbounded](https://github.com/googlefonts/unbounded) *(SIL Open Font License; Bold, cut down to the letters of the title)*
