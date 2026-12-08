@@ -12,7 +12,7 @@
 	<img src="https://img.shields.io/badge/go-1.27-2c6bed?style=flat-square&logo=go&logoColor=white" alt="Go 1.27">
 	<img src="https://img.shields.io/badge/claude_code-hooks-2c6bed?style=flat-square&logo=claude&logoColor=white" alt="Claude Code">
 	<img src="https://img.shields.io/badge/tmux-3.4%2B-2c6bed?style=flat-square&logo=tmux&logoColor=white" alt="tmux 3.4+">
-	<img src="https://img.shields.io/badge/platform-linux-2c6bed?style=flat-square&logo=linux&logoColor=white" alt="Linux">
+	<img src="https://img.shields.io/badge/platform-linux-2c6bed?style=flat-square&logo=linux&logoColor=fff" alt="Linux">
 	<img src="https://img.shields.io/badge/PWA-iOS_%7C_Android-2c6bed?style=flat-square" alt="PWA">
 	<img src="https://img.shields.io/badge/license-ISC-2c6bed?style=flat-square" alt="ISC license">
 </p>
