@@ -82,6 +82,7 @@ func cmdPush(args []string) {
 	}
 	if cfg["TETHER_URL"] != "" {
 		req.Header.Set("Click", strings.TrimRight(cfg["TETHER_URL"], "/")+"/#/s/"+args[0])
+		req.Header.Set("Icon", strings.TrimRight(cfg["TETHER_URL"], "/")+"/icons/icon-192.png")
 	}
 	client := &http.Client{Timeout: 15 * time.Second}
 	if resp, err := client.Do(req); err == nil {
