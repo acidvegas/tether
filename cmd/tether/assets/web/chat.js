@@ -107,6 +107,10 @@ function renderMarkdown(target, text) {
 }
 
 
+// The last touch, scroll or key anywhere in the page, sent with every chat poll so tether can record when someone was reading
+let lastInput = Date.now();
+for (const type of ['pointerdown', 'keydown', 'wheel', 'touchmove', 'scroll']) document.addEventListener(type, () => { lastInput = Date.now(); }, { passive: true, capture: true });
+
 function startChat(v) {
 	if (!v.chat) v.chat = { offset: -1, transcript: null, tools: new Map(), asks: new Map(), timer: 0, busy: false, state: '', live: false, group: null, prevTS: 0, pending: [] };
 	pollChat(v, true);
@@ -124,7 +128,7 @@ async function pollChat(v, now) {
 	if (c.busy) return;
 	c.busy = true;
 	try {
-		const q = new URLSearchParams({ name: v.name, offset: c.offset, transcript: c.transcript || '' });
+		const q = new URLSearchParams({ name: v.name, offset: c.offset, transcript: c.transcript || '', idle: ((Date.now() - lastInput) / 1000).toFixed(1) });
 		const res = await fetch(`/api/chat?${q}`);
 		if (res.status === 404) { ended(v); return; }
 		const data = await res.json();

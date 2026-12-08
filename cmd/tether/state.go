@@ -37,6 +37,22 @@ func limitsPath() string { return filepath.Join(stateDir(), "limits.json") }
 // webUseDir holds one empty file per session, touched whenever the web UI views or drives it.
 func webUseDir() string { return filepath.Join(stateDir(), "webuse") }
 
+// seenDir holds one empty file per session whose time is the last touch, scroll or key in its chat view.
+func seenDir() string { return filepath.Join(stateDir(), "seen") }
+
+// markSeen records the last time someone interacted with a session's chat view, for time trackers
+// that count reading on the phone as presence. The mark only moves forward.
+func markSeen(name string, at time.Time) {
+	p := filepath.Join(seenDir(), name)
+	if info, err := os.Stat(p); err == nil && !at.After(info.ModTime()) {
+		return
+	}
+	os.MkdirAll(seenDir(), 0o700)
+	if os.Chtimes(p, at, at) != nil && os.WriteFile(p, nil, 0o600) == nil {
+		os.Chtimes(p, at, at)
+	}
+}
+
 // pushWindow is how recently a session must have been used from the web UI to get "waiting" pushes.
 const pushWindow = time.Hour
 
@@ -262,8 +278,8 @@ func reapStates(live []Session) {
 			os.Remove(filepath.Join(sessionsDir(), e.Name()))
 		}
 	}
-	// files uploaded from the page, and the web-use marks, go away with their session
-	for _, dir := range []string{uploadsDir(), webUseDir()} {
+	// files uploaded from the page, and the web-use and seen marks, go away with their session
+	for _, dir := range []string{uploadsDir(), webUseDir(), seenDir()} {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
 			if alive[e.Name()+".json"] {

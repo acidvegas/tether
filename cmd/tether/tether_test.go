@@ -228,6 +228,24 @@ func TestParseLimits(t *testing.T) {
 	}
 }
 
+func TestSeen(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	p := filepath.Join(seenDir(), "claude-a-1")
+	at := time.Now().Add(-time.Minute).Truncate(time.Second)
+	markSeen("claude-a-1", at)
+	if info, err := os.Stat(p); err != nil || !info.ModTime().Equal(at) {
+		t.Fatalf("first mark not recorded at %v: %v", at, err)
+	}
+	markSeen("claude-a-1", at.Add(-time.Hour)) // an older poll arriving late never moves the mark back
+	if info, _ := os.Stat(p); !info.ModTime().Equal(at) {
+		t.Fatal("mark moved back in time")
+	}
+	markSeen("claude-a-1", at.Add(30*time.Second))
+	if info, _ := os.Stat(p); !info.ModTime().Equal(at.Add(30 * time.Second)) {
+		t.Fatal("newer mark not recorded")
+	}
+}
+
 func TestWebUse(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	if usedFromWeb("claude-a-1") {

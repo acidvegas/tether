@@ -190,16 +190,17 @@ End-to-end test in WebKit with an iPhone profile: starts a throwaway session, dr
 
 ## Files
 
-| Path                                    | Purpose                                                            |
-|-----------------------------------------|--------------------------------------------------------------------|
-| `~/.local/state/tether/tether.sock`     | the web UI's socket, mode 600, behind your HTTPS proxy             |
-| `~/.local/state/tether/tmux.conf`       | config for the tether tmux server, written from the embedded copy  |
-| `~/.local/state/tether/sessions/`       | per-session state written by the hooks                             |
-| `~/.local/state/tether/uploads/`        | files attached from the web UI, removed when their session ends    |
-| `~/.local/state/tether/webuse/`         | when each session was last used from the web UI, for push alerts   |
-| `~/.claude/projects/*/*.jsonl`          | Claude Code transcripts, read for the recent list and the chat     |
-| `~/.local/state/tether/limits.json`     | plan usage recorded by `tether limits`, shown on the home screen   |
-| `~/.config/tether/ntfy.env`             | ntfy server, topic, token and tap link for push alerts             |
+| Path                                | Purpose                                                                  |
+|-------------------------------------|--------------------------------------------------------------------------|
+| `~/.local/state/tether/tether.sock` | the web UI's socket, mode 600, behind your HTTPS proxy                   |
+| `~/.local/state/tether/tmux.conf`   | config for the tether tmux server, written from the embedded copy        |
+| `~/.local/state/tether/sessions/`   | per-session state written by the hooks                                   |
+| `~/.local/state/tether/uploads/`    | files attached from the web UI, removed when their session ends          |
+| `~/.local/state/tether/webuse/`     | when each session was last used from the web UI, for push alerts         |
+| `~/.local/state/tether/seen/`       | last touch, scroll or key in each session's chat view, for time trackers |
+| `~/.claude/projects/*/*.jsonl`      | Claude Code transcripts, read for the recent list and the chat           |
+| `~/.local/state/tether/limits.json` | plan usage recorded by `tether limits`, shown on the home screen         |
+| `~/.config/tether/ntfy.env`         | ntfy server, topic, token and tap link for push alerts                   |
 
 ## Credits
 

@@ -404,6 +404,9 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
 		return
 	}
+	if idle, err := strconv.ParseFloat(r.URL.Query().Get("idle"), 64); err == nil && idle >= 0 { // seconds since the last touch, scroll or key, so the phone's clock does not matter
+		markSeen(l.Name, time.Now().Add(-time.Duration(idle*float64(time.Second))))
+	}
 	path, ok := sessionTranscript(l.Name)
 	if !ok {
 		writeJSON(w, map[string]any{"events": []ChatEvent{}, "offset": -1, "transcript": "", "state": l.State})
