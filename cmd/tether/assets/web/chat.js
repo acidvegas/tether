@@ -405,6 +405,30 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('view
 
 // Copy: on every message, shown on hover with a mouse and always on touch screens.
 const COPY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>';
+// With a mouse, the copy button shows while the pointer is anywhere on the message's row, not
+// only over the bubble itself.
+{
+	let hovered = null, frame = 0, y = 0;
+	const set = (m) => {
+		if (m === hovered) return;
+		hovered?.classList.remove('msg-row-hover');
+		hovered = m;
+		m?.classList.add('msg-row-hover');
+	};
+	$('chat').addEventListener('mousemove', (e) => {
+		y = e.clientY;
+		if (frame) return;
+		frame = requestAnimationFrame(() => {
+			frame = 0;
+			set([...$('chat').querySelectorAll('.msg-user, .msg-ai')].find((m) => {
+				const r = m.getBoundingClientRect();
+				return r.top <= y && y <= r.bottom && m.checkVisibility(); // not inside a folded turn
+			}) || null);
+		});
+	});
+	$('chat').addEventListener('mouseleave', () => set(null));
+}
+
 function msgCopyButton(text) {
 	const b = el('button', 'msg-copy');
 	b.type = 'button';
