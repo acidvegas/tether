@@ -66,7 +66,7 @@ func startPush(name, title, body string) {
 // cmdPush posts one alert to ntfy; tapping it opens the session in the web UI.
 func cmdPush(args []string) {
 	cfg := pushConfig()
-	if cfg == nil || len(args) != 3 || !validName(args[0]) {
+	if cfg == nil || len(args) != 3 || (args[0] != "" && !validName(args[0])) { // no name: opens the home screen
 		return
 	}
 	req, err := http.NewRequest("POST", strings.TrimRight(cfg["NTFY_URL"], "/")+"/"+cfg["NTFY_TOPIC"], strings.NewReader(args[2]))
@@ -81,7 +81,11 @@ func cmdPush(args []string) {
 		req.Header.Set("Authorization", "Bearer "+cfg["NTFY_TOKEN"])
 	}
 	if cfg["TETHER_URL"] != "" {
-		req.Header.Set("Click", strings.TrimRight(cfg["TETHER_URL"], "/")+"/#/s/"+args[0])
+		click := strings.TrimRight(cfg["TETHER_URL"], "/") + "/"
+		if args[0] != "" {
+			click += "#/s/" + args[0]
+		}
+		req.Header.Set("Click", click)
 		req.Header.Set("Icon", strings.TrimRight(cfg["TETHER_URL"], "/")+"/icons/icon-192.png")
 	}
 	client := &http.Client{Timeout: 15 * time.Second}

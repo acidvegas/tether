@@ -6,6 +6,8 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -785,5 +787,37 @@ func TestNewerReleases(t *testing.T) {
 	}
 	if got, _ := newerReleases(data, "v1.10.0"); len(got) != 0 {
 		t.Fatalf("up to date: got %+v", got)
+	}
+}
+
+func TestSentIDs(t *testing.T) {
+	if sentBefore("") || sentBefore("a1") {
+		t.Fatal("nothing sent yet")
+	}
+	markSent("a1")
+	markSent("") // no ID: never remembered
+	if !sentBefore("a1") || sentBefore("") {
+		t.Fatal("a1 should be remembered, the empty ID never")
+	}
+}
+
+func TestPushWithoutSession(t *testing.T) {
+	var title, body, click string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		title, body, click = r.Header.Get("Title"), string(b), r.Header.Get("Click")
+	}))
+	defer srv.Close()
+	cfgDir := filepath.Join(t.TempDir(), "tether")
+	os.MkdirAll(cfgDir, 0o700)
+	os.WriteFile(filepath.Join(cfgDir, "ntfy.env"), []byte("NTFY_URL="+srv.URL+"\nNTFY_TOPIC=T\nTETHER_URL=https://t.example\n"), 0o600)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Dir(cfgDir))
+	cmdPush([]string{"", "tether is back online", "Reconnected after 4m."})
+	if title != "tether is back online" || body != "Reconnected after 4m." || click != "https://t.example/" {
+		t.Fatalf("title=%q body=%q click=%q", title, body, click)
+	}
+	cmdPush([]string{"claude-x-1", "t", "b"})
+	if click != "https://t.example/#/s/claude-x-1" {
+		t.Fatalf("click=%q", click)
 	}
 }
