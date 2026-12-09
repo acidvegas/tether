@@ -337,7 +337,10 @@ function renderEvent(v, e) {
 		if (i >= 0) { // the queued bubble, now delivered: move it to where Claude took it in
 			const [p] = c.pending.splice(i, 1);
 			p.wrap.classList.remove('queued');
-			if (e.img && !p.wrap.querySelector('.chat-img')) p.wrap.querySelector('.msg-time').before(chatImage(v, e.img));
+			if (e.img) { // the server's copy from here on, which also works after a reload
+				p.wrap.querySelector('.chat-img')?.remove();
+				p.wrap.querySelector('.msg-time').before(chatImage(v, e.img));
+			}
 			p.wrap.querySelector('.msg-time').replaceWith(stamp(e.ts || p.ts));
 			log.append(p.wrap);
 			break;

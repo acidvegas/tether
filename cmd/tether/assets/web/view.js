@@ -378,12 +378,14 @@ $('compose-file').onchange = async () => {
 	toast(files.length === 1 ? 'Uploading…' : `Uploading ${files.length} files…`);
 	try {
 		for (const f of files) {
+			// read once into memory: on iOS the picked file can vanish later, breaking a preview made from it
+			const buf = await f.arrayBuffer();
 			const q = new URLSearchParams({ name, filename: f.name });
-			const res = await fetch(`/api/upload?${q}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: f });
+			const res = await fetch(`/api/upload?${q}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: buf });
 			const data = await res.json().catch(() => ({}));
 			if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 			if (!view || view.name !== name) return;
-			if (/^image\/(png|jpeg|gif|webp)$/.test(f.type)) sentImages.set(data.path, URL.createObjectURL(f)); // previewed in the sent bubble
+			if (/^image\/(png|jpeg|gif|webp)$/.test(f.type)) sentImages.set(data.path, URL.createObjectURL(new Blob([buf], { type: f.type }))); // previewed in the sent bubble
 			// desktop terminal view has no message box: type the path into the terminal instead
 			if (getComputedStyle($('compose')).display === 'none') { send(enc.encode(`${data.path} `)); continue; }
 			const input = $('compose-input');
