@@ -218,16 +218,19 @@ func markInterrupted(name string) {
 	writeState(name, st)
 }
 
-// markAnswered records a waiting session as working after the web UI answered its prompt or
+// markAnswered records a waiting session as working as soon as the web UI answers its prompt or
 // question: Claude carries on, but no hook says so until the approved tool finishes (a git push
 // can take many seconds), and "waiting" with nothing to show would raise the open-terminal bar.
-func markAnswered(name string) {
+// It returns a function that puts the waiting state back, for when Claude did not take the answer.
+func markAnswered(name string) (undo func()) {
 	st, ok := readStates()[name]
 	if !ok || st.State != "waiting" {
-		return
+		return func() {}
 	}
+	prev := st
 	st.State, st.Event, st.Updated = "working", "Answered", time.Now().Unix()
 	writeState(name, st)
+	return func() { writeState(name, prev) }
 }
 
 func writeState(name string, st HookState) {

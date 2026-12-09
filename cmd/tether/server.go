@@ -543,12 +543,15 @@ func (s *server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err, http.StatusInternalServerError)
 		return
 	}
+	undo := markAnswered(req.Name) // before the question closes, so no poll sees "waiting" with nothing to show
+	s.forgetLive()
 	// The keys only work if Claude's menu behaves as measured; check the question really closed.
 	if !waitCleared(6*time.Second, func() bool { p, ok := pendingAsk(path); return !ok || p.ID != req.ID }) {
+		undo()
+		s.forgetLive()
 		httpError(w, errors.New("claude did not take the answer: open the terminal and answer there"), http.StatusBadGateway)
 		return
 	}
-	markAnswered(req.Name)
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -577,11 +580,14 @@ func (s *server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err, http.StatusInternalServerError)
 		return
 	}
+	undo := markAnswered(req.Name) // before the menu closes, so no poll sees "waiting" with nothing to show
+	s.forgetLive()
 	if !waitCleared(4*time.Second, func() bool { q, ok := panePrompt(req.Name); return !ok || q.Question != req.Question }) {
+		undo()
+		s.forgetLive()
 		httpError(w, errors.New("claude did not take the choice: open the terminal and answer there"), http.StatusBadGateway)
 		return
 	}
-	markAnswered(req.Name)
 	writeJSON(w, map[string]bool{"ok": true})
 }
 

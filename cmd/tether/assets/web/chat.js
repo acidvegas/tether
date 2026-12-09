@@ -277,11 +277,12 @@ const pendingMatch = (p, text) => p.text === text || (p.imgKey !== undefined && 
 function showSent(v, text) {
 	const c = v.chat;
 	text = text.trim();
-	if (!c || !text || /^[\/!]/.test(text)) return null;
+	if (!c || !text) return null;
 	const imgs = [...sentImages.keys()].filter((path) => text.includes(path));
 	let shown = text;
 	for (const path of imgs) shown = shown.split(path).join(' ');
 	shown = imgs.length ? shown.replace(/[ \t]+/g, ' ').trim() : shown;
+	if (/^[\/!]/.test(shown)) return null; // checked without the image paths, which start with "/"
 	const wrap = el('div', 'msg-user-wrap');
 	const bubble = el('div', 'msg-user', shown ? shown.replace(/\n{3,}/g, '\n\n') : null);
 	for (const path of imgs) bubble.append(imageLink(sentImages.get(path)));
