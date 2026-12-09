@@ -29,6 +29,10 @@
 <main id="home" class="home">
 	<header class="topbar">
 		<h1 class="title">tether</h1>
+		<span id="version" class="version"></span>
+		<button id="update-btn" class="update-btn" type="button" hidden aria-label="Update available" title="Update available">
+			<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/></svg>
+		</button>
 		<div id="limits" class="limits" hidden></div>
 	</header>
 	<p class="stats" id="stats" aria-live="polite"></p>
@@ -155,6 +159,18 @@
 		<div class="dialog-actions">
 			<button value="cancel" class="btn ghost">Cancel</button>
 			<button value="ok" class="btn danger">End</button>
+		</div>
+	</form>
+</dialog>
+
+<dialog id="update-dialog" class="dialog update-dialog">
+	<form method="dialog">
+		<p id="update-title" class="dialog-title"></p>
+		<p id="update-sub" class="dialog-sub"></p>
+		<div id="update-notes" class="update-notes"></div>
+		<div class="dialog-actions">
+			<a id="update-link" class="btn ghost" target="_blank" rel="noopener">View on GitHub</a>
+			<button class="btn">Close</button>
 		</div>
 	</form>
 </dialog>

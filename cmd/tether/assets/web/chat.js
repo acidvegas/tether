@@ -170,7 +170,7 @@ async function pollChat(v, now) {
 		for (const e of data.events) renderEvent(v, e);
 		c.offset = data.offset;
 		c.state = data.state;
-		if (data.state !== 'working') endGroup(v); // turn over: fold it and show the reply
+		if (data.state !== 'working') endGroup(v); // turn over: fold it
 		else if (c.group && !c.group.opened) c.group.el.open = c.group.opened = true; // running: open once, so you see it work; closing it yourself sticks
 		const empty = log.querySelector(':scope > .chat-empty');
 		if (log.children.length > (empty ? 1 : 0)) empty?.remove();
@@ -200,9 +200,9 @@ const TOOL_VERBS = {
 };
 
 // Claude Code folds each turn's thinking and tool calls into one line like "Thought for 20s, ran 2
-// shell commands". Same here: one group per turn, text in between included, open while it runs
-// and folded once it ends. The turn ends at the next message or question, or when Claude stops
-// working; its last text then moves out below the line as the reply.
+// shell commands". Same here, split at each text: the thinking and tool calls before a reply fold
+// into one line above it, and the reply shows as a normal message. The group stays open while it
+// runs and folds at the next text, message or question, or when Claude stops working.
 function groupSummary(g) {
 	const parts = [];
 	if (g.think) parts.push(`thought for ${Math.max(1, Math.round(g.think))}s`);
@@ -230,7 +230,7 @@ function currentGroup(v) {
 	sum.append(label);
 	const body = el('div', 'group-body');
 	d.append(sum, body);
-	const g = { el: d, label, body, think: 0, tools: [], running: 0, reply: null };
+	const g = { el: d, label, body, think: 0, tools: [], running: 0 };
 	$('chat-log').append(d);
 	c.group = g;
 	groupSummary(g);
@@ -240,10 +240,6 @@ function currentGroup(v) {
 function endGroup(v) {
 	unfollow(v.chat);
 	const g = v.chat.group;
-	if (g?.reply) { // the turn's last text is the reply: shown below the line, not inside it
-		g.el.after(g.reply);
-		if (!g.body.children.length) g.el.remove();
-	}
 	if (g) g.el.open = false;
 	v.chat.group = null;
 }
@@ -557,19 +553,17 @@ function renderEvent(v, e) {
 		break;
 	}
 	case 'text': {
-		const g = currentGroup(v);
+		endGroup(v); // what came before folds above this reply
 		const d = el('div', 'msg-ai');
 		const body = el('div', 'msg-body');
 		d.append(body, stamp(e.ts), msgCopyButton(e.text));
-		g.body.append(d);
-		g.reply = d;
+		log.append(d);
 		renderMarkdown(body, e.text);
 		break;
 	}
 	case 'thinking': {
 		// one tappable line with its first words, or the whole text, as set in Settings
 		const g = currentGroup(v);
-		g.reply = null;
 		g.think += e.ms ? e.ms / 1000 : since; // recorded duration; older transcripts: time since the previous event
 		const text = e.text.trim();
 		const item = el('details', 'think-item');
@@ -584,7 +578,6 @@ function renderEvent(v, e) {
 	case 'tool': {
 		if (EDIT_TOOLS.has(e.name)) { editCard(v, e); break; }
 		const g = currentGroup(v);
-		g.reply = null;
 		const item = el('details', 'tool-item running'); // collapsed: tap the line for the command and output
 		const head = el('summary', 'tool-head');
 		head.append(el('span', 'tool-dot', '●'), el('span', 'tool-name', e.name), e.summary ? el('span', 'tool-sum', ` · ${e.summary}`) : '');

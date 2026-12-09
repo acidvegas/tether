@@ -80,6 +80,7 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	if skipPermissions {
 		argv = append(argv, "--dangerously-skip-permissions")
 	}
+	go checkUpdates(root)
 	s := &server{claude: argv, newRoot: filepath.Clean(newRoot), hostname: strings.ToLower(hostname), root: root, unix: strings.HasPrefix(listen, "unix:")}
 
 	static, _ := fs.Sub(webFS, "assets/web")
@@ -305,7 +306,7 @@ func (s *server) handleSessions(w http.ResponseWriter, r *http.Request) {
 			recent = append(recent, t)
 		}
 	}
-	writeJSON(w, map[string]any{"live": live, "recent": recent, "limits": planLimits()})
+	writeJSON(w, map[string]any{"live": live, "recent": recent, "limits": planLimits(), "version": version, "updates": availableUpdates()})
 }
 
 // handleDirs lists what the new session sheet offers, as paths relative to the root: folders with

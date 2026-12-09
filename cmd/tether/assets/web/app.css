@@ -136,6 +136,14 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .limit-pct { color: var(--text); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
 .limit-reset { color: var(--text-3); white-space: nowrap; }
 .title { margin: 0; font: 700 26px/1.2 "Unbounded", var(--ui); letter-spacing: -0.01em; }
+.version { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; align-self: flex-end; margin: 0 0 5px -4px; }
+.update-btn { display: grid; place-items: center; width: 28px; height: 28px; margin-left: -6px; padding: 0; border: none; background: none; color: var(--warn); cursor: pointer; }
+.update-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.update-dialog { width: min(92vw, 560px); }
+.update-notes { max-height: 55dvh; overflow-y: auto; font-size: 14px; }
+.update-tag { margin: 12px 0 4px; font-size: 15px; }
+.update-tag:first-child { margin-top: 0; }
+.update-dialog a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .stats { margin: 0; padding: 0 16px; font-size: 13px; color: var(--text-2); }
 .stats:empty { display: none; }
 .stats b { color: var(--text); font-weight: 600; }

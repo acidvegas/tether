@@ -765,3 +765,25 @@ func TestDiffLimits(t *testing.T) {
 		t.Errorf("clipPatch kept %d hunks", len(p))
 	}
 }
+
+func TestNewerReleases(t *testing.T) {
+	data := []byte(`[
+		{"tag_name":"v1.10.0","name":"v1.10.0","body":"ten","html_url":"u10"},
+		{"tag_name":"v1.5.0-rc1","name":"rc"},
+		{"tag_name":"v1.4.1","name":"pre","prerelease":true},
+		{"tag_name":"v1.4.0","name":"draft","draft":true},
+		{"tag_name":"v1.3.1","name":"v1.3.1","body":"fix"},
+		{"tag_name":"v1.3.0","name":"v1.3.0"},
+		{"tag_name":"v1.2.0","name":"v1.2.0"}
+	]`)
+	got, err := newerReleases(data, "v1.3.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Tag != "v1.10.0" || got[0].Body != "ten" || got[0].URL != "u10" || got[1].Tag != "v1.3.1" {
+		t.Fatalf("got %+v", got)
+	}
+	if got, _ := newerReleases(data, "v1.10.0"); len(got) != 0 {
+		t.Fatalf("up to date: got %+v", got)
+	}
+}

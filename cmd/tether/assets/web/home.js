@@ -56,9 +56,11 @@ const unreadCount = (s) => {
 // running shells/agents), and idle sessions with nothing new last; newest first within each.
 const priority = (s) => s.state === 'waiting' ? 0 : s.state === 'working' || s.state === 'background' ? 2 : unreadCount(s) ? 1 : 3;
 
+const liveOrder = () => [...live].sort((a, b) => priority(a) - priority(b) || lastTouch(b) - lastTouch(a));
+
 function renderLive() {
 	const box = $('live');
-	const list = [...live].sort((a, b) => priority(a) - priority(b) || lastTouch(b) - lastTouch(a));
+	const list = liveOrder();
 	const names = new Set(list.map((s) => s.name));
 	for (const [name, c] of cards) {
 		if (!names.has(name)) { c.card.remove(); cards.delete(name); }
@@ -135,6 +137,31 @@ function renderLimits(limits) {
 	}
 }
 
+// The running version next to the title, and an alert button when GitHub has newer releases.
+let updateList = [];
+function renderVersion(version, updates) {
+	$('version').textContent = version || '';
+	updateList = updates || [];
+	$('update-btn').hidden = !updateList.length;
+}
+
+$('update-btn').onclick = () => {
+	const [latest] = updateList;
+	if (!latest) return;
+	const n = updateList.length;
+	$('update-title').textContent = `${latest.tag} is out`;
+	$('update-sub').textContent = `You are on ${$('version').textContent}${n > 1 ? `, ${n} versions behind` : ''}.`;
+	const notes = $('update-notes');
+	notes.replaceChildren();
+	for (const r of updateList) { // newest first, each release's notes under its tag
+		const body = el('div', 'msg-body');
+		renderMarkdown(body, r.body || '_No release notes._');
+		notes.append(el('h3', 'update-tag', r.name || r.tag), body);
+	}
+	$('update-link').href = latest.url;
+	$('update-dialog').showModal();
+};
+
 function renderStats() {
 	const waiting = live.filter((s) => s.state === 'waiting').length;
 	const working = live.filter((s) => s.state === 'working').length;
@@ -155,6 +182,7 @@ async function refresh() {
 		recent = data.recent || [];
 		renderStats();
 		renderLimits(data.limits);
+		renderVersion(data.version, data.updates);
 		if (view) updateViewState();
 		else { renderLive(); renderRecent(); }
 	} catch { /* offline for a moment: the next tick retries */ }
