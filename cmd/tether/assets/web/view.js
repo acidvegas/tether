@@ -422,10 +422,15 @@ $('compose-input').addEventListener('keydown', (e) => {
 		$('compose').requestSubmit();
 	}
 });
+// The bar keeps its height while the box is measured: otherwise the chat grows for that instant and
+// WebKit pulls its scroll position up to fit, leaving the backlog shifted until the next poll.
 function growCompose() {
 	const t = $('compose-input');
+	const bar = $('compose');
+	bar.style.minHeight = `${bar.offsetHeight}px`;
 	t.style.height = 'auto';
 	t.style.height = `${t.scrollHeight}px`;
+	bar.style.minHeight = '';
 }
 $('compose-input').addEventListener('input', () => { growCompose(); saveDraft(); });
 let pinChatUntil = 0;

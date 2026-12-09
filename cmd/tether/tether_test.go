@@ -565,6 +565,8 @@ func TestToolCode(t *testing.T) {
 		{"Write", `{"file_path":"/x/main.go","content":"package main"}`, "package main", "go"},
 		{"Write", `{"file_path":"/x/notes.weird","content":"hi"}`, "hi", ""},
 		{"Edit", `{"file_path":"/x/a.py","old_string":"a = 1","new_string":"a = 2\nb = 3"}`, "- a = 1\n+ a = 2\n+ b = 3", "diff"},
+		{"Edit", `{"file_path":"/x/a.py","old_string":"x\na = 1\ny","new_string":"x\na = 2\ny"}`, "  x\n- a = 1\n+ a = 2\n  y", "diff"},
+		{"MultiEdit", `{"file_path":"/x/a.py","edits":[{"old_string":"a","new_string":"b"},{"old_string":"c","new_string":"d"}]}`, "- a\n+ b\n…\n- c\n+ d", "diff"},
 		{"Grep", `{"pattern":"x"}`, "{\n  \"pattern\": \"x\"\n}", "json"},
 	}
 	for _, c := range cases {
@@ -674,5 +676,17 @@ func TestAnswerKeys(t *testing.T) {
 		if _, err := answerKeys(b.qs, b.ans); err == nil {
 			t.Errorf("answerKeys(%+v) accepted", b.ans)
 		}
+	}
+}
+
+func TestResultPatch(t *testing.T) {
+	line := `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"e1","content":"updated"}]},"toolUseResult":{"structuredPatch":[{"oldStart":3,"oldLines":1,"newStart":3,"newLines":1,"lines":["-a","+b"]}]}}`
+	ev := lineEvents([]byte(line), 0)
+	if len(ev) != 1 || len(ev[0].Patch) != 1 || ev[0].Patch[0].NewStart != 3 || len(ev[0].Patch[0].Lines) != 2 {
+		t.Fatalf("patch = %+v", ev)
+	}
+	errLine := `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"e1","content":"no","is_error":true}]},"toolUseResult":"Error: no"}`
+	if ev := lineEvents([]byte(errLine), 0); len(ev) != 1 || ev[0].Patch != nil {
+		t.Fatalf("error result = %+v", ev)
 	}
 }

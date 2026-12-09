@@ -376,6 +376,20 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .tool-name { font-weight: 600; }
 .tool-sum { color: var(--text-2); }
 .tool-out { margin-left: 2px; }
+.edit-card { align-self: stretch; margin-top: 4px; font-size: 0.9em; background: var(--surface); border-radius: 14px; padding: 8px 12px 10px; }
+.edit-card.running .tool-dot { color: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
+.edit-card.failed .tool-dot { color: var(--danger); }
+.diff { margin-top: 6px; background: #161616; border-radius: 10px; padding: 6px 0; font: 400 0.95em/1.5 var(--mono); color: #d6d6d6; max-height: 60vh; overflow: auto; }
+.diff .pv-more { margin-left: 10px; }
+.dl { display: flex; padding-right: 10px; }
+.dl.add { background: rgba(76, 194, 110, 0.16); }
+.dl.del { background: rgba(242, 93, 85, 0.16); }
+.dl.gap { color: var(--text-3); }
+.dn { flex: none; min-width: 3.5ch; padding: 0 6px 0 8px; text-align: right; color: var(--text-3); user-select: none; }
+.dm { flex: none; width: 2ch; color: var(--text-3); user-select: none; }
+.dl.add .dm { color: #a5d6a7; }
+.dl.del .dm { color: #ff8a80; }
+.dt { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pv pre { margin: 6px 0 0; max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: #161616; border-radius: 10px; padding: 8px 10px; font: 400 0.95em/1.5 var(--mono); color: #d6d6d6; }
 .pv pre.err { color: #ff8a80; }
 .pv-more { margin-top: 2px; font: 600 0.95em/1 var(--ui); color: var(--accent-hi); background: none; border: none; padding: 6px 0; cursor: pointer; touch-action: manipulation; }

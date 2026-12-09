@@ -238,6 +238,71 @@ function unfollow(c) {
 	c.followed = null;
 }
 
+// File changes show like Claude Code: outside the folded line, open, as a diff. The turn's line
+// closes before the card and a new one starts after it.
+const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write']);
+const DIFF_PREVIEW = 40;
+
+function editCard(v, e) {
+	endGroup(v);
+	const card = el('div', 'edit-card running');
+	const head = el('div', 'tool-head');
+	head.append(el('span', 'tool-dot', '●'), el('span', 'tool-name', e.name), e.summary ? el('span', 'tool-sum', ` · ${e.summary}`) : '');
+	const body = e.lang === 'diff' ? diffView(e.code.split('\n').map((l) => l[0] + l.slice(2))) : e.code ? previewBlock(e.code, e.lang) : el('div');
+	card.append(head, body);
+	$('chat-log').append(card);
+	v.chat.tools.set(e.id, { card, body });
+}
+
+// The result: Claude Code's own patch, with line numbers, replaces the diff made from the input. A
+// new file has no patch and keeps its content; a failed or refused change shows why.
+function editResult(t, e) {
+	t.card.classList.remove('running');
+	if (e.patch?.length) {
+		const d = diffView(null, e.patch);
+		t.body.replaceWith(d);
+		t.body = d;
+	} else if (e.error) {
+		t.card.classList.add('failed');
+		t.card.append(previewBlock(e.text || 'failed', '', 'err'));
+	}
+}
+
+// A diff, from lines prefixed ' ', '-' or '+' (anything else is a gap between parts), or from patch
+// hunks, which number each line. Long diffs show the first lines with a button for the rest.
+function diffView(lines, hunks) {
+	const rows = [];
+	if (hunks) {
+		hunks.forEach((h, i) => {
+			if (i) rows.push(['gap', '', '⋯']);
+			let o = h.oldStart, n = h.newStart;
+			for (const l of h.lines) {
+				if (l[0] === '-') rows.push(['del', o++, l.slice(1)]);
+				else if (l[0] === '+') rows.push(['add', n++, l.slice(1)]);
+				else { rows.push(['ctx', n++, l.slice(1)]); o++; }
+			}
+		});
+	} else {
+		for (const l of lines) rows.push([{ '-': 'del', '+': 'add', ' ': 'ctx' }[l[0]] || 'gap', '', l[0] === '-' || l[0] === '+' || l[0] === ' ' ? l.slice(1) : l]);
+	}
+	const wrap = el('div', 'diff');
+	const add = (from, to) => {
+		for (const [kind, num, text] of rows.slice(from, to)) {
+			const row = el('div', `dl ${kind}`);
+			row.append(el('span', 'dn', String(num)), el('span', 'dm', { del: '-', add: '+' }[kind] || ' '), el('span', 'dt', text));
+			wrap.insertBefore(row, wrap.querySelector(':scope > .pv-more'));
+		}
+	};
+	add(0, DIFF_PREVIEW);
+	if (rows.length > DIFF_PREVIEW) {
+		const more = el('button', 'pv-more', `▸ show all ${rows.length} lines`);
+		more.type = 'button';
+		more.onclick = () => { add(DIFF_PREVIEW); more.remove(); };
+		wrap.append(more);
+	}
+	return wrap;
+}
+
 // An image from the transcript; tap to open it full size.
 function chatImage(v, ref) {
 	return imageLink(`/api/image?${new URLSearchParams({ name: v.name, transcript: v.chat.transcript, ref })}`);
@@ -387,6 +452,7 @@ function renderEvent(v, e) {
 		break;
 	}
 	case 'tool': {
+		if (EDIT_TOOLS.has(e.name)) { editCard(v, e); break; }
 		const g = currentGroup(v);
 		g.reply = null;
 		const item = el('details', 'tool-item running'); // collapsed: tap the line for the command and output
@@ -408,6 +474,7 @@ function renderEvent(v, e) {
 		if (ask) { ask.answered(e.text); break; }
 		const t = c.tools.get(e.id);
 		if (!t) break;
+		if (t.card) { editResult(t, e); break; }
 		t.item.classList.remove('running');
 		t.g.running = Math.max(0, t.g.running - 1);
 		if (e.text || e.img) {

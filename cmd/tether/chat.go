@@ -41,8 +41,16 @@ type ChatEvent struct {
 	Lang      string     `json:"lang,omitempty"` // highlight.js language of Code
 	TS        string     `json:"ts,omitempty"`
 	Error     bool       `json:"error,omitempty"`
-	MS        int64      `json:"ms,omitempty"` // how long a thinking block took, as Claude Code recorded it
+	MS        int64      `json:"ms,omitempty"`    // how long a thinking block took, as Claude Code recorded it
+	Patch     []Hunk     `json:"patch,omitempty"` // an Edit or Write result: the change as Claude Code recorded it
 	Questions []Question `json:"questions,omitempty"`
+}
+
+// Hunk is one part of a file change: where it starts and its lines, each prefixed ' ', '-' or '+'.
+type Hunk struct {
+	OldStart int      `json:"oldStart"`
+	NewStart int      `json:"newStart"`
+	Lines    []string `json:"lines"`
 }
 
 // Question is one AskUserQuestion question.
@@ -99,11 +107,12 @@ func readChat(path string, offset int64) ([]ChatEvent, int64, error) {
 // point image events back at the line.
 func lineEvents(line []byte, at int64) []ChatEvent {
 	var l struct {
-		Type      string `json:"type"`
-		Sidechain bool   `json:"isSidechain"`
-		Meta      bool   `json:"isMeta"`
-		Timestamp string `json:"timestamp"`
-		ThinkMS   int64  `json:"thinkingDurationMs"`
+		Type      string          `json:"type"`
+		Sidechain bool            `json:"isSidechain"`
+		Meta      bool            `json:"isMeta"`
+		Timestamp string          `json:"timestamp"`
+		ThinkMS   int64           `json:"thinkingDurationMs"`
+		Result    json.RawMessage `json:"toolUseResult"` // an object, or a string for an error
 		Message   struct {
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
@@ -218,6 +227,12 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 			if part := firstImagePart(b.Content); part >= 0 {
 				ev.Img = fmt.Sprintf("%d:%d:%d", at, bi, part)
 			}
+			var res struct {
+				Patch []Hunk `json:"structuredPatch"`
+			}
+			if json.Unmarshal(l.Result, &res) == nil {
+				ev.Patch = res.Patch
+			}
 			events = append(events, ev)
 		}
 	}
@@ -238,7 +253,7 @@ func appendUser(events []ChatEvent, e ChatEvent) []ChatEvent {
 }
 
 // toolCode is the body shown inside a tool call: the command for Bash, the file content for Write
-// (highlighted by extension), a diff for Edit, indented JSON for anything else.
+// (highlighted by extension), a diff for Edit and MultiEdit, indented JSON for anything else.
 func toolCode(name string, input json.RawMessage) (string, string) {
 	var in struct {
 		Command   string `json:"command"`
@@ -246,6 +261,10 @@ func toolCode(name string, input json.RawMessage) (string, string) {
 		Content   string `json:"content"`
 		OldString string `json:"old_string"`
 		NewString string `json:"new_string"`
+		Edits     []struct {
+			OldString string `json:"old_string"`
+			NewString string `json:"new_string"`
+		} `json:"edits"`
 	}
 	json.Unmarshal(input, &in)
 	switch {
@@ -255,6 +274,12 @@ func toolCode(name string, input json.RawMessage) (string, string) {
 		return clip(in.Content, chatCodeMax), langForPath(in.FilePath)
 	case name == "Edit" && (in.OldString != "" || in.NewString != ""):
 		return clip(diffLines(in.OldString, in.NewString), chatCodeMax), "diff"
+	case name == "MultiEdit" && len(in.Edits) > 0:
+		parts := make([]string, len(in.Edits))
+		for i, e := range in.Edits {
+			parts[i] = diffLines(e.OldString, e.NewString)
+		}
+		return clip(strings.Join(parts, "\n…\n"), chatCodeMax), "diff"
 	}
 	var buf bytes.Buffer
 	if json.Indent(&buf, input, "", "  ") == nil {
@@ -263,16 +288,39 @@ func toolCode(name string, input json.RawMessage) (string, string) {
 	return clip(string(input), chatInputMax), ""
 }
 
-// diffLines shows an edit as removed (-) and added (+) lines.
+// diffLines shows an edit as a line diff: removed (-), added (+) and unchanged ( ) lines, from the
+// longest common subsequence. Shown until the result brings Claude Code's own patch.
 func diffLines(oldText, newText string) string {
-	var b strings.Builder
-	for _, l := range strings.Split(oldText, "\n") {
-		b.WriteString("- " + l + "\n")
+	a, b := strings.Split(oldText, "\n"), strings.Split(newText, "\n")
+	lcs := make([][]int, len(a)+1) // lcs[i][j]: common lines of a[i:] and b[j:]
+	for i := range lcs {
+		lcs[i] = make([]int, len(b)+1)
 	}
-	for _, l := range strings.Split(newText, "\n") {
-		b.WriteString("+ " + l + "\n")
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if a[i] == b[j] {
+				lcs[i][j] = lcs[i+1][j+1] + 1
+			} else {
+				lcs[i][j] = max(lcs[i+1][j], lcs[i][j+1])
+			}
+		}
 	}
-	return strings.TrimSuffix(b.String(), "\n")
+	var out []string
+	i, j := 0, 0
+	for i < len(a) || j < len(b) {
+		switch {
+		case i < len(a) && j < len(b) && a[i] == b[j]:
+			out = append(out, "  "+a[i])
+			i, j = i+1, j+1
+		case i < len(a) && (j == len(b) || lcs[i+1][j] >= lcs[i][j+1]):
+			out = append(out, "- "+a[i])
+			i++
+		default:
+			out = append(out, "+ "+b[j])
+			j++
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 // langForPath picks the highlight.js language for a file name.
