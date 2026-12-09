@@ -161,7 +161,9 @@ function startPolling() {
 
 async function loadDirs() {
 	try {
-		const dirs = await api('/api/dirs');
+		const { root, dirs } = await api('/api/dirs');
+		$('new-sub').textContent = `Starts Claude in a folder under ${tilde(root)}.`;
+		$('new-dir').placeholder = `${tilde(root)}/…`;
 		$('dirs').replaceChildren(...dirs.map((d) => { const o = el('option'); o.value = d; return o; }));
 	} catch { /* suggestions only */ }
 }

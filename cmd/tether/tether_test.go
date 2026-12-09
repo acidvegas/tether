@@ -427,7 +427,7 @@ func TestSameOrigin(t *testing.T) {
 func TestCheckDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	dev := newRoot()
+	dev := filepath.Join(home, "dev")
 	os.MkdirAll(filepath.Join(dev, "proj"), 0o700)
 	os.Mkdir(filepath.Join(home, "notdev"), 0o700)
 	os.WriteFile(filepath.Join(dev, "file"), nil, 0o600)

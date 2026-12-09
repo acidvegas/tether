@@ -23,7 +23,7 @@ const usage = `usage: tether <command> [args]
   ls                       list live sessions
   attach <name>            attach to a live session
   kill <name>              end a live session
-  serve [-listen addr] [-skip-permissions]
+  serve [-listen addr] [-skip-permissions] [-root dir]
                            serve the web UI
   hook                     record session state (called by Claude Code hooks)
   limits                   record plan usage from the status line JSON on stdin
@@ -231,8 +231,9 @@ func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	listen := fs.String("listen", "127.0.0.1:3000", "address to listen on, or unix:/path for a private socket")
 	skip := fs.Bool("skip-permissions", false, "start web-launched sessions with --dangerously-skip-permissions")
+	root := fs.String("root", "~/dev", "the only directory tree new sessions can be started in from the web UI")
 	fs.Parse(args)
-	return serve(*listen, *skip)
+	return serve(*listen, *skip, *root)
 }
 
 // execAttach replaces this process with a tmux client attached to the session.

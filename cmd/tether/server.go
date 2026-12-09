@@ -8,6 +8,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"io"
 	"io/fs"
@@ -47,6 +48,7 @@ const (
 
 type server struct {
 	claude   []string // claude binary plus any flags for web-launched sessions
+	newRoot  string   // the only tree new sessions can be started in from the web UI
 	hostname string
 	unix     bool            // listening on a private socket: only the HTTPS proxy in front can connect
 	root     context.Context // canceled on shutdown, ends every viewer
@@ -60,10 +62,16 @@ type server struct {
 	liveIDs  map[string]bool
 }
 
-func serve(listen string, skipPermissions bool) error {
+func serve(listen string, skipPermissions bool, newRoot string) error {
 	claude, err := claudePath()
 	if err != nil {
 		return err
+	}
+	if home, _ := os.UserHomeDir(); newRoot == "~" || strings.HasPrefix(newRoot, "~/") {
+		newRoot = home + newRoot[1:]
+	}
+	if info, err := os.Stat(newRoot); err != nil || !info.IsDir() || !filepath.IsAbs(newRoot) {
+		return fmt.Errorf("-root %s: not an existing absolute directory", newRoot)
 	}
 	hostname, _ := os.Hostname()
 	root, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -72,7 +80,7 @@ func serve(listen string, skipPermissions bool) error {
 	if skipPermissions {
 		argv = append(argv, "--dangerously-skip-permissions")
 	}
-	s := &server{claude: argv, hostname: strings.ToLower(hostname), root: root, unix: strings.HasPrefix(listen, "unix:")}
+	s := &server{claude: argv, newRoot: filepath.Clean(newRoot), hostname: strings.ToLower(hostname), root: root, unix: strings.HasPrefix(listen, "unix:")}
 
 	static, _ := fs.Sub(webFS, "assets/web")
 	mux := http.NewServeMux()
@@ -301,11 +309,11 @@ func (s *server) handleSessions(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleDirs(w http.ResponseWriter, r *http.Request) {
 	dirs := []string{}
 	for _, d := range transcripts.dirs() {
-		if _, err := checkDir(d, newRoot()); err == nil {
+		if _, err := checkDir(d, s.newRoot); err == nil {
 			dirs = append(dirs, d)
 		}
 	}
-	writeJSON(w, dirs)
+	writeJSON(w, map[string]any{"root": s.newRoot, "dirs": dirs})
 }
 
 func (s *server) handleNew(w http.ResponseWriter, r *http.Request) {
@@ -315,7 +323,7 @@ func (s *server) handleNew(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	dir, err := checkDir(req.Dir, newRoot())
+	dir, err := checkDir(req.Dir, s.newRoot)
 	if err != nil {
 		httpError(w, err, http.StatusBadRequest)
 		return
@@ -385,12 +393,6 @@ func (s *server) handleKill(w http.ResponseWriter, r *http.Request) {
 	s.forgetLive()
 	log.Printf("killed %s", req.Name)
 	writeJSON(w, map[string]string{"name": req.Name})
-}
-
-// newRoot is the only tree new sessions can be started in from the web UI.
-func newRoot() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "dev")
 }
 
 // liveSessionNamed returns the live session with this name.

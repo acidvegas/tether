@@ -33,7 +33,7 @@ Every interactive Claude Code session runs inside its own tmux session, and a sm
 - **Chat view** built from the transcript: markdown replies, grouped tool calls with diffs and highlighted output, inline images.
 - **Answer from your phone**: question menus, permission prompts and plan approvals become tap-to-answer cards.
 - **Full terminal** when you need it, with a key bar and swipe scrolling on phones.
-- **Start, resume and end sessions** from the browser, in any project under `~/dev`.
+- **Start, resume and end sessions** from the browser, in any project under `~/dev` *(or the folder set with `-root`)*.
 - **Notifications and sounds** when a session needs you, finishes or ends, plus optional ntfy pushes when the app is closed.
 - **Single binary**: the web UI, fonts and libraries are embedded. Nothing loads from a CDN.
 - **Private by default**: a mode-600 Unix socket behind your HTTPS proxy, strict CSP and same-origin checks.
@@ -120,16 +120,16 @@ Add `-skip-permissions` to the `ExecStart` line *(or the `ProgramArguments` comm
 
 ## Usage
 
-| Command                                           | Description                                                     |
-|---------------------------------------------------|-----------------------------------------------------------------|
-| `tether run [--] [args]`                          | start `claude [args]` in a new session and attach               |
-| `tether ls`                                       | list live sessions with state, viewers, age and directory       |
-| `tether attach <name>`                            | attach to a live session from a terminal                        |
-| `tether kill <name>`                              | end a session                                                   |
-| `tether serve [-listen addr] [-skip-permissions]` | serve the web UI *(default `127.0.0.1:3000`, or `unix:/path`)* |
-| `tether push <name> <title> <body>`               | send one ntfy alert, started by `tether hook`                   |
-| `tether hook`                                     | record session state, called by Claude Code hooks               |
-| `tether limits`                                   | record plan usage from the status line JSON on stdin            |
+| Command                                                       | Description                                                                                                         |
+|---------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------|
+| `tether run [--] [args]`                                      | start `claude [args]` in a new session and attach                                                                   |
+| `tether ls`                                                   | list live sessions with state, viewers, age and directory                                                           |
+| `tether attach <name>`                                        | attach to a live session from a terminal                                                                            |
+| `tether kill <name>`                                          | end a session                                                                                                       |
+| `tether serve [-listen addr] [-skip-permissions] [-root dir]` | serve the web UI *(default `127.0.0.1:3000`, or `unix:/path`)*; new sessions only under `-root` *(default `~/dev`)* |
+| `tether push <name> <title> <body>`                           | send one ntfy alert, started by `tether hook`                                                                       |
+| `tether hook`                                                 | record session state, called by Claude Code hooks                                                                   |
+| `tether limits`                                               | record plan usage from the status line JSON on stdin                                                                |
 
 Detach from a session in a terminal with `Ctrl-b d`. Claude keeps running and stays in the web UI. Since Claude Code uses `Ctrl-b` itself, press it twice to send it through.
 
@@ -141,7 +141,7 @@ Detach from a session in a terminal with `Ctrl-b d`. Claude keeps running and st
 
 - **Live**: every running session with its state, newest message first. A session waiting on you *(a question or permission prompt)* shows its time in red, and a bubble on its avatar counts the replies from Claude since you last opened it on that device *(up to 99+)*. Idle sessions carry no tag; one whose turn is over but still has shells, agents or monitors running in the background shows Claude's own count, like "2 shells". Zero counts are left out of the summary line.
 - **Usage**: two bars at the top right show the plan's 5-hour session and weekly usage, recorded by `tether limits` from your status line *(hidden until it has run, and on API keys, which have no plan limits)*.
-- **New session**: the + button starts one in a directory under `~/dev` *(symlinks are resolved, so a link pointing outside `~/dev` is refused)*. Known project directories under `~/dev` are suggested.
+- **New session**: the + button starts one in a directory under the root, `~/dev` unless `tether serve -root <dir>` sets another *(symlinks are resolved, so a link pointing outside the root is refused)*. Known project directories under the root are suggested.
 - **Recent**: transcripts from the last 7 days that are not live, with their title and first prompt. Collapsed until you tap its header or search. Tapping one opens `claude --resume <id>` in the original directory, or attaches to it if it is already running.
 - **Chat**: the default view of a session, built from the session's transcript rather than the terminal screen. Reading it attaches nothing, so it never resizes the session on your PC.
   - Replies render as markdown *(sanitized)* with highlighted, copyable code blocks and a timestamp on every message.
