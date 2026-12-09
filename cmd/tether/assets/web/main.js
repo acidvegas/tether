@@ -79,6 +79,7 @@ document.addEventListener('visibilitychange', () => {
 
 window.addEventListener('online', () => { // signal back: catch up now instead of at the next tick
 	refresh();
+	flushOutbox();
 	if (view && view.mode === 'chat') pollChat(view, true);
 });
 window.addEventListener('hashchange', route);

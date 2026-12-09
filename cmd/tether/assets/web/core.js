@@ -63,8 +63,21 @@ function toast(msg) {
 }
 
 // A banner while tether can't be reached (no signal, or tether down), cleared by the next answer.
+// Back after 3 minutes or more, tether sends an ntfy alert; queued messages go out right away.
+let offlineSince = 0;
 function connection(ok) {
 	$('conn').hidden = ok;
+	if (!ok) {
+		offlineSince ||= Date.now();
+		const n = outbox().length;
+		$('conn').textContent = n ? `Reconnecting… ${n} message${n === 1 ? '' : 's'} queued` : 'Reconnecting…';
+		return;
+	}
+	if (!offlineSince) return;
+	const away = Math.round((Date.now() - offlineSince) / 1000);
+	offlineSince = 0;
+	if (away >= 180) api('/api/online', { name: view?.name || '', away, queued: outbox().length }).catch(() => {});
+	flushOutbox();
 }
 
 async function api(path, body) {

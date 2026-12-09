@@ -148,9 +148,9 @@ async function pollChat(v, now) {
 	c.busy = true;
 	try {
 		const q = new URLSearchParams({ name: v.name, offset: c.offset, transcript: c.transcript || '', idle: ((Date.now() - lastInput) / 1000).toFixed(1) });
-		const res = await fetch(`/api/chat?${q}`).catch((err) => { connection(false); throw err; });
+		const res = await fetch(`/api/chat?${q}`).catch((err) => { connection(false); showOutbox(v); throw err; });
 		if (res.status === 404) { ended(v); return; }
-		if (!res.ok) { connection(false); return; } // a proxy or server error: keep what's on screen
+		if (!res.ok) { connection(false); showOutbox(v); return; } // a proxy or server error: keep what's on screen
 		const data = await res.json();
 		connection(true);
 		if (v !== view || v.mode !== 'chat') return;
@@ -170,6 +170,7 @@ async function pollChat(v, now) {
 		const box = $('chat');
 		const nearBottom = !c.live || c.stuck !== false; // at the bottom as of your last scroll: follow new content
 		for (const e of data.events) renderEvent(v, e);
+		showOutbox(v); // messages still waiting to be sent, at the bottom
 		c.offset = data.offset;
 		c.state = data.state;
 		if (data.state !== 'working') endGroup(v); // turn over: fold it

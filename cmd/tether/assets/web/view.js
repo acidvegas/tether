@@ -374,8 +374,9 @@ $('compose').onsubmit = async (e) => {
 	const v = view;
 	const sent = v.mode === 'chat' ? showSent(v, text) : null;
 	if (sent) $('chat').scrollTop = $('chat').scrollHeight;
+	const item = { id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`, name: v.name, text, now };
 	try {
-		await api('/api/send', { name: v.name, text, now });
+		if (!await postSend(item)) { queueSend(v, item, sent); return; } // no connection: kept and retried
 		if (view.mode === 'chat') { $('chat').scrollTop = $('chat').scrollHeight; pollChat(view, true); }
 	} catch (err) {
 		unshowSent(v, sent);
@@ -387,6 +388,77 @@ $('compose').onsubmit = async (e) => {
 		toast(err.message);
 	}
 };
+
+// Messages sent without a connection wait in an outbox in localStorage, so a reload keeps them,
+// and go out in order once tether answers again. Each carries an ID the server uses to drop a
+// repeat, for when a send arrived but its reply was lost.
+const outbox = () => { try { return JSON.parse(localStorage.getItem('tether.outbox')) || []; } catch { return []; } };
+const saveOutbox = (q) => localStorage.setItem('tether.outbox', JSON.stringify(q));
+const outboxShown = new Map(); // id: its bubble
+
+// true when sent, false when tether couldn't be reached; throws when tether refused it
+async function postSend(item) {
+	let res;
+	try {
+		res = await fetch('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(item) });
+	} catch { connection(false); return false; }
+	if (res.status >= 502 && res.status <= 504) { connection(false); return false; } // the proxy is up, tether isn't
+	const data = await res.json().catch(() => ({}));
+	if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+	connection(true);
+	return true;
+}
+
+function markWaiting(p) {
+	p.wrap.classList.add('queued');
+	p.wrap.querySelector('.msg-time').textContent = 'Waiting for connection…';
+}
+
+function queueSend(v, item, p) {
+	saveOutbox([...outbox(), item]);
+	if (p) { markWaiting(p); outboxShown.set(item.id, p); }
+	connection(false); // updates the banner's count
+}
+
+// this session's waiting messages, shown again after a reload or a fresh chat load
+function showOutbox(v) {
+	for (const item of outbox()) {
+		if (item.name !== v.name || outboxShown.get(item.id)?.wrap.isConnected) continue;
+		const p = showSent(v, item.text);
+		if (p) { markWaiting(p); outboxShown.set(item.id, p); }
+	}
+}
+
+let flushing = false;
+async function flushOutbox() {
+	if (flushing) return;
+	flushing = true;
+	try {
+		for (let item; (item = outbox()[0]);) {
+			let ok = true;
+			try {
+				ok = await postSend(item);
+			} catch (err) { // refused, like a session that ended: retrying won't help
+				toast(`Not sent: ${err.message}`);
+				const p = outboxShown.get(item.id);
+				if (p && view) unshowSent(view, p);
+				if (!localStorage.getItem(draftKey(item.name))) localStorage.setItem(draftKey(item.name), item.text); // back in its compose box
+			}
+			if (!ok) break;
+			saveOutbox(outbox().filter((i) => i.id !== item.id));
+			const p = outboxShown.get(item.id);
+			outboxShown.delete(item.id);
+			if (p?.wrap.isConnected) {
+				p.wrap.classList.remove('queued');
+				p.wrap.querySelector('.msg-time').replaceWith(stamp(new Date().toISOString()));
+			}
+		}
+	} finally {
+		flushing = false;
+	}
+	if (view?.mode === 'chat') pollChat(view, true);
+}
+setInterval(() => { if (outbox().length) flushOutbox(); }, 5000);
 
 // Half-typed messages are kept per session, across switching sessions, modes and reloads.
 const draftKey = (name) => `tether.draft.${name}`;

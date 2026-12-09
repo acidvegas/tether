@@ -109,6 +109,7 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	mux.HandleFunc("GET /ws", s.handleWS)
 	mux.HandleFunc("GET /api/chat", s.handleChat)
 	mux.HandleFunc("POST /api/send", s.handleSend)
+	mux.HandleFunc("POST /api/online", s.handleOnline)
 	mux.HandleFunc("POST /api/rename", s.handleRename)
 	mux.HandleFunc("POST /api/answer", s.handleAnswer)
 	mux.HandleFunc("POST /api/key", s.handleKey)
@@ -564,6 +565,7 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 		Name string `json:"name"`
 		Text string `json:"text"`
 		Now  bool   `json:"now"` // send now instead of queueing behind Claude's turn
+		ID   string `json:"id"`  // set by the browser, so a retry after a lost reply doesn't send twice
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -578,9 +580,71 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if sentBefore(req.ID) {
+		writeJSON(w, map[string]bool{"ok": true})
+		return
+	}
 	if err := sendText(req.Name, req.Text, req.Now); err != nil {
 		httpError(w, err, http.StatusInternalServerError)
 		return
+	}
+	markSent(req.ID)
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// Message IDs sent in the last 10 minutes. A browser that lost the reply to a send retries it with
+// the same ID, and that retry must not type the message into Claude a second time.
+var sentIDs = struct {
+	sync.Mutex
+	m map[string]time.Time
+}{m: map[string]time.Time{}}
+
+func sentBefore(id string) bool {
+	if id == "" {
+		return false
+	}
+	sentIDs.Lock()
+	defer sentIDs.Unlock()
+	_, ok := sentIDs.m[id]
+	return ok
+}
+
+func markSent(id string) {
+	if id == "" || len(id) > 64 {
+		return
+	}
+	sentIDs.Lock()
+	defer sentIDs.Unlock()
+	for k, t := range sentIDs.m {
+		if time.Since(t) > 10*time.Minute {
+			delete(sentIDs.m, k)
+		}
+	}
+	sentIDs.m[id] = time.Now()
+}
+
+// handleOnline is called by a browser that just reconnected. After 3 minutes or more without a
+// connection it sends an ntfy alert, so a phone left in a pocket says it's back.
+func (s *server) handleOnline(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name   string `json:"name"`   // the session that was open, for the alert's tap target
+		Away   int    `json:"away"`   // seconds without a connection
+		Queued int    `json:"queued"` // messages waiting to be sent
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Away >= 180 {
+		if !validName(req.Name) {
+			req.Name = ""
+		}
+		body := fmt.Sprintf("Reconnected after %dm.", req.Away/60)
+		if req.Queued == 1 {
+			body += " Sending 1 queued message."
+		} else if req.Queued > 1 {
+			body += fmt.Sprintf(" Sending %d queued messages.", req.Queued)
+		}
+		startPush(req.Name, "tether is back online", body)
 	}
 	writeJSON(w, map[string]bool{"ok": true})
 }
