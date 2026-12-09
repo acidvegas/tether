@@ -6,7 +6,8 @@
 'use strict';
 
 const soundOn = () => localStorage.getItem('tether.sound') !== '0';
-const notifyOn = () => localStorage.getItem('tether.notify') === '1' && 'Notification' in window && Notification.permission === 'granted';
+const touch = window.matchMedia('(pointer: coarse)').matches; // phones get ntfy pushes instead, see README
+const notifyOn = () => !touch && localStorage.getItem('tether.notify') === '1' && 'Notification' in window && Notification.permission === 'granted';
 
 let lastStates = null; // session name -> state at the previous poll; null until the first one
 const quietEnd = new Set(); // sessions ended from this page: no alert for those
