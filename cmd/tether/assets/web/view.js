@@ -34,6 +34,8 @@ async function openView(name) {
 	$('view').hidden = false;
 	viewHeader(name, 'running');
 	$('compose-input').value = localStorage.getItem(draftKey(name)) || '';
+	renderComposeImages();
+	contextBar(null); // until this session's first poll
 	growCompose();
 	$('jump').hidden = true;
 
@@ -333,12 +335,39 @@ $('keybar').addEventListener('click', (e) => e.preventDefault());
 
 // Compose box: a whole message at once, so autocorrect and dictation work. The server pastes it
 // into Claude as one bracketed paste and presses Enter.
+// Holding the send button sends now, like Claude Code's Ctrl+X Ctrl+S: what's typed goes in right
+// away instead of waiting behind Claude's turn, along with anything already queued.
+let sendNow = false;
+{
+	const btn = $('compose').querySelector('.round-btn.send');
+	let timer, held = false;
+	btn.addEventListener('pointerdown', (e) => {
+		if (e.button) return;
+		held = false;
+		clearTimeout(timer);
+		timer = setTimeout(() => {
+			held = sendNow = true;
+			if (navigator.vibrate) navigator.vibrate(30);
+			$('compose').requestSubmit();
+		}, 500);
+	});
+	for (const t of ['pointerup', 'pointerleave', 'pointercancel']) btn.addEventListener(t, () => clearTimeout(timer));
+	btn.addEventListener('click', (e) => { if (held) { held = false; e.preventDefault(); } }); // already sent
+	btn.addEventListener('contextmenu', (e) => e.preventDefault()); // no long-press menu on phones
+}
+
 $('compose').onsubmit = async (e) => {
 	e.preventDefault();
+	const now = sendNow;
+	sendNow = false;
 	if (!view) return;
 	const input = $('compose-input');
-	const text = input.value;
+	const imgs = composeImages.get(view.name) || [];
+	const typed = input.value;
+	const text = imgs.length ? `${typed.trimEnd()} ${imgs.map((i) => i.path).join(' ')}`.trim() : typed;
 	input.value = '';
+	composeImages.delete(view.name);
+	renderComposeImages();
 	if (window.matchMedia('(pointer: coarse)').matches) input.blur(); // close the phone keyboard
 	saveDraft();
 	growCompose();
@@ -346,11 +375,13 @@ $('compose').onsubmit = async (e) => {
 	const sent = v.mode === 'chat' ? showSent(v, text) : null;
 	if (sent) $('chat').scrollTop = $('chat').scrollHeight;
 	try {
-		await api('/api/send', { name: v.name, text });
+		await api('/api/send', { name: v.name, text, now });
 		if (view.mode === 'chat') { $('chat').scrollTop = $('chat').scrollHeight; pollChat(view, true); }
 	} catch (err) {
 		unshowSent(v, sent);
-		input.value = text;
+		if (imgs.length) composeImages.set(v.name, imgs);
+		if (view === v) renderComposeImages();
+		input.value = typed;
 		saveDraft();
 		growCompose();
 		toast(err.message);
@@ -366,15 +397,44 @@ function saveDraft() {
 	else localStorage.removeItem(draftKey(view.name));
 }
 
-// Attach: each file is saved on the server for this session and its path is added to the message.
+// Images attached in the compose box, per session, shown as thumbnails until sent; their paths are
+// put in front of the message on send. Kept in memory only: a reload drops them.
+const composeImages = new Map();
+function renderComposeImages() {
+	const box = $('compose-images');
+	const imgs = (view && composeImages.get(view.name)) || [];
+	box.replaceChildren(...imgs.map((img) => {
+		const tile = el('div', 'compose-img');
+		const pic = document.createElement('img');
+		pic.src = img.url;
+		pic.alt = '';
+		const x = document.createElement('button');
+		x.type = 'button';
+		x.title = 'Remove';
+		x.setAttribute('aria-label', 'Remove');
+		x.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+		x.onclick = () => {
+			const left = imgs.filter((i) => i !== img);
+			if (left.length) composeImages.set(view.name, left); else composeImages.delete(view.name);
+			renderComposeImages();
+		};
+		tile.append(pic, x);
+		return tile;
+	}));
+	box.hidden = !imgs.length;
+}
+
+// Attach: each file is saved on the server for this session; an image shows as a thumbnail in the
+// compose box, any other file has its path added to the message.
 $('compose-attach').onclick = () => $('compose-file').click();
+$('compose-attach-btn').onclick = () => $('compose-file').click();
 $('compose-file').onchange = async () => {
 	const files = [...$('compose-file').files];
 	$('compose-file').value = '';
 	if (!view || !files.length) return;
 	const name = view.name;
-	const btn = $('compose-attach');
-	btn.disabled = true;
+	const btns = [$('compose-attach'), $('compose-attach-btn')];
+	btns.forEach((b) => { b.disabled = true; });
 	toast(files.length === 1 ? 'Uploading…' : `Uploading ${files.length} files…`);
 	try {
 		for (const f of files) {
@@ -385,9 +445,15 @@ $('compose-file').onchange = async () => {
 			const data = await res.json().catch(() => ({}));
 			if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 			if (!view || view.name !== name) return;
-			if (/^image\/(png|jpeg|gif|webp)$/.test(f.type)) sentImages.set(data.path, URL.createObjectURL(new Blob([buf], { type: f.type }))); // previewed in the sent bubble
+			const image = /^image\/(png|jpeg|gif|webp)$/.test(f.type);
+			if (image) sentImages.set(data.path, URL.createObjectURL(new Blob([buf], { type: f.type }))); // previewed in the sent bubble
 			// desktop terminal view has no message box: type the path into the terminal instead
 			if (getComputedStyle($('compose')).display === 'none') { send(enc.encode(`${data.path} `)); continue; }
+			if (image) {
+				composeImages.set(name, [...(composeImages.get(name) || []), { path: data.path, url: sentImages.get(data.path) }]);
+				renderComposeImages();
+				continue;
+			}
 			const input = $('compose-input');
 			input.value = (input.value && !/\s$/.test(input.value) ? `${input.value} ` : input.value) + `${data.path} `;
 			saveDraft();
@@ -397,7 +463,7 @@ $('compose-file').onchange = async () => {
 	} catch (err) {
 		toast(err.message);
 	} finally {
-		btn.disabled = false;
+		btns.forEach((b) => { b.disabled = false; });
 	}
 };
 
@@ -406,6 +472,7 @@ $('chat').addEventListener('scroll', () => {
 	const box = $('chat');
 	const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 4;
 	if (view?.chat) view.chat.stuck = atBottom; // scrolled up even a little: new content no longer pulls you down
+	if (view && box.scrollTop < 400) loadOlder(view);
 	if (atBottom) { $('jump').hidden = true; $('jump').classList.remove('new'); }
 	else $('jump').hidden = false;
 }, { passive: true });

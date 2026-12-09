@@ -36,6 +36,9 @@ func uploadsDir() string { return filepath.Join(stateDir(), "uploads") }
 // limitsPath holds the plan usage last seen by `tether limits`.
 func limitsPath() string { return filepath.Join(stateDir(), "limits.json") }
 
+// contextDir holds one file per session with the context window use last seen by `tether limits`.
+func contextDir() string { return filepath.Join(stateDir(), "context") }
+
 // webUseDir holds one empty file per session, touched whenever the web UI views or drives it.
 func webUseDir() string { return filepath.Join(stateDir(), "webuse") }
 
@@ -78,7 +81,7 @@ func flushRename(name string) {
 	if !ok || os.Remove(filepath.Join(renameDir(), name)) != nil {
 		return
 	}
-	sendText(name, "/rename "+title)
+	sendText(name, "/rename "+title, false)
 }
 
 // cmdRename is started by the hook when Claude stops with a rename queued. It gives Claude a moment
@@ -269,6 +272,41 @@ func cmdLimits() {
 		out, _ := json.Marshal(l)
 		writeAtomic(limitsPath(), out)
 	}
+	if name := os.Getenv("TETHER_SESSION"); validName(name) {
+		if c := parseContext(data); c != nil {
+			out, _ := json.Marshal(c)
+			os.MkdirAll(contextDir(), 0o700)
+			writeAtomic(filepath.Join(contextDir(), name+".json"), out)
+		}
+	}
+}
+
+// Context is a session's context window use: tokens in it, the model's window, and the size
+// at which Claude Code auto-compacts (0 when unknown or off).
+type Context struct {
+	Tokens  int64 `json:"tokens"`
+	Size    int64 `json:"size"`
+	Compact int64 `json:"compact"`
+}
+
+// parseContext reads the status line's context_window. Its used_percentage is of the auto-compact
+// window, so that window is tokens*100/pct; it can't be known before the first reply.
+func parseContext(data []byte) *Context {
+	var in struct {
+		CW struct {
+			Tokens int64    `json:"total_input_tokens"`
+			Size   int64    `json:"context_window_size"`
+			Pct    *float64 `json:"used_percentage"`
+		} `json:"context_window"`
+	}
+	if json.Unmarshal(data, &in) != nil || in.CW.Size <= 0 {
+		return nil
+	}
+	c := &Context{Tokens: in.CW.Tokens, Size: in.CW.Size}
+	if in.CW.Pct != nil && *in.CW.Pct > 0 && in.CW.Tokens > 0 {
+		c.Compact = min(int64(float64(in.CW.Tokens)*100 / *in.CW.Pct), c.Size)
+	}
+	return c
 }
 
 func parseLimits(data []byte) map[string]Limit {
@@ -291,6 +329,19 @@ func parseLimits(data []byte) map[string]Limit {
 		return nil
 	}
 	return out
+}
+
+// sessionContext returns the context use last recorded for a session, or nil.
+func sessionContext(name string) *Context {
+	data, err := os.ReadFile(filepath.Join(contextDir(), name+".json"))
+	if err != nil {
+		return nil
+	}
+	var c Context
+	if json.Unmarshal(data, &c) != nil || c.Size <= 0 {
+		return nil
+	}
+	return &c
 }
 
 // planLimits returns the usage last recorded by `tether limits`, or nil.
@@ -342,11 +393,11 @@ func reapStates(live []Session) {
 			os.Remove(filepath.Join(sessionsDir(), e.Name()))
 		}
 	}
-	// files uploaded from the page, the web-use and seen marks, and queued renames go away with their session
-	for _, dir := range []string{uploadsDir(), webUseDir(), seenDir(), renameDir()} {
+	// files uploaded from the page, the web-use and seen marks, queued renames and context use go away with their session
+	for _, dir := range []string{uploadsDir(), webUseDir(), seenDir(), renameDir(), contextDir()} {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
-			if alive[e.Name()+".json"] {
+			if alive[e.Name()+".json"] || alive[e.Name()] { // context files are named like the session's
 				continue
 			}
 			if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > 30*time.Second {

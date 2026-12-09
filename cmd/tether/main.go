@@ -26,7 +26,7 @@ const usage = `usage: tether <command> [args]
   serve [-listen addr] [-skip-permissions] [-root dir]
                            serve the web UI
   hook                     record session state (called by Claude Code hooks)
-  limits                   record plan usage from the status line JSON on stdin
+  limits                   record plan and context usage from the status line JSON on stdin
 `
 
 func main() {

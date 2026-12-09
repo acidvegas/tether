@@ -25,6 +25,25 @@ function copyText(text) {
 	return ok ? Promise.resolve() : Promise.reject(new Error('copy failed'));
 }
 
+// Context bar, top center of the chat on desktop: tokens in the context window out of the model's
+// window, with a mark where Claude Code auto-compacts. Turns amber near the mark and red past it.
+const fmtTokens = (n) => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1e3)}K`;
+function contextBar(c) {
+	const bar = $('ctx-bar');
+	bar.hidden = !c;
+	if (!c) return;
+	const pct = (n) => `${Math.min(100, n * 100 / c.size)}%`;
+	bar.querySelector('.ctx-fill').style.width = pct(c.tokens);
+	const mark = bar.querySelector('.ctx-mark');
+	mark.hidden = !c.compact || c.compact >= c.size;
+	mark.style.left = pct(c.compact);
+	const left = c.compact ? c.tokens / c.compact : 0;
+	bar.classList.toggle('warn', left >= 0.8 && left < 1);
+	bar.classList.toggle('over', left >= 1);
+	bar.querySelector('.ctx-label').textContent = `${fmtTokens(c.tokens)} / ${fmtTokens(c.size)}`;
+	bar.title = `Context: ${fmtTokens(c.tokens)} of ${fmtTokens(c.size)} tokens` + (c.compact ? `, auto-compacts at ~${fmtTokens(c.compact)}` : '');
+}
+
 function copyButton(getText) {
 	const b = el('button', 'copy-btn', 'Copy');
 	b.type = 'button';
@@ -144,6 +163,7 @@ async function pollChat(v, now) {
 			c.pending = [];
 			c.transcript = data.transcript;
 			c.live = false;
+			c.start = data.start || 0; // where the loaded history begins; scrolling up loads what's before it
 		}
 		const box = $('chat');
 		const nearBottom = !c.live || c.stuck !== false; // at the bottom as of your last scroll: follow new content
@@ -151,6 +171,7 @@ async function pollChat(v, now) {
 		c.offset = data.offset;
 		c.state = data.state;
 		if (data.state !== 'working') endGroup(v); // turn over: fold it and show the reply
+		else if (c.group && !c.group.opened) c.group.el.open = c.group.opened = true; // running: open once, so you see it work; closing it yourself sticks
 		const empty = log.querySelector(':scope > .chat-empty');
 		if (log.children.length > (empty ? 1 : 0)) empty?.remove();
 		else if (!empty) log.append(el('div', 'chat-empty', data.transcript ? 'No messages yet' : 'Waiting for the session to start…'));
@@ -160,8 +181,10 @@ async function pollChat(v, now) {
 		const s = live.find((x) => x.name === v.name);
 		if (s && data.title) s.title = data.title; // a /rename shows without waiting for the session list
 		viewHeader(v.name, data.state);
+		contextBar(data.context);
 		if (nearBottom) box.scrollTop = box.scrollHeight;
 		else if (data.events.length) $('jump').classList.add('new');
+		if (!c.live && box.scrollTop < 400) loadOlder(v); // first load too short to scroll: fill the screen from further back
 		c.live = true;
 	} catch { /* network blip: try again on the next tick */ } finally {
 		c.busy = false;
@@ -177,9 +200,9 @@ const TOOL_VERBS = {
 };
 
 // Claude Code folds each turn's thinking and tool calls into one line like "Thought for 20s, ran 2
-// shell commands". Same here: one group per turn, text in between included, folded even while it
-// runs. The turn ends at the next message or question, or when Claude stops working; its last
-// text then moves out below the line as the reply.
+// shell commands". Same here: one group per turn, text in between included, open while it runs
+// and folded once it ends. The turn ends at the next message or question, or when Claude stops
+// working; its last text then moves out below the line as the reply.
 function groupSummary(g) {
 	const parts = [];
 	if (g.think) parts.push(`thought for ${Math.max(1, Math.round(g.think))}s`);
@@ -223,6 +246,48 @@ function endGroup(v) {
 	}
 	if (g) g.el.open = false;
 	v.chat.group = null;
+}
+
+// Scrolled near the top: render the history before what's loaded off-page, then put it above,
+// keeping what's on screen where it was.
+async function loadOlder(v) {
+	const c = v.chat;
+	if (!c || c.loadingOlder || !c.start || !c.transcript) return;
+	c.loadingOlder = true;
+	try {
+		const q = new URLSearchParams({ name: v.name, transcript: c.transcript, before: c.start });
+		const res = await fetch(`/api/chat?${q}`);
+		if (!res.ok) return;
+		const data = await res.json();
+		if (v !== view || q.get('transcript') !== c.transcript) return;
+		const log = $('chat-log');
+		const older = el('div', 'chat-log');
+		const saved = { group: c.group, followed: c.followed, prevTS: c.prevTS, live: c.live, pending: c.pending };
+		Object.assign(c, { group: null, followed: null, prevTS: 0, live: false, pending: [] });
+		older.hidden = true;
+		log.before(older); // in the page while it renders, so $('chat-log') finds it
+		log.id = '';
+		older.id = 'chat-log';
+		try {
+			for (const e of data.events) renderEvent(v, e);
+			endGroup(v);
+		} finally {
+			older.id = '';
+			log.id = 'chat-log';
+			Object.assign(c, saved);
+			older.remove(); // keeps its children, which move above the log next
+		}
+		older.querySelectorAll('.running').forEach((x) => x.classList.remove('running')); // their results are in the newer part
+		c.start = data.start;
+		const box = $('chat');
+		const h = box.scrollHeight;
+		log.querySelector(':scope > .chat-empty')?.remove();
+		log.prepend(...older.childNodes);
+		box.scrollTop += box.scrollHeight - h;
+	} finally {
+		c.loadingOlder = false;
+	}
+	if (v === view && $('chat').scrollTop < 400) loadOlder(v); // still near the top: keep going
 }
 
 // Follow along: while Claude works, the newest thinking or tool call is open; it folds again when the
@@ -317,6 +382,10 @@ function imageLink(src) {
 	img.src = src;
 	img.alt = 'image';
 	img.loading = 'lazy';
+	img.addEventListener('load', () => { // an image above the bottom grew the page: stay at the bottom if you were there
+		const box = $('chat');
+		if (view?.chat && view.chat.stuck !== false && box.contains(img)) box.scrollTop = box.scrollHeight;
+	}, { once: true });
 	a.append(img);
 	a.onclick = (e) => { e.preventDefault(); openViewer(src); }; // a new window in a Home Screen app has no way back
 	return a;
@@ -334,6 +403,27 @@ function closeViewer() {
 $('viewer').onclick = closeViewer;
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('viewer').hidden) closeViewer(); });
 
+// Copy: on every message, shown on hover with a mouse and always on touch screens.
+const COPY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>';
+function msgCopyButton(text) {
+	const b = el('button', 'msg-copy');
+	b.type = 'button';
+	b.title = 'Copy';
+	b.setAttribute('aria-label', 'Copy');
+	b.innerHTML = COPY_ICON;
+	b.onclick = async (e) => {
+		e.stopPropagation();
+		try {
+			await copyText(text);
+			b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+			setTimeout(() => { b.innerHTML = COPY_ICON; }, 1200);
+		} catch (x) {
+			toast(x.message);
+		}
+	};
+	return b;
+}
+
 function stamp(ts) {
 	return el('div', 'msg-time', timeFmt(ts));
 }
@@ -343,6 +433,16 @@ function stamp(ts) {
 // previews instead of the paths, and matched to the transcript with the image tags left out.
 const sentImages = new Map();
 const imageTags = (t) => t.replace(/\[Image #\d+\]/g, ' ').replace(/\s+/g, ' ').trim();
+const dropImageTags = (t) => t.replace(/ *\[Image #\d+\] */g, ' ').replace(/^ +| +$/gm, '').trim(); // for showing: the image is in the bubble
+// A message sent while Claude works reaches the transcript as plain text with each upload's path,
+// not as an image, so the paths of this session's uploaded images are shown as the images.
+function uploadImages(v, text) {
+	const re = new RegExp(`\\S*/uploads/${v.name}/(\\d{6}-\\d+-[\\w.-]+\\.(?:png|jpe?g|gif|webp))(?=\\s|$)`, 'gi');
+	const files = [];
+	const rest = text.replace(re, (_, f) => { files.push(f); return ' '; });
+	if (!files.length) return { text, imgs: [] };
+	return { text: rest.replace(/^ +| +$/gm, '').trim(), imgs: files.map((f) => imageLink(`/api/upload?${new URLSearchParams({ name: v.name, file: f })}`)) };
+}
 const pendingMatch = (p, text) => p.text === text || (p.imgKey !== undefined && p.imgKey === imageTags(text));
 
 // The compose box shows the message right away instead of waiting for it to reach the transcript;
@@ -360,6 +460,7 @@ function showSent(v, text) {
 	const bubble = el('div', 'msg-user', shown ? shown.replace(/\n{3,}/g, '\n\n') : null);
 	for (const path of imgs) bubble.append(imageLink(sentImages.get(path)));
 	bubble.append(stamp(new Date().toISOString()));
+	if (shown) bubble.append(msgCopyButton(shown));
 	wrap.append(bubble);
 	$('chat-log').querySelector(':scope > .chat-empty')?.remove();
 	$('chat-log').append(wrap);
@@ -393,8 +494,10 @@ function renderEvent(v, e) {
 			break;
 		}
 		const wrap = el('div', 'msg-user-wrap queued');
-		const bubble = el('div', 'msg-user', e.text.replace(/\n{3,}/g, '\n\n'));
-		bubble.append(el('div', 'msg-time', 'Queued'));
+		const up = uploadImages(v, e.text);
+		const bubble = el('div', 'msg-user', up.text ? up.text.replace(/\n{3,}/g, '\n\n') : null);
+		bubble.append(...up.imgs, el('div', 'msg-time', 'Queued'));
+		if (up.text) bubble.append(msgCopyButton(up.text));
 		wrap.append(bubble);
 		log.append(wrap);
 		c.pending.push({ text: e.text, wrap, ts: e.ts });
@@ -419,9 +522,12 @@ function renderEvent(v, e) {
 			break;
 		}
 		const wrap = el('div', 'msg-user-wrap');
-		const bubble = el('div', 'msg-user', e.text ? e.text.replace(/\n{3,}/g, '\n\n') : null);
+		const up = uploadImages(v, e.text && e.img ? dropImageTags(e.text) : e.text || '');
+		const bubble = el('div', 'msg-user', up.text ? up.text.replace(/\n{3,}/g, '\n\n') : null);
+		bubble.append(...up.imgs);
 		if (e.img) bubble.append(chatImage(v, e.img));
 		bubble.append(stamp(e.ts));
+		if (up.text) bubble.append(msgCopyButton(up.text));
 		wrap.append(bubble);
 		log.append(wrap);
 		break;
@@ -430,7 +536,7 @@ function renderEvent(v, e) {
 		const g = currentGroup(v);
 		const d = el('div', 'msg-ai');
 		const body = el('div', 'msg-body');
-		d.append(body, stamp(e.ts));
+		d.append(body, stamp(e.ts), msgCopyButton(e.text));
 		g.body.append(d);
 		g.reply = d;
 		renderMarkdown(body, e.text);
@@ -658,8 +764,11 @@ function chatStatus(v, state, activity, prompt) {
 		s.classList.add('has-prompt');
 		const card = el('div', 'ask');
 		if (prompt.title) card.append(el('div', 'ask-head', prompt.title.toUpperCase()));
-		const running = [...v.chat.tools.values()].map((t) => t.item || t.card).reverse().find((x) => x.classList.contains('running'));
-		if (running) card.append(running.querySelector('.tool-head').cloneNode(true));
+		if (prompt.body) card.append(el('pre', 'ask-body', prompt.body));
+		else {
+			const running = [...v.chat.tools.values()].map((t) => t.item || t.card).reverse().find((x) => x.classList.contains('running'));
+			if (running) card.append(running.querySelector('.tool-head').cloneNode(true));
+		}
 		card.append(el('div', 'ask-text', prompt.question));
 		const opts = el('div', 'ask-opts');
 		const err = el('div', 'ask-err');
