@@ -148,9 +148,11 @@ async function pollChat(v, now) {
 	c.busy = true;
 	try {
 		const q = new URLSearchParams({ name: v.name, offset: c.offset, transcript: c.transcript || '', idle: ((Date.now() - lastInput) / 1000).toFixed(1) });
-		const res = await fetch(`/api/chat?${q}`);
+		const res = await fetch(`/api/chat?${q}`).catch((err) => { connection(false); throw err; });
 		if (res.status === 404) { ended(v); return; }
+		if (!res.ok) { connection(false); return; } // a proxy or server error: keep what's on screen
 		const data = await res.json();
+		connection(true);
 		if (v !== view || v.mode !== 'chat') return;
 		const log = $('chat-log');
 		if (data.transcript !== c.transcript) { // first load, /clear, or a resume switched transcripts
