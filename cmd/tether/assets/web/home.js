@@ -159,14 +159,96 @@ function startPolling() {
 	pollTimer = setInterval(() => { if (!document.hidden || notifyOn() || soundOn()) refresh(); }, view ? 5000 : 3000);
 }
 
+// New session sheet. Paths are relative to the root (~/dev), which is never typed or shown: recent
+// folders and a folder browser, or search over every repo when something is typed. Tapping a row
+// selects it; Start launches Claude there. Opening a folder selects it too.
+const pick = { root: '', recent: [], repos: [], at: '', entries: [], sel: null };
+const baseName = (rel) => rel.split('/').pop() || 'home';
+const parentOf = (rel) => rel.split('/').slice(0, -1).join('/');
+
 async function loadDirs() {
 	try {
-		const { root, dirs } = await api('/api/dirs');
-		$('new-sub').textContent = `Starts Claude in a folder under ${tilde(root)}.`;
-		$('new-dir').placeholder = `${tilde(root)}/…`;
-		$('dirs').replaceChildren(...dirs.map((d) => { const o = el('option'); o.value = d; return o; }));
-	} catch { /* suggestions only */ }
+		Object.assign(pick, await api('/api/dirs'));
+		renderPick();
+	} catch { /* the browser still works */ }
 }
+
+async function browse(rel) {
+	try {
+		const { entries } = await api(`/api/ls?${new URLSearchParams({ dir: rel })}`);
+		Object.assign(pick, { at: rel, entries, sel: rel || null });
+		renderPick();
+		if (rel) $('new-list').querySelector('.pick-crumbs').scrollIntoView({ block: 'start' }); // keep the opened folder in view below the recents
+	} catch (e) {
+		toast(e.message);
+	}
+}
+
+// Every word must be in the path, or its letters in order in the folder name ("kgt" finds keygate);
+// name matches rank first, then shorter paths.
+function searchRepos(q) {
+	const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+	const inOrder = (hay, w) => { let i = 0; for (const ch of hay) if (ch === w[i]) i++; return i === w.length; };
+	const rank = (rel) => {
+		const name = baseName(rel).toLowerCase();
+		return words.reduce((n, w) => n + (name.startsWith(w) ? 0 : name.includes(w) ? 1 : rel.toLowerCase().includes(w) ? 2 : 3), 0);
+	};
+	return pick.repos.filter((rel) => words.every((w) => rel.toLowerCase().includes(w) || inOrder(baseName(rel).toLowerCase(), w)))
+		.map((rel) => [rank(rel), rel]).sort((a, b) => a[0] - b[0] || a[1].length - b[1].length).slice(0, 50).map((x) => x[1]);
+}
+
+function pickRow(rel, sub, opens) {
+	const row = el('div', `pick-row${pick.sel === rel ? ' on' : ''}`);
+	row.append(el('span', `pick-ic${pick.repos.includes(rel) ? ' repo' : ''}`, pick.repos.includes(rel) ? '⎇' : '▤'));
+	const nm = el('span', 'pick-nm', baseName(rel));
+	if (live.some((s) => s.cwd === `${pick.root}/${rel}`)) nm.append(el('span', 'pick-live', ' ●'));
+	const text = el('span', 'pick-text');
+	text.append(nm, el('small', null, sub));
+	row.append(text);
+	row.onclick = () => { pick.sel = rel; renderPick(); };
+	if (opens) {
+		const open = el('button', 'pick-open', '›');
+		open.type = 'button';
+		open.setAttribute('aria-label', `Open ${baseName(rel)}`);
+		open.onclick = (e) => { e.stopPropagation(); browse(rel); };
+		row.append(open);
+	}
+	return row;
+}
+
+function renderPick() {
+	const list = $('new-list');
+	const q = $('new-search').value.trim();
+	const rows = [];
+	if (q) {
+		const found = searchRepos(q);
+		rows.push(el('div', 'pick-sec', found.length ? 'Projects' : 'No matching projects'));
+		for (const rel of found) rows.push(pickRow(rel, parentOf(rel)));
+	} else {
+		if (pick.recent.length) rows.push(el('div', 'pick-sec', 'Recent'));
+		for (const rel of pick.recent.slice(0, 3)) rows.push(pickRow(rel, parentOf(rel)));
+		rows.push(el('div', 'pick-sec', 'Browse'));
+		const crumbs = el('div', 'pick-crumbs');
+		const parts = pick.at ? pick.at.split('/') : [];
+		[['⌂', ''], ...parts.map((p, i) => [p, parts.slice(0, i + 1).join('/')])].forEach(([label, rel], i) => {
+			if (i) crumbs.append(el('span', 'pick-sep', '›'));
+			const c = el('button', `pick-crumb${rel === pick.at ? ' on' : ''}`, label);
+			c.type = 'button';
+			c.onclick = () => browse(rel);
+			crumbs.append(c);
+		});
+		rows.push(crumbs);
+		for (const e of pick.entries) {
+			const rel = pick.at ? `${pick.at}/${e.name}` : e.name;
+			rows.push(pickRow(rel, e.repo ? 'git repo' : `${e.folders} folder${e.folders === 1 ? '' : 's'}`, !e.repo && e.folders > 0)); // a repo is where you start, not a folder to go through
+		}
+	}
+	list.replaceChildren(...rows);
+	const start = $('new-start');
+	start.disabled = pick.sel === null;
+	start.textContent = pick.sel === null ? 'Start' : `Start in ${baseName(pick.sel)}`;
+}
+$('new-search').oninput = renderPick;
 
 async function resume(id, btn) {
 	btn.disabled = true;
@@ -180,7 +262,13 @@ async function resume(id, btn) {
 	}
 }
 
-$('new-btn').onclick = () => { loadDirs(); $('new-dialog').showModal(); };
+$('new-btn').onclick = () => {
+	$('new-search').value = '';
+	loadDirs();
+	browse('');
+	$('new-dialog').showModal();
+	if (window.matchMedia('(pointer: coarse)').matches) $('new-search').blur(); // no keyboard until you tap search
+};
 
 // Rename runs Claude's own /rename, which saves the name in the transcript. While Claude is working the
 // server queues it and sends it when the turn ends; the new name shows right away.
@@ -211,8 +299,7 @@ $('new-form').onsubmit = async (e) => {
 	const btn = e.submitter;
 	if (btn) btn.disabled = true;
 	try {
-		const { name } = await api('/api/new', { dir: $('new-dir').value.trim().replace(/^~(?=\/|$)/, homeDir()) });
-		$('new-dir').value = '';
+		const { name } = await api('/api/new', { dir: pick.sel ? `${pick.root}/${pick.sel}` : pick.root });
 		$('new-dialog').close();
 		go(name);
 	} catch (err) {
@@ -223,12 +310,6 @@ $('new-form').onsubmit = async (e) => {
 };
 
 $('recent-filter').oninput = renderRecent;
-
-// the home directory, learnt from the paths the server returns (used to expand "~/" typed in the dialog)
-function homeDir() {
-	const p = [...live.map((s) => s.cwd), ...recent.map((t) => t.cwd)].find((x) => /^\/(?:home|Users)\/[^/]+/.test(x || ''));
-	return p ? p.match(/^\/(?:home|Users)\/[^/]+/)[0] : '~';
-}
 
 function confirmKill(name) {
 	const dlg = $('confirm');

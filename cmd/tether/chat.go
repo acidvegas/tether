@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +28,8 @@ const (
 	chatInputMax     = 1500    // characters of a tool call's input shown in the chat
 	chatCodeMax      = 8000    // characters of a command, written file or edit shown in the chat
 	keyGap           = 350 * time.Millisecond
+	diffCellsMax     = 1 << 20 // old × new lines an edit diff compares at most (a table of that many ints)
+	patchLinesMax    = 400     // lines of a recorded patch sent to the chat
 )
 
 // ChatEvent is one item of the chat view, built from a session transcript.
@@ -231,7 +234,7 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 				Patch []Hunk `json:"structuredPatch"`
 			}
 			if json.Unmarshal(l.Result, &res) == nil {
-				ev.Patch = res.Patch
+				ev.Patch = clipPatch(res.Patch)
 			}
 			events = append(events, ev)
 		}
@@ -288,10 +291,33 @@ func toolCode(name string, input json.RawMessage) (string, string) {
 	return clip(string(input), chatInputMax), ""
 }
 
+// clipPatch keeps the first patchLinesMax lines of a patch, so a whole-file rewrite isn't sent whole.
+func clipPatch(hunks []Hunk) []Hunk {
+	n := 0
+	for i, h := range hunks {
+		if n+len(h.Lines) > patchLinesMax {
+			h.Lines = h.Lines[:patchLinesMax-n]
+			return append(hunks[:i:i], h)
+		}
+		n += len(h.Lines)
+	}
+	return hunks
+}
+
 // diffLines shows an edit as a line diff: removed (-), added (+) and unchanged ( ) lines, from the
 // longest common subsequence. Shown until the result brings Claude Code's own patch.
 func diffLines(oldText, newText string) string {
 	a, b := strings.Split(oldText, "\n"), strings.Split(newText, "\n")
+	if len(a)*len(b) > diffCellsMax { // too big to compare: every old line out, every new line in
+		out := make([]string, 0, len(a)+len(b))
+		for _, l := range a {
+			out = append(out, "- "+l)
+		}
+		for _, l := range b {
+			out = append(out, "+ "+l)
+		}
+		return strings.Join(out, "\n")
+	}
 	lcs := make([][]int, len(a)+1) // lcs[i][j]: common lines of a[i:] and b[j:]
 	for i := range lcs {
 		lcs[i] = make([]int, len(b)+1)
@@ -677,11 +703,13 @@ type Prompt struct {
 	Title    string         `json:"title"`
 	Question string         `json:"question"`
 	Options  []PromptOption `json:"options"`
+	trust    bool           // the folder trust screen
 }
 
 type PromptOption struct {
-	N     int    `json:"n"`
-	Label string `json:"label"`
+	N     int      `json:"n"`
+	Label string   `json:"label"`
+	keys  []string // keys that pick it when the menu is not numbered; the number otherwise
 }
 
 var (
@@ -696,7 +724,52 @@ func panePrompt(name string) (Prompt, bool) {
 	if err != nil {
 		return Prompt{}, false
 	}
-	return parsePrompt(strings.Split(strings.TrimRight(out, "\n"), "\n"))
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if p, ok := parsePrompt(lines); ok {
+		return p, true
+	}
+	return parseTrust(lines)
+}
+
+// parseTrust reads the folder trust screen Claude shows in a folder it has never opened. Its menu
+// isn't numbered and starts on "No, exit", so the first message typed into the chat would quit
+// Claude; as a prompt card, each option moves the selection to itself and presses Enter.
+func parseTrust(lines []string) (Prompt, bool) {
+	// Only the screen itself counts, so the same words in Claude's output can't fake it: the last
+	// three lines are the two options and the key hint, under an "Accessing workspace:" header.
+	var tail []string
+	for i := len(lines) - 1; i >= 0 && len(tail) < 3; i-- {
+		if t := strings.TrimSpace(lines[i]); t != "" {
+			tail = append([]string{t}, tail...)
+		}
+	}
+	if len(tail) < 3 || !strings.HasPrefix(tail[2], "Enter to confirm") || !slices.ContainsFunc(lines, func(l string) bool { return strings.TrimSpace(l) == "Accessing workspace:" }) {
+		return Prompt{}, false
+	}
+	var opts []string
+	sel := -1
+	for _, t := range tail[:2] {
+		if after, ok := strings.CutPrefix(t, "❯"); ok {
+			t = strings.TrimSpace(after)
+			sel = len(opts)
+		}
+		opts = append(opts, t)
+	}
+	if sel < 0 || !slices.Contains(opts, "No, exit") || !slices.Contains(opts, "Yes, I trust this folder") {
+		return Prompt{}, false
+	}
+	p := Prompt{trust: true, Title: "Accessing workspace", Question: "Do you trust this folder? Claude Code will be able to read, edit, and run files here."}
+	for i, label := range opts {
+		var keys []string
+		for at := sel; at < i; at++ {
+			keys = append(keys, "Down")
+		}
+		for at := sel; at > i; at-- {
+			keys = append(keys, "Up")
+		}
+		p.Options = append(p.Options, PromptOption{N: i + 1, Label: label, keys: append(keys, "Enter")})
+	}
+	return p, true
 }
 
 func parsePrompt(lines []string) (Prompt, bool) {

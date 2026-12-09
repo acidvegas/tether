@@ -101,6 +101,7 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	})
 	mux.HandleFunc("GET /api/sessions", s.handleSessions)
 	mux.HandleFunc("GET /api/dirs", s.handleDirs)
+	mux.HandleFunc("GET /api/ls", s.handleLs)
 	mux.HandleFunc("POST /api/new", s.handleNew)
 	mux.HandleFunc("POST /api/resume", s.handleResume)
 	mux.HandleFunc("POST /api/kill", s.handleKill)
@@ -306,14 +307,87 @@ func (s *server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"live": live, "recent": recent, "limits": planLimits()})
 }
 
+// handleDirs lists what the new session sheet offers, as paths relative to the root: folders with
+// recent transcripts (newest first) and every git repo under the root, for search.
 func (s *server) handleDirs(w http.ResponseWriter, r *http.Request) {
-	dirs := []string{}
+	recent := []string{}
 	for _, d := range transcripts.dirs() {
 		if _, err := checkDir(d, s.newRoot); err == nil {
-			dirs = append(dirs, d)
+			if rel, err := filepath.Rel(s.newRoot, d); err == nil {
+				recent = append(recent, filepath.ToSlash(rel))
+			}
 		}
 	}
-	writeJSON(w, map[string]any{"root": s.newRoot, "dirs": dirs})
+	writeJSON(w, map[string]any{"root": s.newRoot, "recent": recent, "repos": findRepos(s.newRoot)})
+}
+
+// repoDepth is how deep under the root findRepos looks: ~/dev/git/<owner>/<repo> is three.
+const repoDepth = 4
+
+// findRepos returns the git repos under root, relative to it. It doesn't look inside a repo, a
+// hidden folder or past repoDepth, and doesn't follow symlinks.
+func findRepos(root string) []string {
+	repos := []string{}
+	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() || p == root {
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), ".") {
+			return filepath.SkipDir
+		}
+		rel, _ := filepath.Rel(root, p)
+		if isRepo(p) {
+			repos = append(repos, filepath.ToSlash(rel))
+			return filepath.SkipDir
+		}
+		if strings.Count(rel, string(filepath.Separator))+1 >= repoDepth {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	return repos
+}
+
+func isRepo(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, ".git"))
+	return err == nil
+}
+
+// FolderEntry is one sub-folder in the new session sheet's browser.
+type FolderEntry struct {
+	Name    string `json:"name"`
+	Repo    bool   `json:"repo"`
+	Folders int    `json:"folders"` // its own sub-folders, so the sheet knows whether it opens
+}
+
+// handleLs lists the sub-folders of a folder under the root (dir is relative to it), skipping
+// hidden ones and links that lead outside the root.
+func (s *server) handleLs(w http.ResponseWriter, r *http.Request) {
+	dir, err := checkDir(filepath.Join(s.newRoot, filepath.FromSlash(r.URL.Query().Get("dir"))), s.newRoot)
+	if err != nil {
+		httpError(w, err, http.StatusBadRequest)
+		return
+	}
+	entries := []FolderEntry{}
+	list, _ := os.ReadDir(dir)
+	for _, e := range list {
+		p := filepath.Join(dir, e.Name())
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		if _, err := checkDir(p, s.newRoot); err != nil {
+			continue
+		}
+		f := FolderEntry{Name: e.Name(), Repo: isRepo(p)}
+		sub, _ := os.ReadDir(p)
+		for _, x := range sub {
+			if !strings.HasPrefix(x.Name(), ".") && (x.IsDir() || x.Type()&fs.ModeSymlink != 0) {
+				f.Folders++
+			}
+		}
+		entries = append(entries, f)
+	}
+	writeJSON(w, map[string]any{"entries": entries})
 }
 
 func (s *server) handleNew(w http.ResponseWriter, r *http.Request) {
@@ -427,7 +501,11 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	path, ok := sessionTranscript(l.Name)
 	if !ok {
-		writeJSON(w, map[string]any{"events": []ChatEvent{}, "offset": -1, "transcript": "", "state": l.State})
+		resp := map[string]any{"events": []ChatEvent{}, "offset": -1, "transcript": "", "state": l.State}
+		if p, ok := panePrompt(l.Name); ok { // before the first hook: Claude may be asking to trust the folder
+			resp["state"], resp["prompt"] = "waiting", p
+		}
+		writeJSON(w, resp)
 		return
 	}
 	offset := int64(-1)
@@ -471,6 +549,12 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.liveSessionNamed(req.Name); !ok {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
 		return
+	}
+	if _, started := sessionTranscript(req.Name); !started { // the trust screen shows before the first hook
+		if p, ok := panePrompt(req.Name); ok && p.trust { // Enter would pick its "No, exit"
+			httpError(w, errors.New("answer the folder trust prompt first"), http.StatusConflict)
+			return
+		}
 	}
 	if err := sendText(req.Name, req.Text); err != nil {
 		httpError(w, err, http.StatusInternalServerError)
@@ -576,7 +660,11 @@ func (s *server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("that prompt is no longer showing"), http.StatusConflict)
 		return
 	}
-	if err := sendKeys(req.Name, []string{strconv.Itoa(req.N)}); err != nil {
+	keys := p.Options[req.N-1].keys
+	if keys == nil {
+		keys = []string{strconv.Itoa(req.N)}
+	}
+	if err := sendKeys(req.Name, keys); err != nil {
 		httpError(w, err, http.StatusInternalServerError)
 		return
 	}
