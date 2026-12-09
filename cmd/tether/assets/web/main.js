@@ -26,6 +26,7 @@ function route() {
 
 document.addEventListener('visibilitychange', () => {
 	if (document.hidden) return;
+	keepAwake();
 	refresh();
 	if (view && !view.ended && view.mode === 'term' && (!view.ws || view.ws.readyState !== WebSocket.OPEN)) reconnect(view);
 	if (view && view.mode === 'chat') pollChat(view, true);

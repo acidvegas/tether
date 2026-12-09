@@ -70,6 +70,7 @@ async function openView(name) {
 	}
 	const v = { name, term, fit, ws: null, ctrl: false, ended: false, retry: 0, retryTimer: null, ro: null, mode: '', chat: null };
 	view = v;
+	keepAwake();
 
 	term.onData((d) => {
 		if (v.ctrl && d.length === 1) {
@@ -178,6 +179,7 @@ function closeView() {
 	const v = view;
 	if (!v) return;
 	view = null;
+	letSleep();
 	clearTimeout(v.retryTimer);
 	stopChat(v);
 	v.ro.disconnect();
@@ -189,6 +191,21 @@ function closeView() {
 	msg(null);
 	setCtrl(false);
 	renderStats(); // back to the home screen's title
+}
+
+// The screen stays on while a session is open. The browser drops the lock whenever the page is
+// hidden, so it is taken again when the page comes back (see main.js).
+let wakeLock = null; // promise of the lock, or null
+function keepAwake() {
+	if (!view || document.hidden || wakeLock || !navigator.wakeLock) return;
+	const p = wakeLock = navigator.wakeLock.request('screen').then((l) => {
+		l.onrelease = () => { if (wakeLock === p) wakeLock = null; };
+		return l;
+	}).catch(() => { if (wakeLock === p) wakeLock = null; });
+}
+function letSleep() {
+	wakeLock?.then((l) => l?.release());
+	wakeLock = null;
 }
 
 function send(bytes) {
