@@ -358,6 +358,7 @@ $('compose-file').onchange = async () => {
 			const data = await res.json().catch(() => ({}));
 			if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 			if (!view || view.name !== name) return;
+			if (/^image\/(png|jpeg|gif|webp)$/.test(f.type)) sentImages.set(data.path, URL.createObjectURL(f)); // previewed in the sent bubble
 			// desktop terminal view has no message box: type the path into the terminal instead
 			if (getComputedStyle($('compose')).display === 'none') { send(enc.encode(`${data.path} `)); continue; }
 			const input = $('compose-input');

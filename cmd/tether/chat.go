@@ -108,9 +108,9 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
 		Attachment struct {
-			Type   string `json:"type"`
-			Prompt string `json:"prompt"`
-			Mode   string `json:"commandMode"`
+			Type   string          `json:"type"`
+			Prompt json.RawMessage `json:"prompt"` // text, or text and image blocks when an image was queued
+			Mode   string          `json:"commandMode"`
 			Origin struct {
 				Kind string `json:"kind"`
 			} `json:"origin"`
@@ -141,12 +141,33 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 	// A message typed while Claude was working is absorbed into the running turn and saved as a
 	// queued_command attachment, not a user message. (Background task notifications use the same
 	// attachment with another origin; those stay hidden.)
-	if a := l.Attachment; l.Type == "attachment" && a.Type == "queued_command" && a.Origin.Kind == "human" && a.Mode == "prompt" && strings.TrimSpace(a.Prompt) != "" {
+	if a := l.Attachment; l.Type == "attachment" && a.Type == "queued_command" && a.Origin.Kind == "human" && a.Mode == "prompt" {
 		ts := a.Timestamp
 		if ts == "" {
 			ts = l.Timestamp
 		}
-		return []ChatEvent{{K: "user", Text: strings.TrimSpace(a.Prompt), TS: ts}}
+		var text string
+		if json.Unmarshal(a.Prompt, &text) == nil {
+			if text = strings.TrimSpace(text); text != "" {
+				return []ChatEvent{{K: "user", Text: text, TS: ts}}
+			}
+			return nil
+		}
+		var blocks []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		json.Unmarshal(a.Prompt, &blocks)
+		var events []ChatEvent
+		for bi, b := range blocks {
+			switch {
+			case b.Type == "text" && strings.TrimSpace(b.Text) != "":
+				events = append(events, ChatEvent{K: "user", Text: strings.TrimSpace(b.Text), TS: ts})
+			case b.Type == "image":
+				events = appendUser(events, ChatEvent{K: "user", Img: fmt.Sprintf("%d:%d", at, bi), TS: ts})
+			}
+		}
+		return events
 	}
 	if l.Type != "user" && l.Type != "assistant" {
 		return nil
@@ -178,7 +199,7 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 		case b.Type == "text" && l.Type == "user" && !isNoise(b.Text):
 			events = append(events, ChatEvent{K: "user", Text: strings.TrimSpace(b.Text)})
 		case b.Type == "image" && l.Type == "user":
-			events = append(events, ChatEvent{K: "user", Img: fmt.Sprintf("%d:%d", at, bi)})
+			events = appendUser(events, ChatEvent{K: "user", Img: fmt.Sprintf("%d:%d", at, bi)})
 		case b.Type == "text" && l.Type == "assistant" && strings.TrimSpace(b.Text) != "":
 			events = append(events, ChatEvent{K: "text", Text: b.Text})
 		case b.Type == "thinking" && strings.TrimSpace(b.Thinking) != "":
@@ -204,6 +225,16 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 		events[i].TS = l.Timestamp
 	}
 	return events
+}
+
+// appendUser adds a user image event, joining it to the text just before it ("[Image #1] what is
+// this") so the message and its image show as one bubble.
+func appendUser(events []ChatEvent, e ChatEvent) []ChatEvent {
+	if n := len(events); n > 0 && events[n-1].K == "user" && events[n-1].Img == "" && events[n-1].Text != "" {
+		events[n-1].Img = e.Img
+		return events
+	}
+	return append(events, e)
 }
 
 // toolCode is the body shown inside a tool call: the command for Bash, the file content for Write
@@ -298,7 +329,7 @@ type imageSource struct {
 }
 
 // transcriptImage reads the image a ChatEvent.Img ref points at: the line at offset, its content
-// block, and for a tool result the part inside it. Only base64 png/jpeg/gif/webp is served.
+// block (or the block of a queued message's prompt), and for a tool result the part inside it. Only base64 png/jpeg/gif/webp is served.
 func transcriptImage(path, ref string) (string, []byte, error) {
 	f := strings.Split(ref, ":")
 	if len(f) < 2 || len(f) > 3 {
@@ -324,19 +355,30 @@ func transcriptImage(path, ref string) (string, []byte, error) {
 	if err != nil {
 		return "", nil, errors.New("image line not found")
 	}
+	type contentBlock struct {
+		Type    string          `json:"type"`
+		Source  imageSource     `json:"source"`
+		Content json.RawMessage `json:"content"`
+	}
 	var l struct {
 		Message struct {
-			Content []struct {
-				Type    string          `json:"type"`
-				Source  imageSource     `json:"source"`
-				Content json.RawMessage `json:"content"`
-			} `json:"content"`
+			Content []contentBlock `json:"content"`
 		} `json:"message"`
+		Attachment struct {
+			Prompt json.RawMessage `json:"prompt"`
+		} `json:"attachment"`
 	}
-	if json.Unmarshal(line, &l) != nil || int(n[1]) >= len(l.Message.Content) {
+	if json.Unmarshal(line, &l) != nil {
 		return "", nil, errors.New("image not found")
 	}
-	block := l.Message.Content[n[1]]
+	blocks := l.Message.Content
+	if len(blocks) == 0 && len(l.Attachment.Prompt) > 0 {
+		json.Unmarshal(l.Attachment.Prompt, &blocks)
+	}
+	if int(n[1]) >= len(blocks) {
+		return "", nil, errors.New("image not found")
+	}
+	block := blocks[n[1]]
 	src := block.Source
 	if len(n) == 3 {
 		var parts []struct {

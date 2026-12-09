@@ -218,6 +218,18 @@ func markInterrupted(name string) {
 	writeState(name, st)
 }
 
+// markAnswered records a waiting session as working after the web UI answered its prompt or
+// question: Claude carries on, but no hook says so until the approved tool finishes (a git push
+// can take many seconds), and "waiting" with nothing to show would raise the open-terminal bar.
+func markAnswered(name string) {
+	st, ok := readStates()[name]
+	if !ok || st.State != "waiting" {
+		return
+	}
+	st.State, st.Event, st.Updated = "working", "Answered", time.Now().Unix()
+	writeState(name, st)
+}
+
 func writeState(name string, st HookState) {
 	data, _ := json.Marshal(st)
 	writeAtomic(filepath.Join(sessionsDir(), name+".json"), data)

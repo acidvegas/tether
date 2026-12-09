@@ -232,7 +232,10 @@ function unfollow(c) {
 
 // An image from the transcript; tap to open it full size.
 function chatImage(v, ref) {
-	const src = `/api/image?${new URLSearchParams({ name: v.name, transcript: v.chat.transcript, ref })}`;
+	return imageLink(`/api/image?${new URLSearchParams({ name: v.name, transcript: v.chat.transcript, ref })}`);
+}
+
+function imageLink(src) {
 	const a = el('a', 'chat-img');
 	a.href = src;
 	a.target = '_blank';
@@ -242,12 +245,32 @@ function chatImage(v, ref) {
 	img.alt = 'image';
 	img.loading = 'lazy';
 	a.append(img);
+	a.onclick = (e) => { e.preventDefault(); openViewer(src); }; // a new window in a Home Screen app has no way back
 	return a;
 }
+
+// Full-size image viewer: tap anywhere, the close button or Esc to close.
+function openViewer(src) {
+	$('viewer-img').src = src;
+	$('viewer').hidden = false;
+}
+function closeViewer() {
+	$('viewer').hidden = true;
+	$('viewer-img').removeAttribute('src');
+}
+$('viewer').onclick = closeViewer;
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('viewer').hidden) closeViewer(); });
 
 function stamp(ts) {
 	return el('div', 'msg-time', timeFmt(ts));
 }
+
+// Images attached from the compose box, by their upload path, with a local preview URL. Claude Code
+// turns each image path in a message into "[Image #1]", so a message with images is shown with the
+// previews instead of the paths, and matched to the transcript with the image tags left out.
+const sentImages = new Map();
+const imageTags = (t) => t.replace(/\[Image #\d+\]/g, ' ').replace(/\s+/g, ' ').trim();
+const pendingMatch = (p, text) => p.text === text || (p.imgKey !== undefined && p.imgKey === imageTags(text));
 
 // The compose box shows the message right away instead of waiting for it to reach the transcript;
 // the user event matches it by text like a queued one. Slash and ! commands never show as messages.
@@ -255,13 +278,19 @@ function showSent(v, text) {
 	const c = v.chat;
 	text = text.trim();
 	if (!c || !text || /^[\/!]/.test(text)) return null;
+	const imgs = [...sentImages.keys()].filter((path) => text.includes(path));
+	let shown = text;
+	for (const path of imgs) shown = shown.split(path).join(' ');
+	shown = imgs.length ? shown.replace(/[ \t]+/g, ' ').trim() : shown;
 	const wrap = el('div', 'msg-user-wrap');
-	const bubble = el('div', 'msg-user', text.replace(/\n{3,}/g, '\n\n'));
+	const bubble = el('div', 'msg-user', shown ? shown.replace(/\n{3,}/g, '\n\n') : null);
+	for (const path of imgs) bubble.append(imageLink(sentImages.get(path)));
 	bubble.append(stamp(new Date().toISOString()));
 	wrap.append(bubble);
 	$('chat-log').querySelector(':scope > .chat-empty')?.remove();
 	$('chat-log').append(wrap);
 	const p = { text, wrap, ts: '', sent: true };
+	if (imgs.length) p.imgKey = imageTags(shown);
 	c.pending.push(p);
 	return p;
 }
@@ -282,7 +311,7 @@ function renderEvent(v, e) {
 	switch (e.k) {
 	case 'queued': {
 		// sent while Claude works: show it now, marked queued, until Claude takes it in
-		const sent = c.pending.find((p) => p.sent && p.text === e.text);
+		const sent = c.pending.find((p) => p.sent && pendingMatch(p, e.text));
 		if (sent) { // already on screen from the compose box: just mark it queued
 			sent.sent = false;
 			sent.wrap.classList.add('queued');
@@ -303,10 +332,11 @@ function renderEvent(v, e) {
 		break;
 	case 'user': {
 		endGroup(v);
-		const i = c.pending.findIndex((p) => p.text === (e.text || '').trim());
+		const i = e.text ? c.pending.findIndex((p) => pendingMatch(p, e.text.trim())) : -1;
 		if (i >= 0) { // the queued bubble, now delivered: move it to where Claude took it in
 			const [p] = c.pending.splice(i, 1);
 			p.wrap.classList.remove('queued');
+			if (e.img && !p.wrap.querySelector('.chat-img')) p.wrap.querySelector('.msg-time').before(chatImage(v, e.img));
 			p.wrap.querySelector('.msg-time').replaceWith(stamp(e.ts || p.ts));
 			log.append(p.wrap);
 			break;

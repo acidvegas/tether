@@ -548,6 +548,7 @@ func (s *server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("claude did not take the answer: open the terminal and answer there"), http.StatusBadGateway)
 		return
 	}
+	markAnswered(req.Name)
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -580,6 +581,7 @@ func (s *server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("claude did not take the choice: open the terminal and answer there"), http.StatusBadGateway)
 		return
 	}
+	markAnswered(req.Name)
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
