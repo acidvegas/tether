@@ -658,8 +658,8 @@ function chatStatus(v, state, activity, prompt) {
 		s.classList.add('has-prompt');
 		const card = el('div', 'ask');
 		if (prompt.title) card.append(el('div', 'ask-head', prompt.title.toUpperCase()));
-		const running = [...v.chat.tools.values()].reverse().find((t) => t.item.classList.contains('running'));
-		if (running) card.append(running.item.querySelector('.tool-head').cloneNode(true));
+		const running = [...v.chat.tools.values()].map((t) => t.item || t.card).reverse().find((x) => x.classList.contains('running'));
+		if (running) card.append(running.querySelector('.tool-head').cloneNode(true));
 		card.append(el('div', 'ask-text', prompt.question));
 		const opts = el('div', 'ask-opts');
 		const err = el('div', 'ask-err');

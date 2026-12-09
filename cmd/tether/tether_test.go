@@ -690,3 +690,58 @@ func TestResultPatch(t *testing.T) {
 		t.Fatalf("error result = %+v", ev)
 	}
 }
+
+func TestParseTrust(t *testing.T) {
+	pane := []string{
+		"────────────────────────────────────────",
+		" Accessing workspace:",
+		" /home/user/dev/project",
+		" Quick safety check: Is this a project you created or one you trust?",
+		" Claude Code'll be able to read, edit, and execute files here.",
+		" Security guide",
+		" ❯ No, exit",
+		"   Yes, I trust this folder",
+		" Enter to confirm · Esc to cancel",
+	}
+	p, ok := parseTrust(pane)
+	if !ok || !p.trust || len(p.Options) != 2 || p.Options[1].Label != "Yes, I trust this folder" {
+		t.Fatalf("parseTrust = %+v %v", p, ok)
+	}
+	if k := strings.Join(p.Options[1].keys, " "); k != "Down Enter" {
+		t.Errorf("trust keys = %q", k)
+	}
+	if k := strings.Join(p.Options[0].keys, " "); k != "Enter" {
+		t.Errorf("exit keys = %q", k)
+	}
+	if _, ok := parseTrust([]string{"❯ ", "  ⏵⏵ bypass permissions on"}); ok {
+		t.Error("input box read as the trust screen")
+	}
+	// the same lines in Claude's output, with the input box under them, are not the screen
+	shown := append(append([]string{}, pane...), "────", "❯ ", "────", "  ⏵⏵ bypass permissions on")
+	if _, ok := parseTrust(shown); ok {
+		t.Error("trust screen text in the output read as the screen")
+	}
+}
+
+func TestFindRepos(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{"git/me/app/.git", "git/me/app/sub/.git", "projects/tool/.git", "projects/notes", ".hidden/x/.git", "a/b/c/d/deep/.git"} {
+		os.MkdirAll(filepath.Join(root, d), 0o755)
+	}
+	got := strings.Join(findRepos(root), " ")
+	if got != "git/me/app projects/tool" {
+		t.Errorf("findRepos = %q", got)
+	}
+}
+
+func TestDiffLimits(t *testing.T) {
+	big := strings.Repeat("x\n", 2000)
+	if d := diffLines(big+"a", big+"b"); !strings.HasPrefix(d, "- x") || strings.Count(d, "\n") != 4001 {
+		t.Errorf("oversized diff not listed whole: %d lines", strings.Count(d, "\n")+1)
+	}
+	lines := make([]string, 300)
+	p := clipPatch([]Hunk{{Lines: lines}, {Lines: lines}, {Lines: lines}})
+	if len(p) != 2 || len(p[0].Lines)+len(p[1].Lines) != patchLinesMax {
+		t.Errorf("clipPatch kept %d hunks", len(p))
+	}
+}

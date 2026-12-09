@@ -120,15 +120,14 @@
 	</form>
 </section>
 
-<dialog id="new-dialog" class="dialog">
+<dialog id="new-dialog" class="dialog new-dialog">
 	<form id="new-form" autocomplete="off">
 		<p class="dialog-title">New session</p>
-		<p id="new-sub" class="dialog-sub">Starts Claude in a folder under ~/dev.</p>
-		<input id="new-dir" name="dir" list="dirs" placeholder="~/dev/…" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="go" required>
-		<datalist id="dirs"></datalist>
+		<input id="new-search" type="search" placeholder="Search projects" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="search">
+		<div id="new-list" class="pick-list"></div>
 		<div class="dialog-actions">
 			<button type="button" class="btn ghost" id="new-cancel">Cancel</button>
-			<button type="submit" class="btn primary">Start</button>
+			<button type="submit" class="btn primary" id="new-start" disabled>Start</button>
 		</div>
 	</form>
 </dialog>
