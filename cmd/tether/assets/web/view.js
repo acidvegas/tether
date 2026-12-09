@@ -404,7 +404,9 @@ $('compose-file').onchange = async () => {
 // Jump to latest: shown when scrolled up, with a dot when new messages arrived meanwhile.
 $('chat').addEventListener('scroll', () => {
 	const box = $('chat');
-	if (box.scrollHeight - box.scrollTop - box.clientHeight < 150) { $('jump').hidden = true; $('jump').classList.remove('new'); }
+	const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 4;
+	if (view?.chat) view.chat.stuck = atBottom; // scrolled up even a little: new content no longer pulls you down
+	if (atBottom) { $('jump').hidden = true; $('jump').classList.remove('new'); }
 	else $('jump').hidden = false;
 }, { passive: true });
 $('jump').onclick = () => { const box = $('chat'); box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); };

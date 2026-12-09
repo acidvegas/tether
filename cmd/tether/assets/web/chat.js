@@ -146,7 +146,7 @@ async function pollChat(v, now) {
 			c.live = false;
 		}
 		const box = $('chat');
-		const nearBottom = !c.live || box.scrollHeight - box.scrollTop - box.clientHeight < 150;
+		const nearBottom = !c.live || c.stuck !== false; // at the bottom as of your last scroll: follow new content
 		for (const e of data.events) renderEvent(v, e);
 		c.offset = data.offset;
 		c.state = data.state;
