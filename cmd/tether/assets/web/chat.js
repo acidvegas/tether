@@ -150,8 +150,11 @@ async function pollChat(v, now) {
 		for (const e of data.events) renderEvent(v, e);
 		c.offset = data.offset;
 		c.state = data.state;
-		if (!log.children.length) log.append(el('div', 'chat-empty', data.transcript ? 'No messages yet' : 'Waiting for the session to start…'));
-		else log.querySelector(':scope > .chat-empty')?.remove();
+		if (data.state !== 'working') endGroup(v); // turn over: fold it and show the reply
+		const empty = log.querySelector(':scope > .chat-empty');
+		if (log.children.length > (empty ? 1 : 0)) empty?.remove();
+		else if (!empty) log.append(el('div', 'chat-empty', data.transcript ? 'No messages yet' : 'Waiting for the session to start…'));
+		else empty.textContent = data.transcript ? 'No messages yet' : 'Waiting for the session to start…';
 		chatStatus(v, data.state, data.activity, data.prompt);
 		markSeen(v.name);
 		const s = live.find((x) => x.name === v.name);
@@ -173,8 +176,10 @@ const TOOL_VERBS = {
 	Skill: ['used', 'skill'], TodoWrite: ['updated', 'todo list'],
 };
 
-// Claude Code folds each run of thinking and tool calls into one line like "Thought for 20s, ran 2
-// shell commands". Same here: a group per run, closed by the next reply, message or question.
+// Claude Code folds each turn's thinking and tool calls into one line like "Thought for 20s, ran 2
+// shell commands". Same here: one group per turn, text in between included, folded even while it
+// runs. The turn ends at the next message or question, or when Claude stops working; its last
+// text then moves out below the line as the reply.
 function groupSummary(g) {
 	const parts = [];
 	if (g.think) parts.push(`thought for ${Math.max(1, Math.round(g.think))}s`);
@@ -202,8 +207,7 @@ function currentGroup(v) {
 	sum.append(label);
 	const body = el('div', 'group-body');
 	d.append(sum, body);
-	d.open = true; // thinking stays readable; each tool call folds on its own
-	const g = { el: d, label, body, think: 0, tools: [], running: 0 };
+	const g = { el: d, label, body, think: 0, tools: [], running: 0, reply: null };
 	$('chat-log').append(d);
 	c.group = g;
 	groupSummary(g);
@@ -212,8 +216,12 @@ function currentGroup(v) {
 
 function endGroup(v) {
 	unfollow(v.chat);
-	// a finished run (Claude replied, or a new message came) folds to its summary line
-	if (v.chat.group) v.chat.group.el.open = false;
+	const g = v.chat.group;
+	if (g?.reply) { // the turn's last text is the reply: shown below the line, not inside it
+		g.el.after(g.reply);
+		if (!g.body.children.length) g.el.remove();
+	}
+	if (g) g.el.open = false;
 	v.chat.group = null;
 }
 
@@ -354,17 +362,19 @@ function renderEvent(v, e) {
 		break;
 	}
 	case 'text': {
-		endGroup(v);
+		const g = currentGroup(v);
 		const d = el('div', 'msg-ai');
 		const body = el('div', 'msg-body');
 		d.append(body, stamp(e.ts));
-		log.append(d);
+		g.body.append(d);
+		g.reply = d;
 		renderMarkdown(body, e.text);
 		break;
 	}
 	case 'thinking': {
 		// one tappable line with its first words, or the whole text, as set in Settings
 		const g = currentGroup(v);
+		g.reply = null;
 		g.think += e.ms ? e.ms / 1000 : since; // recorded duration; older transcripts: time since the previous event
 		const text = e.text.trim();
 		const item = el('details', 'think-item');
@@ -378,6 +388,7 @@ function renderEvent(v, e) {
 	}
 	case 'tool': {
 		const g = currentGroup(v);
+		g.reply = null;
 		const item = el('details', 'tool-item running'); // collapsed: tap the line for the command and output
 		const head = el('summary', 'tool-head');
 		head.append(el('span', 'tool-dot', '●'), el('span', 'tool-name', e.name), e.summary ? el('span', 'tool-sum', ` · ${e.summary}`) : '');
