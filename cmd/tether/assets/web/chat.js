@@ -463,7 +463,26 @@ function uploadImages(v, text) {
 	if (!files.length) return { text, imgs: [] };
 	return { text: rest.replace(/^ +| +$/gm, '').trim(), imgs: files.map((f) => imageLink(`/api/upload?${new URLSearchParams({ name: v.name, file: f })}`)) };
 }
-const pendingMatch = (p, text) => p.text === text || (p.imgKey !== undefined && p.imgKey === imageTags(text));
+const pendingMatch = (p, text) => p.text === text || p.text === unwrapPastes(text) || (p.imgKey !== undefined && p.imgKey === imageTags(text));
+
+// Claude Code wraps pasted text in <pasted_content id="…"> tags; a bubble shows it as a quote block.
+const PASTE_RE = /<pasted_content id="([^"]*)">\n?([\s\S]*?)\n?<\/pasted_content(?: id="\1")?>/g;
+const unwrapPastes = (text) => text.replace(PASTE_RE, '$2');
+function userBubble(text) {
+	const bubble = el('div', 'msg-user');
+	if (!text) return bubble;
+	text = text.replace(/\n{3,}/g, '\n\n');
+	let last = 0;
+	for (const m of text.matchAll(PASTE_RE)) {
+		const before = text.slice(last, m.index).replace(/\s+$/, '');
+		if (before) bubble.append(before);
+		bubble.append(el('div', 'msg-paste', m[2]));
+		last = m.index + m[0].length;
+	}
+	const rest = last ? text.slice(last).replace(/^\s+/, '') : text;
+	if (rest) bubble.append(rest);
+	return bubble;
+}
 
 // The compose box shows the message right away instead of waiting for it to reach the transcript;
 // the user event matches it by text like a queued one. Slash and ! commands never show as messages.
@@ -515,9 +534,9 @@ function renderEvent(v, e) {
 		}
 		const wrap = el('div', 'msg-user-wrap queued');
 		const up = uploadImages(v, e.text);
-		const bubble = el('div', 'msg-user', up.text ? up.text.replace(/\n{3,}/g, '\n\n') : null);
+		const bubble = userBubble(up.text);
 		bubble.append(...up.imgs, el('div', 'msg-time', 'Queued'));
-		if (up.text) bubble.append(msgCopyButton(up.text));
+		if (up.text) bubble.append(msgCopyButton(unwrapPastes(up.text)));
 		wrap.append(bubble);
 		log.append(wrap);
 		c.pending.push({ text: e.text, wrap, ts: e.ts });
@@ -543,11 +562,11 @@ function renderEvent(v, e) {
 		}
 		const wrap = el('div', 'msg-user-wrap');
 		const up = uploadImages(v, e.text && e.img ? dropImageTags(e.text) : e.text || '');
-		const bubble = el('div', 'msg-user', up.text ? up.text.replace(/\n{3,}/g, '\n\n') : null);
+		const bubble = userBubble(up.text);
 		bubble.append(...up.imgs);
 		if (e.img) bubble.append(chatImage(v, e.img));
 		bubble.append(stamp(e.ts));
-		if (up.text) bubble.append(msgCopyButton(up.text));
+		if (up.text) bubble.append(msgCopyButton(unwrapPastes(up.text)));
 		wrap.append(bubble);
 		log.append(wrap);
 		break;
