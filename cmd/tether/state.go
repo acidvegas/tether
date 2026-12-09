@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -50,6 +52,44 @@ func markSeen(name string, at time.Time) {
 	os.MkdirAll(seenDir(), 0o700)
 	if os.Chtimes(p, at, at) != nil && os.WriteFile(p, nil, 0o600) == nil {
 		os.Chtimes(p, at, at)
+	}
+}
+
+// renameDir holds one file per session whose content is a name waiting for Claude to go idle.
+func renameDir() string { return filepath.Join(stateDir(), "rename") }
+
+// queueRename saves a name to apply with /rename once Claude is idle; typed mid-turn, the command
+// would be absorbed into the running turn as a prompt instead.
+func queueRename(name, title string) error {
+	os.MkdirAll(renameDir(), 0o700)
+	return os.WriteFile(filepath.Join(renameDir(), name), []byte(title), 0o600)
+}
+
+// pendingRename returns the name queued for a session, if any.
+func pendingRename(name string) (string, bool) {
+	data, err := os.ReadFile(filepath.Join(renameDir(), name))
+	return string(data), err == nil
+}
+
+// flushRename sends a session's queued /rename. Removing the file first means the hook and the
+// server can both try without sending it twice.
+func flushRename(name string) {
+	title, ok := pendingRename(name)
+	if !ok || os.Remove(filepath.Join(renameDir(), name)) != nil {
+		return
+	}
+	sendText(name, "/rename "+title)
+}
+
+// cmdRename is started by the hook when Claude stops with a rename queued. It gives Claude a moment
+// to finish its hooks and return to the prompt, then sends the rename only if it is still idle.
+func cmdRename(args []string) {
+	if len(args) != 1 || !validName(args[0]) {
+		return
+	}
+	time.Sleep(time.Second)
+	if readStates()[args[0]].State == "idle" {
+		flushRename(args[0])
 	}
 }
 
@@ -102,6 +142,15 @@ func cmdHook() {
 	}
 	prev := readStates()[name].State
 	writeState(name, HookState{State: st, Event: in.Event, SessionID: in.SessionID, Transcript: in.Transcript, Cwd: in.Cwd, Updated: time.Now().Unix()})
+	if _, ok := pendingRename(name); ok && st == "idle" {
+		if self, err := os.Executable(); err == nil {
+			cmd := exec.Command(self, "rename", name)
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			if cmd.Start() == nil {
+				cmd.Process.Release()
+			}
+		}
+	}
 	if st == "waiting" && prev != "waiting" && usedFromWeb(name) {
 		startPush(name, name+" needs you", waitingText(in.Tool, in.ToolInput, in.Message))
 	}
@@ -278,8 +327,8 @@ func reapStates(live []Session) {
 			os.Remove(filepath.Join(sessionsDir(), e.Name()))
 		}
 	}
-	// files uploaded from the page, and the web-use and seen marks, go away with their session
-	for _, dir := range []string{uploadsDir(), webUseDir(), seenDir()} {
+	// files uploaded from the page, the web-use and seen marks, and queued renames go away with their session
+	for _, dir := range []string{uploadsDir(), webUseDir(), seenDir(), renameDir()} {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
 			if alive[e.Name()+".json"] {

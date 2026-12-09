@@ -12,7 +12,7 @@
 	<img src="https://img.shields.io/badge/go-1.27-2c6bed?style=flat-square&logo=go&logoColor=white" alt="Go 1.27">
 	<img src="https://img.shields.io/badge/claude_code-hooks-2c6bed?style=flat-square&logo=claude&logoColor=white" alt="Claude Code">
 	<img src="https://img.shields.io/badge/tmux-3.4%2B-2c6bed?style=flat-square&logo=tmux&logoColor=white" alt="tmux 3.4+">
-	<img src="https://img.shields.io/badge/platform-linux-2c6bed?style=flat-square&logo=linux&logoColor=white" alt="Linux">
+	<img src="https://img.shields.io/badge/platform-linux_%7C_macOS-2c6bed?style=flat-square&logo=linux&logoColor=white" alt="Linux | macOS">
 	<img src="https://img.shields.io/badge/PWA-iOS_%7C_Android-2c6bed?style=flat-square" alt="PWA">
 	<img src="https://img.shields.io/badge/license-ISC-2c6bed?style=flat-square" alt="ISC license">
 </p>
@@ -29,7 +29,7 @@ Every interactive Claude Code session runs inside its own tmux session, and a sm
 
 ## Features
 
-- **Live session list** with what each session is doing *(working, waiting for you, idle)*, unread markers and your plan usage.
+- **Live session list** with what each session is doing *(working, waiting for you, background tasks)*, unread counts and your plan usage.
 - **Chat view** built from the transcript: markdown replies, grouped tool calls with diffs and highlighted output, inline images.
 - **Answer from your phone**: question menus, permission prompts and plan approvals become tap-to-answer cards.
 - **Full terminal** when you need it, with a key bar and swipe scrolling on phones.
@@ -100,16 +100,23 @@ command -v tether >/dev/null && tether limits <<<"$input"
 
 If tether is your whole status line, set `"statusLine": {"type": "command", "command": "tether limits"}` instead *(it prints nothing)*.
 
-**Web UI** *(systemd user service)*
+**Web UI** *(systemd user service on Linux)*
 
 ```sh
 cp contrib/tether.service ~/.config/systemd/user/
 systemctl --user enable --now tether
 ```
 
-The service runs `tether serve -listen unix:$HOME/.local/state/tether/tether.sock` through a login shell, so sessions started from the web UI get the same environment as a terminal. The socket is mode 600, so only you and root can reach tether; a loopback port would be open to every local process and container, and anything that reaches tether can type into Claude. `KillMode=process` keeps the tmux server *(and every Claude session)* alive when the service restarts. Put any HTTPS reverse proxy that can reach a Unix socket in front of it. [Tailscale Serve](https://tailscale.com/kb/1312/serve) is recommended, since it keeps tether off the public internet. There is no app-level login, so whoever can reach the proxy can use tether.
+On macOS use the launchd agent instead *(logs go to `~/Library/Logs/tether.log`)*:
 
-Add `-skip-permissions` to the `ExecStart` line to start sessions launched from the web UI with `--dangerously-skip-permissions`, to match a `claude` alias that adds it. It is off by default.
+```sh
+sed "s|@HOME@|$HOME|g" contrib/tether.plist > ~/Library/LaunchAgents/tether.plist
+launchctl load -w ~/Library/LaunchAgents/tether.plist
+```
+
+The service runs `tether serve -listen unix:$HOME/.local/state/tether/tether.sock` through a login shell, so sessions started from the web UI get the same environment as a terminal. The socket is mode 600, so only you and root can reach tether; a loopback port would be open to every local process and container, and anything that reaches tether can type into Claude. `KillMode=process` *(`AbandonProcessGroup` on macOS)* keeps the tmux server *(and every Claude session)* alive when the service restarts. Put any HTTPS reverse proxy that can reach a Unix socket in front of it. [Tailscale Serve](https://tailscale.com/kb/1312/serve) is recommended, since it keeps tether off the public internet. There is no app-level login, so whoever can reach the proxy can use tether.
+
+Add `-skip-permissions` to the `ExecStart` line *(or the `ProgramArguments` command on macOS)* to start sessions launched from the web UI with `--dangerously-skip-permissions`, to match a `claude` alias that adds it. It is off by default.
 
 ## Usage
 
@@ -132,7 +139,7 @@ Detach from a session in a terminal with `Ctrl-b d`. Claude keeps running and st
 	<img src=".screens/desktop.png" alt="Chat view on desktop">
 </p>
 
-- **Live**: every running session with its state, newest message first. A session waiting on you *(a question or permission prompt)* shows its time in red, and a dot marks sessions with new messages since you last opened them on that device. Zero counts are left out of the summary line.
+- **Live**: every running session with its state, newest message first. A session waiting on you *(a question or permission prompt)* shows its time in red, and a bubble on its avatar counts the replies from Claude since you last opened it on that device *(up to 99+)*. Idle sessions carry no tag; one whose turn is over but still has shells, agents or monitors running in the background shows Claude's own count, like "2 shells". Zero counts are left out of the summary line.
 - **Usage**: two bars at the top right show the plan's 5-hour session and weekly usage, recorded by `tether limits` from your status line *(hidden until it has run, and on API keys, which have no plan limits)*.
 - **New session**: the + button starts one in a directory under `~/dev` *(symlinks are resolved, so a link pointing outside `~/dev` is refused)*. Known project directories under `~/dev` are suggested.
 - **Recent**: transcripts from the last 7 days that are not live, with their title and first prompt. Collapsed until you tap its header or search. Tapping one opens `claude --resume <id>` in the original directory, or attaches to it if it is already running.
@@ -140,7 +147,7 @@ Detach from a session in a terminal with `Ctrl-b d`. Claude keeps running and st
   - Replies render as markdown *(sanitized)* with highlighted, copyable code blocks and a timestamp on every message.
   - Each run of thinking and tool calls sits under one line like Claude Code's own, e.g. "Thought for 20s, ran 2 shell commands, wrote 1 file" *(thinking time as Claude Code recorded it)*. Each thinking block and tool call is its own tappable line; opened, tool calls show the first lines of their command, file or diff and output, with "show all". Bash output, JSON and written files are syntax highlighted.
   - While Claude works, the newest thinking or tool call opens live and folds when the next one arrives; when Claude replies, the whole run folds to its summary line. Tap any line to open it.
-  - The ⋮ menu has Open terminal, text size, Attach photo or file, notifications and sounds on/off, Rename *(runs Claude's `/rename`)* and End session *(with a confirm step)*; on desktop they are icon buttons in the header instead.
+  - The ⋮ menu has Open terminal, text size, Attach photo or file, notifications and sounds on/off, Rename *(runs Claude's `/rename`; while Claude works the new name shows at once and the rename is sent when the turn ends)* and End session *(with a confirm step)*; on desktop they are icon buttons in the header instead.
   - AskUserQuestion menus become tabbed cards with a type-your-own box on every question and a Cancel button; permission prompts and plan approvals become button cards read from the terminal. tether types the matching keys into Claude and checks the prompt really closed, and offers the terminal if it didn't.
   - Images in the conversation *(pasted screenshots, images Claude read)* are shown inline.
   - The compose box sends messages *(one bracketed paste plus Enter)*. On desktop Enter sends and Shift-Enter adds a line; on phones the return key adds a line and the send button sends. While Claude works, a line at the bottom shows its status and elapsed time *(e.g. "Committing crimes… (5s)")*, with an × that stops it *(Esc)*. A message sent while Claude works shows at once as "Queued" until Claude takes it in. Half-typed messages are kept per session.
@@ -198,6 +205,7 @@ End-to-end test in WebKit with an iPhone profile: starts a throwaway session, dr
 | `~/.local/state/tether/uploads/`    | files attached from the web UI, removed when their session ends          |
 | `~/.local/state/tether/webuse/`     | when each session was last used from the web UI, for push alerts         |
 | `~/.local/state/tether/seen/`       | last touch, scroll or key in each session's chat view, for time trackers |
+| `~/.local/state/tether/rename/`     | renames waiting for Claude to finish its turn                            |
 | `~/.claude/projects/*/*.jsonl`      | Claude Code transcripts, read for the recent list and the chat           |
 | `~/.local/state/tether/limits.json` | plan usage recorded by `tether limits`, shown on the home screen         |
 | `~/.config/tether/ntfy.env`         | ntfy server, topic, token and tap link for push alerts                   |

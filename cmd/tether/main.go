@@ -51,6 +51,8 @@ func main() {
 		cmdHook()
 	case "push":
 		cmdPush(os.Args[2:])
+	case "rename":
+		cmdRename(os.Args[2:])
 	case "limits":
 		cmdLimits()
 	case "-h", "--help", "help":

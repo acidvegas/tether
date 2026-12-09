@@ -266,6 +266,33 @@ func TestWebUse(t *testing.T) {
 	}
 }
 
+func TestFollowTranscript(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	os.WriteFile(path, []byte(`{"type":"assistant","timestamp":"2026-12-05T00:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"one"},{"type":"tool_use","id":"toolu_01c"},{"type":"text","text":" "}]}}`+"\n"+`{"type":"assistant","timestamp":"2026-12-05T00:00:03Z","message":{"role":"assistant","content":[{"type":"text","text":"two"}]}}`), 0o600) // the last line is still being written
+	if replies := followTranscript(path); len(replies) != 1 {
+		t.Fatalf("replies %v, want only the finished line", replies)
+	}
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString("\n")
+	f.Close()
+	if replies := followTranscript(path); len(replies) != 2 || replies[1] != 1796428803000 {
+		t.Fatalf("replies %v", replies)
+	}
+}
+
+func TestBackgroundText(t *testing.T) {
+	for footer, want := range map[string]string{
+		"  ⏵⏵ bypass permissions on · 1 shell · ← 1 agent · ↓ to manage":                                                                                   "1 shell",
+		"  ⏵⏵ bypass permissions on · 2 background tasks · esc to interrupt · ← 1 agent · ↓ to manage\n  ● main\n  ◯ general-purpose  Footer test sleeper": "2 background tasks",
+		"  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent":                                                                                      "",
+		"  ⏵⏵ bypass permissions on · esc to interrupt\n  ● main\n  ◯ general-purpose  waiting on 1 shell · x":                                             "",
+	} {
+		if got := backgroundText(strings.Split(footer, "\n")); got != want {
+			t.Errorf("%q: got %q, want %q", footer, got, want)
+		}
+	}
+}
+
 func TestMarkInterrupted(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	writeState("claude-a-1", HookState{State: "waiting", SessionID: "x", Transcript: "/t.jsonl"})

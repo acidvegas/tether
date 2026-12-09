@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -330,5 +331,77 @@ func eachLine(r io.Reader, fn func([]byte) bool) {
 		if err != nil {
 			return
 		}
+	}
+}
+
+// scans follow each live transcript, reading only what was appended since the last look, for the
+// times of Claude's recent replies.
+var scans = struct {
+	sync.Mutex
+	m map[string]*transcriptScan
+}{m: map[string]*transcriptScan{}}
+
+type transcriptScan struct {
+	offset  int64
+	replies []int64 // unix ms of each text reply from Claude, the last maxReplies
+}
+
+// maxReplies is one more than the unread count shown, so the page can tell "99" from "99+".
+const maxReplies = 100
+
+// followTranscript returns the times of Claude's last replies in a transcript.
+func followTranscript(path string) []int64 {
+	scans.Lock()
+	defer scans.Unlock()
+	a := scans.m[path]
+	if a == nil {
+		a = &transcriptScan{}
+		scans.m[path] = a
+	}
+	if f, err := os.Open(path); err == nil {
+		if info, err := f.Stat(); err == nil && info.Size() < a.offset {
+			*a = transcriptScan{} // rewritten from scratch
+		}
+		if _, err := f.Seek(a.offset, io.SeekStart); err == nil {
+			eachLine(f, func(line []byte) bool {
+				if line[len(line)-1] != '\n' {
+					return false // still being written: read it whole next time
+				}
+				a.offset += int64(len(line))
+				scanLine(a, line)
+				return true
+			})
+		}
+		f.Close()
+	}
+	return slices.Clone(a.replies)
+}
+
+// scanLine records the reply times in one transcript line: each non-empty text block from Claude
+// is one bubble in the chat view.
+func scanLine(a *transcriptScan, line []byte) {
+	if !bytes.Contains(line, []byte(`"type":"assistant"`)) || !bytes.Contains(line, []byte(`"type":"text"`)) {
+		return
+	}
+	var v struct {
+		Type      string    `json:"type"`
+		Timestamp time.Time `json:"timestamp"`
+		Message   struct {
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(line, &v) != nil || v.Type != "assistant" {
+		return
+	}
+	for _, c := range v.Message.Content {
+		if c.Type == "text" && strings.TrimSpace(c.Text) != "" {
+			a.replies = append(a.replies, v.Timestamp.UnixMilli())
+		}
+	}
+	if len(a.replies) > maxReplies {
+		a.replies = a.replies[len(a.replies)-maxReplies:]
 	}
 }

@@ -555,6 +555,32 @@ func paneActivity(name string) string {
 	return ""
 }
 
+// backgroundRe matches the background work in Claude's footer, like "· 2 shells" or
+// "· 1 background task" (a count of shells and agents together). The "← 1 agent" next to it
+// is the agent switcher and is always there.
+var backgroundRe = regexp.MustCompile(`·\s+(\d+ (?:shells?|background tasks?|local agents?|agents?|monitors?))\b`)
+
+// paneBackground returns the background work Claude's footer reports, or "".
+func paneBackground(name string) string {
+	out, err := tmux("capture-pane", "-p", "-t", "="+name+":")
+	if err != nil {
+		return ""
+	}
+	return backgroundText(strings.Split(strings.TrimRight(out, "\n"), "\n"))
+}
+
+func backgroundText(lines []string) string {
+	for i := len(lines) - 1; i >= 0 && i >= len(lines)-12; i-- {
+		if strings.HasPrefix(strings.TrimSpace(lines[i]), "◯") {
+			continue // a row of the agent list, like "◯ general-purpose  waiting on 1 shell · ..."
+		}
+		if m := backgroundRe.FindStringSubmatch(lines[i]); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
 // Prompt is a numbered menu Claude is showing that its transcript doesn't describe: a permission
 // prompt ("Do you want to proceed? 1. Yes 2. No") or a plan approval.
 type Prompt struct {

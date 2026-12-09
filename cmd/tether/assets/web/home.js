@@ -22,7 +22,8 @@ function makeCard(name) {
 	c.badge = el('span');
 	c.unread = el('span', 'unread');
 	c.unread.title = 'new messages';
-	bottom.append(c.sub, c.badge, c.unread);
+	c.avatar.append(c.unread);
+	bottom.append(c.sub, c.badge);
 	main.append(top, bottom);
 	c.card.append(c.avatar, main);
 	c.card.dataset.name = name;
@@ -30,7 +31,7 @@ function makeCard(name) {
 	return c;
 }
 
-// Unread: a live card gets a dot when its transcript changed after you last had that session open.
+// Unread: a live card's avatar shows how many replies Claude wrote since you last had that session open.
 const seenKey = 'tether.seen';
 const seenMap = () => { try { return JSON.parse(localStorage.getItem(seenKey)) || {}; } catch { return {}; } };
 function markSeen(name) {
@@ -58,13 +59,15 @@ function renderLive() {
 		if (!c) { c = makeCard(s.name); cards.set(s.name, c); }
 		const cls = `row ${s.state}`;
 		if (c.card.className !== cls) c.card.className = cls;
-		if (c.badge.className !== `state-chip ${s.state}`) badge(c.badge, s.state);
-		avatar(c.avatar, s.name, dirName(s.cwd), s.state);
+		badge(c.badge, s.state, 'state-chip', s.background || undefined);
+		avatar(c.avatar, s.name, dirName(s.cwd));
 		setText(c.title, s.title || s.prompt || dirName(s.cwd));
 		setText(c.time, ago(lastTouch(s)));
 		setText(c.sub, tilde(s.cwd));
-		const seen = seenMap()[s.name];
-		c.unread.hidden = !(s.updated && s.updated > '0001' && (!seen || new Date(s.updated) > new Date(seen)));
+		const seen = Date.parse(seenMap()[s.name]) || 0;
+		const n = (s.replies || []).filter((t) => t > seen).length;
+		setText(c.unread, n > 99 ? '99+' : String(n));
+		c.unread.hidden = n === 0;
 		if (box.children[i] !== c.card) box.insertBefore(c.card, box.children[i] || null);
 	});
 	$('live-count').textContent = live.length;
@@ -177,7 +180,8 @@ async function resume(id, btn) {
 
 $('new-btn').onclick = () => { loadDirs(); $('new-dialog').showModal(); };
 
-// Rename runs Claude's own /rename, which saves the name in the transcript; it only takes effect while Claude is idle.
+// Rename runs Claude's own /rename, which saves the name in the transcript. While Claude is working the
+// server queues it and sends it when the turn ends; the new name shows right away.
 $('rename-btn').onclick = () => {
 	if (!view) return;
 	$('rename-input').value = $('view-name').textContent;
@@ -189,11 +193,12 @@ $('rename-form').onsubmit = async (e) => {
 	e.preventDefault();
 	const name = $('rename-input').value.replace(/\s+/g, ' ').trim();
 	if (!view || !name) return;
-	if (view.chat?.state === 'working') { toast('Claude is busy: rename once it is idle'); return; }
 	try {
-		await api('/api/send', { name: view.name, text: `/rename ${name}` });
+		await api('/api/rename', { name: view.name, title: name });
 		$('rename-dialog').close();
-		$('view-name').textContent = name;
+		const s = live.find((x) => x.name === view.name);
+		if (s) Object.assign(s, { title: name, renaming: view.chat?.state === 'working' });
+		updateViewState();
 	} catch (err) {
 		toast(err.message);
 	}
@@ -219,8 +224,8 @@ $('recent-filter').oninput = renderRecent;
 
 // the home directory, learnt from the paths the server returns (used to expand "~/" typed in the dialog)
 function homeDir() {
-	const p = [...live.map((s) => s.cwd), ...recent.map((t) => t.cwd)].find((x) => /^\/home\/[^/]+/.test(x || ''));
-	return p ? p.match(/^\/home\/[^/]+/)[0] : '~';
+	const p = [...live.map((s) => s.cwd), ...recent.map((t) => t.cwd)].find((x) => /^\/(?:home|Users)\/[^/]+/.test(x || ''));
+	return p ? p.match(/^\/(?:home|Users)\/[^/]+/)[0] : '~';
 }
 
 function confirmKill(name) {

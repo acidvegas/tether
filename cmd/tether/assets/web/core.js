@@ -20,7 +20,7 @@ const THEME = {
 	brightBlue: '#8fb3ff', brightMagenta: '#e0b3ff', brightCyan: '#8ee6f2', brightWhite: '#ffffff',
 };
 
-const STATE_LABEL = { working: 'working…', waiting: 'waiting for you', idle: 'idle', running: 'running', ended: 'session ended' };
+const STATE_LABEL = { working: 'working…', waiting: 'waiting for you', idle: 'idle', background: 'background tasks', running: 'running', ended: 'session ended' };
 const AVATAR_COLORS = ['#2c6bed', '#c13c56', '#6b4fbb', '#1a8c6d', '#b8650f', '#a33d8f', '#3d7a99', '#5b7b2e', '#9a4a2f', '#3c5bd0'];
 
 const KEYS = {
@@ -43,7 +43,7 @@ function el(tag, cls, text) {
 }
 
 // LRM marks keep a path left-to-right wherever it is shown.
-function tilde(p) { return `‎${(p || '').replace(/^\/home\/[^/]+/, '~')}‎`; }
+function tilde(p) { return `‎${(p || '').replace(/^\/(?:home|Users)\/[^/]+/, '~')}‎`; }
 
 function ago(t) {
 	const s = Math.max(0, (Date.now() - new Date(t).getTime()) / 1000);
@@ -70,26 +70,19 @@ async function api(path, body) {
 	return data;
 }
 
-function badge(node, state, base = 'state-chip') {
-	node.className = `${base} ${state}`;
-	node.textContent = STATE_LABEL[state] || state;
+function badge(node, state, base = 'state-chip', label = STATE_LABEL[state] || state) {
+	if (node.className !== `${base} ${state}`) node.className = `${base} ${state}`;
+	if (node.textContent !== label) node.textContent = label;
 }
 
 const dirName = (p) => (p || '').split('/').filter(Boolean).pop() || '~';
 
 // A coloured circle with two letters, like a Signal contact; the colour is stable per key.
-function avatar(node, key, label, state) {
+function avatar(node, key, label) {
 	let h = 0;
 	for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
 	node.style.background = AVATAR_COLORS[h % AVATAR_COLORS.length];
 	const letters = label.replace(/[^a-z0-9]/gi, '').slice(0, 2) || '?';
 	if (node.firstChild?.nodeType === 3) node.firstChild.textContent = letters;
 	else node.prepend(letters);
-	let dot = node.querySelector('.dot');
-	if (state) {
-		if (!dot) { dot = el('span'); node.append(dot); }
-		dot.className = `dot ${state}`;
-	} else if (dot) {
-		dot.remove();
-	}
 }

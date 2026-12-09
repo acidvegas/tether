@@ -199,15 +199,12 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 	position: relative;
 }
 .avatar.small { width: 36px; height: 36px; font-size: 14px; }
-.avatar .dot { position: absolute; right: 0; bottom: 0; width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--bg); }
-.avatar .dot.working { background: var(--ok); }
-.avatar .dot.waiting { background: var(--danger); }
-.avatar .dot.idle, .avatar .dot.running { background: var(--text-3); }
 
 .state-chip { flex: none; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); }
-.state-chip.working { color: var(--ok); }
+.state-chip.idle { display: none; }
+.state-chip.working, .state-chip.background { color: var(--ok); }
 .state-chip.waiting { color: #fff; background: var(--danger); }
-.unread { flex: none; min-width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.unread { position: absolute; right: -4px; bottom: -4px; min-width: 20px; height: 20px; padding: 0 5px; box-sizing: border-box; border-radius: 10px; border: 2px solid var(--bg); background: var(--accent); font: 700 11px/16px var(--ui); text-align: center; text-transform: none; }
 .unread[hidden] { display: none; }
 
 .fab {
@@ -262,8 +259,9 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 }
 .view-title { flex: 1; min-width: 0; display: flex; flex-direction: column; margin-left: 4px; }
 .view-name { font-weight: 600; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.view-name.renaming { font-style: italic; opacity: .7; }
 .view-state { font-size: 12.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.view-state.working { color: var(--ok); }
+.view-state.working, .view-state.background { color: var(--ok); }
 .view-state.waiting { color: var(--danger); font-weight: 600; }
 
 .menu {

@@ -99,6 +99,7 @@ func serve(listen string, skipPermissions bool) error {
 	mux.HandleFunc("GET /ws", s.handleWS)
 	mux.HandleFunc("GET /api/chat", s.handleChat)
 	mux.HandleFunc("POST /api/send", s.handleSend)
+	mux.HandleFunc("POST /api/rename", s.handleRename)
 	mux.HandleFunc("POST /api/answer", s.handleAnswer)
 	mux.HandleFunc("POST /api/key", s.handleKey)
 	mux.HandleFunc("POST /api/prompt", s.handlePrompt)
@@ -210,16 +211,19 @@ func sameOrigin(r *http.Request) bool {
 }
 
 type liveSession struct {
-	Name      string    `json:"name"`
-	State     string    `json:"state"`
-	Cwd       string    `json:"cwd"`
-	Title     string    `json:"title"`
-	Prompt    string    `json:"prompt"`
-	SessionID string    `json:"session_id"`
-	Updated   time.Time `json:"updated"` // last transcript write: new messages
-	Created   time.Time `json:"created"`
-	Activity  time.Time `json:"activity"`
-	Attached  int       `json:"attached"`
+	Name       string    `json:"name"`
+	State      string    `json:"state"`
+	Cwd        string    `json:"cwd"`
+	Title      string    `json:"title"`
+	Renaming   bool      `json:"renaming"`   // Title is a rename still waiting for Claude to go idle
+	Replies    []int64   `json:"replies"`    // unix ms of Claude's last replies, for the unread count
+	Background string    `json:"background"` // background work Claude reports while idle, like "2 shells"
+	Prompt     string    `json:"prompt"`
+	SessionID  string    `json:"session_id"`
+	Updated    time.Time `json:"updated"` // last transcript write: new messages
+	Created    time.Time `json:"created"`
+	Activity   time.Time `json:"activity"`
+	Attached   int       `json:"attached"`
 }
 
 func (s *server) live() ([]liveSession, map[string]bool, error) {
@@ -258,6 +262,18 @@ func scanLive() ([]liveSession, map[string]bool, error) {
 		ls := liveSession{Name: l.Name, State: sessionState(l, st), Cwd: l.Cwd, SessionID: st.SessionID, Created: l.Created, Activity: l.Activity, Attached: l.Attached}
 		if t, ok := transcripts.byPath(st.Transcript); ok {
 			ls.Title, ls.Prompt, ls.Updated = t.Title, t.Prompt, t.Modified
+			ls.Replies = followTranscript(st.Transcript)
+		}
+		if ls.State == "idle" {
+			if b := paneBackground(l.Name); b != "" {
+				ls.State, ls.Background = "background", b // Claude's turn is over but shells or agents it started still run
+			}
+		}
+		if title, ok := pendingRename(l.Name); ok {
+			ls.Title, ls.Renaming = title, true
+			if st.State == "idle" { // e.g. Claude went idle after tether interrupted it, which fires no hook
+				go flushRename(l.Name)
+			}
 		}
 		if st.SessionID != "" {
 			ids[st.SessionID] = true
@@ -432,6 +448,10 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 		if _, asking := pendingAsk(path); !asking {
 			if p, ok := panePrompt(l.Name); ok {
 				resp["prompt"] = p
+			} else if readStates()[l.Name].Event == "PreToolUse" {
+				// the question or plan was just answered and Claude carries on; the hook saying so lags
+				// a moment behind, and "waiting" with nothing to show would flash the open-terminal bar
+				resp["state"], resp["activity"] = "working", paneActivity(l.Name)
 			}
 		}
 	}
@@ -454,6 +474,36 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err, http.StatusInternalServerError)
 		return
 	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// handleRename renames a session with Claude's /rename: right away when Claude is idle (or no hook
+// has reported yet), otherwise queued for the hook to send when the turn ends.
+func (s *server) handleRename(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name  string `json:"name"`
+		Title string `json:"title"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	title := strings.Join(strings.Fields(req.Title), " ")
+	if title == "" || len(title) > 100 {
+		httpError(w, errors.New("bad name"), http.StatusBadRequest)
+		return
+	}
+	if _, ok := s.liveSessionNamed(req.Name); !ok {
+		httpError(w, errors.New("unknown session"), http.StatusNotFound)
+		return
+	}
+	if err := queueRename(req.Name, title); err != nil {
+		httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	if st := readStates()[req.Name].State; st == "idle" || st == "" {
+		flushRename(req.Name)
+	}
+	s.forgetLive()
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -633,7 +683,7 @@ func (s *server) handleWS(w http.ResponseWriter, r *http.Request) {
 
 	cmd := exec.Command("tmux", tmuxArgs("attach-session", "-t", "="+name)...)
 	cmd.Env = append(cleanEnv(), "TERM=xterm-256color", "COLORTERM=truecolor")
-	ptmx, err := pty.StartWithAttrs(cmd, winsize(cols, rows), &syscall.SysProcAttr{Setsid: true, Setctty: true, Pdeathsig: syscall.SIGKILL})
+	ptmx, err := pty.StartWithAttrs(cmd, winsize(cols, rows), attachAttrs())
 	if err != nil {
 		c.Close(websocket.StatusInternalError, "attach failed")
 		return

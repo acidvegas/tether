@@ -210,9 +210,10 @@ function viewHeader(name, state) {
 	const s = live.find((x) => x.name === name);
 	$('view-name').textContent = s ? (s.title || s.prompt || dirName(s.cwd)) : name;
 	document.title = `${$('view-name').textContent} - tether`;
-	$('view-name').title = name;
+	$('view-name').title = s?.renaming ? 'Renames when Claude finishes this turn' : name;
+	$('view-name').classList.toggle('renaming', !!s?.renaming);
 	avatar($('view-avatar'), name, s ? dirName(s.cwd) : name.replace(/^claude-/, ''));
-	badge($('view-state'), state, 'view-state');
+	badge($('view-state'), state, 'view-state', (state === 'background' && s?.background) || undefined);
 }
 
 function setCtrl(on) {

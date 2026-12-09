@@ -105,7 +105,7 @@ async def run(name: str, scratch: str):
 		await page.goto(BASE + '/')
 		await page.wait_for_timeout(2500)
 		dot = await page.evaluate(f"""(() => {{ const c = document.querySelector('.row[data-name="{name}"]'); return c ? !c.querySelector('.unread').hidden : null; }})()""")
-		check('unread dot on a device that never opened the session', dot is True)
+		check('no unread count before Claude has replied', dot is False)
 
 		await page.goto(f'{BASE}/#/s/{name}')
 		await page.wait_for_timeout(2500)
@@ -179,7 +179,13 @@ async def run(name: str, scratch: str):
 		await page.goto(BASE + '/')
 		await page.wait_for_timeout(2500)
 		dot = await page.evaluate(f"""(() => {{ const c = document.querySelector('.row[data-name="{name}"]'); return c ? !c.querySelector('.unread').hidden : null; }})()""")
-		check('unread dot cleared after opening the session', dot is False)
+		check('unread count cleared after opening the session', dot is False)
+
+		fresh = await (await browser.new_context(**p.devices['iPhone 14'])).new_page()
+		await fresh.goto(BASE + '/')
+		await fresh.wait_for_timeout(2500)
+		count = await fresh.evaluate(f"""(() => {{ const u = document.querySelector('.row[data-name="{name}"] .unread'); return u && !u.hidden ? u.textContent : null; }})()""")
+		check('unread count of Claude\'s replies on a device that never opened the session', bool(count) and count.rstrip('+').isdigit() and int(count.rstrip('+')) > 0, count)
 		check('no page errors', not errors, errors)
 		await browser.close()
 
