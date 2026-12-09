@@ -193,20 +193,28 @@ function closeView() {
 	renderStats(); // back to the home screen's title
 }
 
-// The screen stays on while a session is open. The browser drops the lock whenever the page is
-// hidden, so it is taken again when the page comes back (see main.js).
+// The screen stays on while a session is open, until 10 minutes pass without a touch or key; then
+// the phone's own auto-lock applies again. The browser drops the lock whenever the page is hidden,
+// so it is taken again when the page comes back (see main.js).
+const awakeFor = 10 * 60 * 1000;
 let wakeLock = null; // promise of the lock, or null
+let sleepTimer = 0;
 function keepAwake() {
-	if (!view || document.hidden || wakeLock || !navigator.wakeLock) return;
+	if (!view || document.hidden || !navigator.wakeLock) return;
+	clearTimeout(sleepTimer);
+	sleepTimer = setTimeout(letSleep, awakeFor);
+	if (wakeLock) return;
 	const p = wakeLock = navigator.wakeLock.request('screen').then((l) => {
 		l.onrelease = () => { if (wakeLock === p) wakeLock = null; };
 		return l;
 	}).catch(() => { if (wakeLock === p) wakeLock = null; });
 }
 function letSleep() {
+	clearTimeout(sleepTimer);
 	wakeLock?.then((l) => l?.release());
 	wakeLock = null;
 }
+for (const ev of ['pointerdown', 'keydown', 'wheel', 'touchmove']) document.addEventListener(ev, keepAwake, { passive: true });
 
 function send(bytes) {
 	if (view && view.ws && view.ws.readyState === WebSocket.OPEN) view.ws.send(bytes);
