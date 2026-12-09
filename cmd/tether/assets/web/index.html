@@ -71,6 +71,7 @@
 			<span id="view-name" class="view-name"></span>
 			<span id="view-state" class="view-state"></span>
 		</div>
+		<div id="ctx-bar" class="ctx-bar" hidden><div class="ctx-track"><div class="ctx-fill"></div><div class="ctx-mark"></div></div><span class="ctx-label"></span></div>
 		<button class="icon-btn" id="menu-btn" title="More" aria-label="More" aria-haspopup="menu">
 			<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>
 		</button>
@@ -113,7 +114,11 @@
 	</nav>
 	<form id="compose" class="compose" autocomplete="off">
 		<input id="compose-file" type="file" multiple hidden>
-		<textarea id="compose-input" rows="1" placeholder="Message" enterkeyhint="enter" aria-label="Message"></textarea>
+		<button type="button" id="compose-attach-btn" class="round-btn attach" aria-label="Attach photo or file" title="Attach photo or file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg></button>
+		<div class="compose-box">
+			<div id="compose-images" class="compose-images" hidden></div>
+			<textarea id="compose-input" rows="1" placeholder="Message" enterkeyhint="enter" aria-label="Message"></textarea>
+		</div>
 		<button type="submit" class="round-btn send" aria-label="Send" title="Send">
 			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg>
 		</button>

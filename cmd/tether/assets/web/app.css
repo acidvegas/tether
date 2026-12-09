@@ -108,7 +108,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 	touch-action: manipulation;
 	color: #fff;
 }
-.round-btn.send { background: var(--accent); }
+.round-btn.send { background: var(--accent); -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .round-btn.send svg { stroke-width: 2.4; }
 .round-btn:active { opacity: 0.75; }
 
@@ -319,6 +319,17 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 	overflow-wrap: anywhere;
 }
 .msg-user .msg-time { color: rgba(255, 255, 255, 0.7); }
+.msg-user::selection, .msg-user ::selection { background: rgba(255, 255, 255, 0.85); color: var(--bubble-out); } /* the usual blue is the bubble's own colour */
+.msg-user, .msg-ai { position: relative; }
+.msg-copy { position: absolute; bottom: 0; width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: none; border-radius: 50%; background: none; color: var(--text-3); cursor: pointer; touch-action: manipulation; }
+.msg-copy svg { width: 16px; height: 16px; }
+.msg-copy:hover { color: var(--text); }
+.msg-user .msg-copy { right: 100%; margin-right: 2px; }
+.msg-ai .msg-copy { left: 100%; margin-left: 2px; }
+@media (hover: hover) and (pointer: fine) {
+	.msg-copy { opacity: 0; transition: opacity 0.12s; }
+	.msg-user:hover .msg-copy, .msg-ai:hover .msg-copy, .msg-copy:focus-visible { opacity: 1; }
+}
 .msg-user-wrap.queued .msg-user { opacity: 0.6; }
 
 .msg-ai {
@@ -401,6 +412,7 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .ask-tabs::-webkit-scrollbar { display: none; }
 .ask-tab { flex: none; font: 600 13px/1 var(--ui); color: var(--text-2); background: var(--surface-2); border: none; border-radius: 999px; padding: 8px 12px; cursor: pointer; touch-action: manipulation; }
 .ask-tab.on { color: #fff; background: var(--accent); }
+.ask-body { margin: 6px 0 10px; padding: 8px 10px; max-height: 40vh; overflow: auto; font: 400 13px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); background: var(--surface-2); border-radius: 10px; }
 .ask-head { font-size: 12px; font-weight: 700; letter-spacing: 0.05em; color: var(--accent-hi); margin-bottom: 4px; text-transform: uppercase; }
 .ask-text { font-weight: 600; margin-bottom: 10px; }
 .ask-opts { display: flex; flex-direction: column; gap: 8px; }
@@ -451,17 +463,32 @@ pre.has-copy { position: relative; padding-top: 30px; }
 
 /* compose bar */
 .compose { display: flex; align-items: flex-end; gap: 8px; padding: 8px 10px calc(8px + max(6px, var(--safe-b) - 22px)); background: var(--bar); border-top: 1px solid var(--line); flex: none; }
+.compose-box { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--surface-2); border-radius: 20px; }
 .compose textarea {
-	flex: 1;
-	min-width: 0;
+	display: block;
+	width: 100%;
 	resize: none;
 	max-height: 30vh;
 	font: 400 16px/1.35 var(--ui); /* under 16px makes iOS zoom the page when the box is focused */
 	color: var(--text);
-	background: var(--surface-2);
+	background: none;
 	border: none;
 	border-radius: 20px;
 	padding: 9px 14px;
+}
+/* images waiting to be sent, like Signal: a thumbnail each with an x to drop it */
+.compose-images { display: flex; gap: 8px; overflow-x: auto; padding: 10px 10px 2px; scrollbar-width: none; }
+.compose-images[hidden] { display: none; }
+.compose-img { position: relative; flex: none; width: 64px; height: 64px; }
+.compose-img img { width: 100%; height: 100%; object-fit: cover; border-radius: 12px; display: block; }
+.compose-img button { position: absolute; top: -4px; right: -4px; width: 22px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 2px solid var(--surface-2); border-radius: 50%; background: #000; color: #fff; cursor: pointer; }
+.compose-img button svg { width: 10px; height: 10px; stroke-width: 3; }
+.round-btn.attach { background: none; color: var(--text-2); display: none; }
+.round-btn.attach:hover { color: var(--text); }
+/* desktop chat: attach sits at the left of the message box instead of in the header */
+@media (hover: hover) and (pointer: fine) {
+	.view[data-mode="chat"] .round-btn.attach { display: inline-flex; }
+	.view[data-mode="chat"] #compose-attach { display: none; }
 }
 .compose textarea::placeholder { color: var(--text-3); }
 .compose textarea:focus { outline: none; }
@@ -593,4 +620,17 @@ pre.has-copy { position: relative; padding-top: 30px; }
 
 @media (prefers-reduced-motion: reduce) {
 	*, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* context bar: top center of the chat header, desktop chat view only */
+.ctx-bar { display: none; }
+@media (min-width: 900px) {
+	.view[data-mode="chat"] .ctx-bar:not([hidden]) { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 8px; pointer-events: auto; }
+	.ctx-track { position: relative; width: 220px; height: 6px; border-radius: 3px; background: var(--surface-2); }
+	.ctx-fill { height: 100%; border-radius: 3px; background: var(--accent); }
+	.ctx-bar.warn .ctx-fill { background: var(--warn); }
+	.ctx-bar.over .ctx-fill { background: var(--danger); }
+	.ctx-mark { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--text-2); border-radius: 1px; }
+	.ctx-mark[hidden] { display: none; }
+	.ctx-label { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 }

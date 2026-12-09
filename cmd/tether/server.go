@@ -114,6 +114,7 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	mux.HandleFunc("POST /api/prompt", s.handlePrompt)
 	mux.HandleFunc("GET /api/image", s.handleImage)
 	mux.HandleFunc("POST /api/upload", s.handleUpload)
+	mux.HandleFunc("GET /api/upload", s.handleUploadImage)
 
 	srv := &http.Server{Handler: s.guard(mux), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 	ln, err := listenOn(listen)
@@ -187,7 +188,7 @@ func (s *server) guard(next http.Handler) http.Handler {
 			}
 		}
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ws://"+r.Host+" wss://"+r.Host+"; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ws://"+r.Host+" wss://"+r.Host+"; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
@@ -508,11 +509,27 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, resp)
 		return
 	}
+	if b, err := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64); err == nil && b >= 0 { // scrolled back: older history
+		if r.URL.Query().Get("transcript") != l.SessionID {
+			httpError(w, errors.New("unknown transcript"), http.StatusNotFound)
+			return
+		}
+		events, start, _, err := readChatFrom(path, -1, b)
+		if err != nil {
+			httpError(w, err, http.StatusInternalServerError)
+			return
+		}
+		if events == nil {
+			events = []ChatEvent{}
+		}
+		writeJSON(w, map[string]any{"events": events, "start": start})
+		return
+	}
 	offset := int64(-1)
 	if o, err := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64); err == nil && r.URL.Query().Get("transcript") == l.SessionID {
 		offset = o
 	}
-	events, next, err := readChat(path, offset)
+	events, start, next, err := readChatFrom(path, offset, -1)
 	if err != nil {
 		httpError(w, err, http.StatusInternalServerError)
 		return
@@ -520,7 +537,10 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	if events == nil {
 		events = []ChatEvent{}
 	}
-	resp := map[string]any{"events": events, "offset": next, "transcript": l.SessionID, "state": l.State, "title": l.Title}
+	resp := map[string]any{"events": events, "start": start, "offset": next, "transcript": l.SessionID, "state": l.State, "title": l.Title}
+	if c := sessionContext(l.Name); c != nil {
+		resp["context"] = c
+	}
 	switch l.State {
 	case "working":
 		resp["activity"] = paneActivity(l.Name)
@@ -542,6 +562,7 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name string `json:"name"`
 		Text string `json:"text"`
+		Now  bool   `json:"now"` // send now instead of queueing behind Claude's turn
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -556,7 +577,7 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := sendText(req.Name, req.Text); err != nil {
+	if err := sendText(req.Name, req.Text, req.Now); err != nil {
 		httpError(w, err, http.StatusInternalServerError)
 		return
 	}
@@ -885,6 +906,27 @@ func clamp(v, lo, hi, def int) int {
 
 // handleUpload saves a file sent from the page (a photo, a log) for a session and returns its path,
 // which the page puts into the message so Claude can read the file.
+// handleUploadImage serves an image uploaded to a session. A message sent while Claude works
+// reaches the transcript as text with the upload's path rather than as an image, so the chat shows
+// the image from here.
+func (s *server) handleUploadImage(w http.ResponseWriter, r *http.Request) {
+	name, file := r.URL.Query().Get("name"), r.URL.Query().Get("file")
+	types := map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+	mediaType, ok := types[strings.ToLower(filepath.Ext(file))]
+	if _, live := s.liveSessionNamed(name); !live || !ok || file != filepath.Base(file) || strings.HasPrefix(file, ".") {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	data, err := os.ReadFile(filepath.Join(uploadsDir(), name, file))
+	if err != nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", mediaType)
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.Write(data)
+}
+
 func (s *server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	name := r.URL.Query().Get("name")
 	if _, ok := s.liveSessionNamed(name); !ok {

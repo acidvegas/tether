@@ -89,9 +89,9 @@ Add this entry to the `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToo
 
 The hook exits immediately unless `TETHER_SESSION` is set, so it costs nothing in sessions started outside tether.
 
-**Usage bars** *(optional, in your status line script)*
+**Usage and context bars** *(optional, in your status line script)*
 
-Claude Code only hands your plan's usage to the status line command, so pass its input on to tether:
+Claude Code only hands your plan usage and context window use to the status line command, so pass its input on to tether:
 
 ```sh
 input=$(cat)
@@ -129,7 +129,7 @@ Add `-skip-permissions` to the `ExecStart` line *(or the `ProgramArguments` comm
 | `tether serve [-listen addr] [-skip-permissions] [-root dir]` | serve the web UI *(default `127.0.0.1:3000`, or `unix:/path`)*; new sessions only under `-root` *(default `~/dev`)* |
 | `tether push <name> <title> <body>`                           | send one ntfy alert, started by `tether hook`                                                                       |
 | `tether hook`                                                 | record session state, called by Claude Code hooks                                                                   |
-| `tether limits`                                               | record plan usage from the status line JSON on stdin                                                                |
+| `tether limits`                                               | record plan and context usage from the status line JSON on stdin                                                    |
 
 Detach from a session in a terminal with `Ctrl-b d`. Claude keeps running and stays in the web UI. Since Claude Code uses `Ctrl-b` itself, press it twice to send it through.
 
@@ -139,19 +139,20 @@ Detach from a session in a terminal with `Ctrl-b d`. Claude keeps running and st
 	<img src=".screens/desktop.png" alt="Chat view on desktop">
 </p>
 
-- **Live**: every running session with its state, newest message first. A session waiting on you *(a question or permission prompt)* shows its time in red, and a bubble on its avatar counts the replies from Claude since you last opened it on that device *(up to 99+)*. Idle sessions carry no tag; one whose turn is over but still has shells, agents or monitors running in the background shows Claude's own count, like "2 shells". Zero counts are left out of the summary line.
+- **Live**: every running session with its state, sorted by what needs you: sessions waiting on an answer first, then ones with unread replies, then ones still working or running background tasks, then idle ones with nothing new; newest message first within each. A session waiting on you *(a question or permission prompt)* shows its time in red, and a bubble on its avatar counts the replies from Claude since you last opened it on that device *(up to 99+)*. Idle sessions carry no tag; one whose turn is over but still has shells, agents or monitors running in the background shows Claude's own count, like "2 shells". Zero counts are left out of the summary line.
 - **Usage**: two bars at the top right show the plan's 5-hour session and weekly usage, recorded by `tether limits` from your status line *(hidden until it has run, and on API keys, which have no plan limits)*.
 - **New session**: the + button opens a picker for folders under the root, `~/dev` unless `tether serve -root <dir>` sets another, with paths shown relative to it. It lists your 3 most recent project folders and a folder browser with breadcrumbs; typing searches every git repo under the root *(up to 4 levels deep)*. Tap a folder to select it, then Start. Hidden folders and links that lead outside the root are left out, and the server refuses anything outside it.
 - **Recent**: transcripts from the last 7 days that are not live, with their title and first prompt. Collapsed until you tap its header or search. Tapping one opens `claude --resume <id>` in the original directory, or attaches to it if it is already running.
 - **Chat**: the default view of a session, built from the session's transcript rather than the terminal screen. Reading it attaches nothing, so it never resizes the session on your PC.
-  - Replies render as markdown *(sanitized)* with highlighted, copyable code blocks and a timestamp on every message.
-  - Each turn's thinking, tool calls and in-between text sit under one line like Claude Code's own, e.g. "Thought for 20s, ran 2 shell commands" *(thinking time as Claude Code recorded it)*, folded even while Claude works. When the turn ends, Claude's last text shows below the line as the reply. Opened, each thinking block and tool call is its own tappable line; tool calls show the first lines of their command and output, with "show all". Bash output and JSON are syntax highlighted.
+  - Replies render as markdown *(sanitized)* with highlighted, copyable code blocks and a timestamp on every message. Every message has a copy button *(on hover with a mouse, always on touch screens)*. Scrolling up loads older history back to the start of the session.
+  - On desktop, a bar at the top center shows how full the context window is, with a mark where Claude Code auto-compacts, recorded by `tether limits` from your status line.
+  - Each turn's thinking, tool calls and in-between text sit under one line like Claude Code's own, e.g. "Thought for 20s, ran 2 shell commands" *(thinking time as Claude Code recorded it)*, open while Claude works and folded when the turn ends. Then Claude's last text shows below the line as the reply. Opened, each thinking block and tool call is its own tappable line; tool calls show the first lines of their command and output, with "show all". Bash output and JSON are syntax highlighted.
   - File changes *(Edit, Write)* show outside the folded line as open cards: a diff with line numbers and surrounding context, or a new file's content, with "show all" past 40 lines. Tap any line to open it.
   - The ⋮ menu has Open terminal, text size, Attach photo or file, notifications and sounds on/off, Rename *(runs Claude's `/rename`; while Claude works the new name shows at once and the rename is sent when the turn ends)* and End session *(with a confirm step)*; on desktop they are icon buttons in the header instead.
-  - AskUserQuestion menus become tabbed cards with a type-your-own box on every question and a Cancel button; permission prompts, plan approvals and the folder trust screen *(shown the first time Claude opens a folder)* become button cards read from the terminal. tether types the matching keys into Claude and checks the prompt really closed, and offers the terminal if it didn't.
+  - AskUserQuestion menus become tabbed cards with a type-your-own box on every question and a Cancel button; permission prompts *(with the command or file they ask about)*, plan approvals and the folder trust screen *(shown the first time Claude opens a folder)* become button cards read from the terminal. tether types the matching keys into Claude and checks the prompt really closed, and offers the terminal if it didn't.
   - Images in the conversation *(pasted screenshots, images Claude read)* are shown inline.
-  - The compose box sends messages *(one bracketed paste plus Enter)*. On desktop Enter sends and Shift-Enter adds a line; on phones the return key adds a line and the send button sends. While Claude works, a line at the bottom shows its status and elapsed time *(e.g. "Committing crimes… (5s)")*, with an × that stops it *(Esc)*. A message sent while Claude works shows at once as "Queued" until Claude takes it in. Half-typed messages are kept per session.
-  - Attach photo or file *(⋮ menu)*: each is saved to `~/.local/state/tether/uploads/<session>/` *(50 MB limit, removed when the session ends)* and its path is added to the message for Claude to read.
+  - The compose box sends messages *(one bracketed paste plus Enter)*. On desktop Enter sends and Shift-Enter adds a line; on phones the return key adds a line and the send button sends. While Claude works, a line at the bottom shows its status and elapsed time *(e.g. "Committing crimes… (5s)")*, with an × that stops it *(Esc)*. A message sent while Claude works shows at once as "Queued" until Claude takes it in. Holding the send button sends now instead *(Claude Code's `Ctrl+X Ctrl+S`)*: the message goes in right away along with anything queued, rather than waiting for the turn to end. Half-typed messages are kept per session.
+  - Attach photo or file *(⋮ menu, or the paperclip left of the compose box on desktop)*: each is saved to `~/.local/state/tether/uploads/<session>/` *(50 MB limit, removed when the session ends)* and its path is added to the message for Claude to read. Images show as thumbnails in the compose box with an × to remove them until you send.
   - A ↓ button appears when scrolled up, with a dot when new messages arrived.
 - **Terminal**: Open terminal in the ⋮ menu switches to the live terminal. Full color *(16, 256 and truecolor)*, Unicode 11 widths, box drawing and curses apps. On phones there is a key bar *(Esc, Tab, Shift-Tab, sticky Ctrl, arrows, ^C, Enter, 1-4 for menu picks)*, a compose box that sends a whole line so autocorrect and dictation work, and swipe scrolling through tmux history. On desktop you type straight into the terminal, so the key bar and compose box are hidden. Text size is adjustable and saved per device.
 - Installable to the home screen on iOS and Android. The screen stays on while a session is open, until 5 minutes without a touch, key or dictated text *(Screen Wake Lock, needs HTTPS)*.
@@ -208,6 +209,7 @@ End-to-end test in WebKit with an iPhone profile: starts a throwaway session, dr
 | `~/.local/state/tether/rename/`     | renames waiting for Claude to finish its turn                            |
 | `~/.claude/projects/*/*.jsonl`      | Claude Code transcripts, read for the recent list and the chat           |
 | `~/.local/state/tether/limits.json` | plan usage recorded by `tether limits`, shown on the home screen         |
+| `~/.local/state/tether/context/`    | context window use per session, recorded by `tether limits`              |
 | `~/.config/tether/ntfy.env`         | ntfy server, topic, token and tap link for push alerts                   |
 
 ## Credits

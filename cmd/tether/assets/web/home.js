@@ -47,9 +47,18 @@ function setText(node, text) {
 // when the conversation last moved (a message either way), or when the session started if it has none yet
 const lastTouch = (s) => Math.max(Date.parse(s.updated) || 0, Date.parse(s.created) || 0);
 
+const unreadCount = (s) => {
+	const seen = Date.parse(seenMap()[s.name]) || 0;
+	return (s.replies || []).filter((t) => t > seen).length;
+};
+
+// Sessions needing an answer come first, then unread replies, then sessions still working (or
+// running shells/agents), and idle sessions with nothing new last; newest first within each.
+const priority = (s) => s.state === 'waiting' ? 0 : s.state === 'working' || s.state === 'background' ? 2 : unreadCount(s) ? 1 : 3;
+
 function renderLive() {
 	const box = $('live');
-	const list = [...live].sort((a, b) => lastTouch(b) - lastTouch(a));
+	const list = [...live].sort((a, b) => priority(a) - priority(b) || lastTouch(b) - lastTouch(a));
 	const names = new Set(list.map((s) => s.name));
 	for (const [name, c] of cards) {
 		if (!names.has(name)) { c.card.remove(); cards.delete(name); }
@@ -64,8 +73,7 @@ function renderLive() {
 		setText(c.title, s.title || s.prompt || dirName(s.cwd));
 		setText(c.time, ago(lastTouch(s)));
 		setText(c.sub, tilde(s.cwd));
-		const seen = Date.parse(seenMap()[s.name]) || 0;
-		const n = (s.replies || []).filter((t) => t > seen).length;
+		const n = unreadCount(s);
 		setText(c.unread, n > 99 ? '99+' : String(n));
 		c.unread.hidden = n === 0;
 		if (box.children[i] !== c.card) box.insertBefore(c.card, box.children[i] || null);

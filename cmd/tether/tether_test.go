@@ -228,6 +228,19 @@ func TestParseLimits(t *testing.T) {
 	}
 }
 
+func TestParseContext(t *testing.T) {
+	got := parseContext([]byte(`{"context_window":{"total_input_tokens":100000,"context_window_size":1000000,"used_percentage":25}}`))
+	if got == nil || *got != (Context{100000, 1000000, 400000}) {
+		t.Fatalf("parseContext = %v", got)
+	}
+	if got := parseContext([]byte(`{"context_window":{"total_input_tokens":0,"context_window_size":200000,"used_percentage":null}}`)); got == nil || *got != (Context{0, 200000, 0}) {
+		t.Fatalf("before the first reply = %v", got)
+	}
+	if parseContext([]byte(`{"model":{}}`)) != nil || parseContext([]byte("garbage")) != nil {
+		t.Fatal("no context window should give nil")
+	}
+}
+
 func TestSeen(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	p := filepath.Join(seenDir(), "claude-a-1")
@@ -557,6 +570,12 @@ func TestReadChat(t *testing.T) {
 	if _, ok := pendingAsk(path); ok {
 		t.Fatal("answered question still pending")
 	}
+	// scrolled back: the history just before an offset, up to it and no further
+	before := int64(len(strings.Join(lines[:5], "\n")) + 1) // through the thinking line
+	older, start, _, err := readChatFrom(path, -1, before)
+	if err != nil || start != 0 || len(older) != 2 || older[0].K != "user" || older[1].K != "thinking" {
+		t.Fatalf("older = %+v start %d %v", older, start, err)
+	}
 }
 
 func TestToolCode(t *testing.T) {
@@ -591,7 +610,8 @@ func TestParsePrompt(t *testing.T) {
 		" Esc to cancel · Tab to amend",
 	}
 	p, ok := parsePrompt(pane)
-	if !ok || p.Title != "Bash command" || p.Question != "Do you want to proceed?" || len(p.Options) != 2 || p.Options[1].Label != "No" {
+	if !ok || p.Title != "Bash command" || p.Question != "Do you want to proceed?" || len(p.Options) != 2 || p.Options[1].Label != "No" ||
+		p.Body != "Push the repo\n│ git push\nRule Bash(git push:*) from user settings says to ask." {
 		t.Fatalf("parsePrompt = %+v %v", p, ok)
 	}
 	if _, ok := parsePrompt([]string{"❯ ", "some text", "  2. not a menu start"}); ok {

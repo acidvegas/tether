@@ -71,29 +71,41 @@ type Question struct {
 // past the end) and returns the events plus the offset to continue from. Only complete lines
 // are consumed, so a line Claude is still writing is picked up on the next call.
 func readChat(path string, offset int64) ([]ChatEvent, int64, error) {
+	events, _, next, err := readChatFrom(path, offset, -1)
+	return events, next, err
+}
+
+// readChatFrom is readChat that also returns where the events start, and with before >= 0 reads
+// the chatInitialBytes of history just before that offset instead, for scrolling further back.
+func readChatFrom(path string, offset, before int64) ([]ChatEvent, int64, int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	size := info.Size()
+	end := size
 	start := offset
+	if before >= 0 {
+		end, start = min(before, size), -1
+	}
 	if start < 0 || start > size {
-		start = max(0, size-chatInitialBytes)
+		start = max(0, end-chatInitialBytes)
 	}
 	if _, err := f.Seek(start, io.SeekStart); err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
-	r := bufio.NewReaderSize(io.LimitReader(f, chatMaxBytes), 64<<10)
+	r := bufio.NewReaderSize(io.LimitReader(f, min(chatMaxBytes, max(0, end-start))), 64<<10)
 	pos := start
 	if start > 0 && start != offset {
 		skipped, _ := r.ReadBytes('\n') // landed mid-line: start at the next one
 		pos += int64(len(skipped))
 	}
+	first := pos
 	var events []ChatEvent
 	for {
 		line, err := r.ReadBytes('\n')
@@ -103,7 +115,7 @@ func readChat(path string, offset int64) ([]ChatEvent, int64, error) {
 		events = append(events, lineEvents(line, pos)...)
 		pos += int64(len(line))
 	}
-	return events, pos, nil
+	return events, first, pos, nil
 }
 
 // lineEvents turns one transcript line into chat events; at is the line's byte offset, used to
@@ -623,8 +635,10 @@ func sendKeys(name string, keys []string) error {
 }
 
 // sendText pastes text into the session as one bracketed paste (so "?" or "/" at the start are not
-// read as shortcuts and newlines stay inside the message), then presses Enter.
-func sendText(name, text string) error {
+// read as shortcuts and newlines stay inside the message), then presses Enter. With now, it presses
+// Claude Code's send-now key (Ctrl+X Ctrl+S) instead, so a message typed while Claude works goes
+// in right away rather than waiting in the queue.
+func sendText(name, text string, now bool) error {
 	mu := sessionLock(name)
 	mu.Lock()
 	defer mu.Unlock()
@@ -638,6 +652,10 @@ func sendText(name, text string) error {
 			return err
 		}
 		time.Sleep(120 * time.Millisecond)
+	}
+	if now {
+		_, err := tmux("send-keys", "-t", target, "C-x", "C-s")
+		return err
 	}
 	_, err := tmux("send-keys", "-t", target, "Enter")
 	return err
@@ -702,6 +720,7 @@ func backgroundText(lines []string) string {
 type Prompt struct {
 	Title    string         `json:"title"`
 	Question string         `json:"question"`
+	Body     string         `json:"body,omitempty"` // what it asks about, like the command, between the title and the question
 	Options  []PromptOption `json:"options"`
 	trust    bool           // the folder trust screen
 }
@@ -729,6 +748,31 @@ func panePrompt(name string) (Prompt, bool) {
 		return p, true
 	}
 	return parseTrust(lines)
+}
+
+// promptBody is the text between a prompt's title and its question, with blank lines at the ends
+// and the indent the lines share removed, so a command keeps its own indentation.
+func promptBody(lines []string) string {
+	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	indent := -1
+	for _, l := range lines {
+		if strings.TrimSpace(l) != "" {
+			n := len(l) - len(strings.TrimLeft(l, " "))
+			if indent < 0 || n < indent {
+				indent = n
+			}
+		}
+	}
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = strings.TrimRight(l[min(indent, len(l)-len(strings.TrimLeft(l, " "))):], " ")
+	}
+	return strings.Join(out, "\n")
 }
 
 // parseTrust reads the folder trust screen Claude shows in a folder it has never opened. Its menu
@@ -796,9 +840,10 @@ func parsePrompt(lines []string) (Prompt, bool) {
 		}
 		p.Options = append(p.Options, PromptOption{N: n, Label: m[2]})
 	}
+	q := -1
 	for i := start - 1; i >= 0; i-- {
 		if t := strings.TrimSpace(lines[i]); t != "" {
-			p.Question = t
+			p.Question, q = t, i
 			break
 		}
 	}
@@ -807,6 +852,7 @@ func parsePrompt(lines []string) (Prompt, bool) {
 			for j := i + 1; j < start; j++ {
 				if t := strings.TrimSpace(lines[j]); t != "" {
 					p.Title = t
+					p.Body = promptBody(lines[j+1 : max(q, j+1)])
 					break
 				}
 			}
