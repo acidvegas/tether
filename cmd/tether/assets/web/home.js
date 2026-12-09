@@ -175,8 +175,12 @@ function renderStats() {
 }
 
 async function refresh() {
+	let data;
 	try {
-		const data = await api('/api/sessions');
+		data = await api('/api/sessions');
+	} catch { connection(false); return; } // offline for a moment: the next tick retries
+	connection(true);
+	try {
 		live = data.live || [];
 		checkAlerts();
 		recent = data.recent || [];
@@ -185,7 +189,7 @@ async function refresh() {
 		renderVersion(data.version, data.updates);
 		if (view) updateViewState();
 		else { renderLive(); renderRecent(); }
-	} catch { /* offline for a moment: the next tick retries */ }
+	} catch { /* the next tick retries */ }
 }
 
 function startPolling() {

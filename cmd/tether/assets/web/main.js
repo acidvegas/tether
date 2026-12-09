@@ -77,6 +77,10 @@ document.addEventListener('visibilitychange', () => {
 	if (view && view.mode === 'chat') pollChat(view, true);
 });
 
+window.addEventListener('online', () => { // signal back: catch up now instead of at the next tick
+	refresh();
+	if (view && view.mode === 'chat') pollChat(view, true);
+});
 window.addEventListener('hashchange', route);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {}); // offline page; needs HTTPS
 fitViewport();

@@ -62,6 +62,11 @@ function toast(msg) {
 	toastTimer = setTimeout(() => { t.hidden = true; }, 4000);
 }
 
+// A banner while tether can't be reached (no signal, or tether down), cleared by the next answer.
+function connection(ok) {
+	$('conn').hidden = ok;
+}
+
 async function api(path, body) {
 	const opts = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
 	const res = await fetch(path, opts);
