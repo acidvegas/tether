@@ -131,7 +131,10 @@ let lastInput = Date.now();
 for (const type of ['pointerdown', 'keydown', 'wheel', 'touchmove', 'scroll']) document.addEventListener(type, () => { lastInput = Date.now(); }, { passive: true, capture: true });
 
 function startChat(v) {
-	if (!v.chat) v.chat = { offset: -1, transcript: null, tools: new Map(), asks: new Map(), timer: 0, busy: false, state: '', live: false, group: null, prevTS: 0, pending: [] };
+	if (!v.chat) {
+		v.chat = { offset: -1, transcript: null, tools: new Map(), asks: new Map(), timer: 0, busy: false, state: '', live: false, group: null, prevTS: 0, pending: [] };
+		$('chat-log').classList.add('loading'); // a big spinner until the backlog is drawn
+	}
 	pollChat(v, true);
 }
 
@@ -148,9 +151,9 @@ async function pollChat(v, now) {
 	c.busy = true;
 	try {
 		const q = new URLSearchParams({ name: v.name, offset: c.offset, transcript: c.transcript || '', idle: ((Date.now() - lastInput) / 1000).toFixed(1) });
-		const res = await fetch(`/api/chat?${q}`).catch((err) => { connection(false); showOutbox(v); throw err; });
-		if (res.status === 404) { ended(v); return; }
-		if (!res.ok) { connection(false); showOutbox(v); return; } // a proxy or server error: keep what's on screen
+		const res = await fetch(`/api/chat?${q}`).catch((err) => { connection(false); $('chat-log').classList.remove('loading'); showOutbox(v); throw err; });
+		if (res.status === 404) { $('chat-log').classList.remove('loading'); ended(v); return; }
+		if (!res.ok) { connection(false); $('chat-log').classList.remove('loading'); showOutbox(v); return; } // a proxy or server error: keep what's on screen
 		const data = await res.json();
 		connection(true);
 		if (v !== view || v.mode !== 'chat') return;
@@ -187,8 +190,12 @@ async function pollChat(v, now) {
 		contextBar(data.context);
 		if (nearBottom) box.scrollTop = box.scrollHeight;
 		else if (data.events.length) $('jump').classList.add('new');
-		if (!c.live && box.scrollTop < 400) loadOlder(v); // first load too short to scroll: fill the screen from further back
+		if (!c.live && box.scrollTop < 400) await loadOlder(v); // first load too short to scroll: fill the screen from further back
 		c.live = true;
+		if ($('chat-log').classList.contains('loading')) {
+			$('chat-log').classList.remove('loading');
+			box.scrollTop = box.scrollHeight; // the status line just appeared under the backlog
+		}
 	} catch { /* network blip: try again on the next tick */ } finally {
 		c.busy = false;
 		if (v === view && v.mode === 'chat' && !v.ended) c.timer = setTimeout(() => pollChat(v), c.state === 'working' ? 800 : 2000);
@@ -286,7 +293,7 @@ async function loadOlder(v) {
 	} finally {
 		c.loadingOlder = false;
 	}
-	if (v === view && $('chat').scrollTop < 400) loadOlder(v); // still near the top: keep going
+	if (v === view && $('chat').scrollTop < 400) await loadOlder(v); // still near the top: keep going
 }
 
 // Follow along: while Claude works, the newest thinking or tool call is open; it folds again when the
