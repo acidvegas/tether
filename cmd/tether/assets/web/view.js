@@ -189,6 +189,7 @@ function closeView() {
 	v.term.dispose();
 	$('term').replaceChildren();
 	$('chat-log').replaceChildren();
+	$('chat-log').classList.remove('loading');
 	$('chat-status').hidden = true;
 	msg(null);
 	setCtrl(false);
