@@ -317,7 +317,7 @@ func linePrompt(line []byte) string {
 // isNoise reports text that Claude Code injects as a user turn rather than something typed.
 func isNoise(s string) bool {
 	s = strings.TrimSpace(s)
-	return s == "" || strings.HasPrefix(s, "<") || strings.HasPrefix(s, "Caveat:") || strings.HasPrefix(s, "[Request interrupted")
+	return s == "" || (strings.HasPrefix(s, "<") && !strings.HasPrefix(s, "<pasted_content")) || strings.HasPrefix(s, "Caveat:") || strings.HasPrefix(s, "[Request interrupted")
 }
 
 // eachLine calls fn for every line until fn returns false.

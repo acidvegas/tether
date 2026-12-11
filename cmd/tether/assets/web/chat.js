@@ -483,7 +483,8 @@ const pendingMatch = (p, text) => p.text === text || p.text === unwrapPastes(tex
 // Claude Code wraps pasted text in <pasted_content id="…"> tags; a bubble shows it as a quote block.
 const PASTE_RE = /<pasted_content id="([^"]*)">\n?([\s\S]*?)\n?<\/pasted_content(?: id="\1")?>/g;
 const unwrapPastes = (text) => text.replace(PASTE_RE, '$2');
-function userBubble(text) {
+// A queued message shows each paste folded to "Pasted N lines", tap to open; it opens once delivered.
+function userBubble(text, queued) {
 	const bubble = el('div', 'msg-user');
 	if (!text) return bubble;
 	text = text.replace(/\n{3,}/g, '\n\n');
@@ -491,7 +492,17 @@ function userBubble(text) {
 	for (const m of text.matchAll(PASTE_RE)) {
 		const before = text.slice(last, m.index).replace(/\s+$/, '');
 		if (before) bubble.append(before);
-		bubble.append(el('div', 'msg-paste', m[2]));
+		if (queued) {
+			const n = m[2].split('\n').length;
+			const paste = el('div', 'msg-paste folded');
+			const fold = el('button', 'msg-paste-fold', `Pasted ${n} line${n === 1 ? '' : 's'}`);
+			fold.type = 'button';
+			fold.onclick = (e) => { e.stopPropagation(); paste.classList.toggle('folded'); };
+			paste.append(fold, el('div', 'msg-paste-body', m[2]));
+			bubble.append(paste);
+		} else {
+			bubble.append(el('div', 'msg-paste', m[2]));
+		}
 		last = m.index + m[0].length;
 	}
 	const rest = last ? text.slice(last).replace(/^\s+/, '') : text;
@@ -544,12 +555,17 @@ function renderEvent(v, e) {
 		if (sent) { // already on screen from the compose box: just mark it queued
 			sent.sent = false;
 			sent.wrap.classList.add('queued');
+			if (sent.imgKey === undefined && e.text.includes('<pasted_content')) { // Claude took it as a paste: fold it like one
+				const bubble = userBubble(e.text, true);
+				bubble.append(el('div', 'msg-time'), msgCopyButton(unwrapPastes(e.text)));
+				sent.wrap.replaceChildren(bubble);
+			}
 			sent.wrap.querySelector('.msg-time').textContent = 'Queued';
 			break;
 		}
 		const wrap = el('div', 'msg-user-wrap queued');
 		const up = uploadImages(v, e.text);
-		const bubble = userBubble(up.text);
+		const bubble = userBubble(up.text, true);
 		bubble.append(...up.imgs, el('div', 'msg-time', 'Queued'));
 		if (up.text) bubble.append(msgCopyButton(unwrapPastes(up.text)));
 		wrap.append(bubble);
@@ -567,6 +583,8 @@ function renderEvent(v, e) {
 		if (i >= 0) { // the queued bubble, now delivered: move it to where Claude took it in
 			const [p] = c.pending.splice(i, 1);
 			p.wrap.classList.remove('queued');
+			p.wrap.querySelectorAll('.msg-paste-fold').forEach((b) => b.remove());
+			p.wrap.querySelectorAll('.msg-paste.folded').forEach((d) => d.classList.remove('folded'));
 			if (e.img) { // the server's copy from here on, which also works after a reload
 				p.wrap.querySelector('.chat-img')?.remove();
 				p.wrap.querySelector('.msg-time').before(chatImage(v, e.img));
