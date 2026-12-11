@@ -140,6 +140,7 @@ Detach from a session in a terminal with `Ctrl-b d`. Claude keeps running and st
 </p>
 
 - **Live**: every running session with its state, sorted by what needs you: sessions waiting on an answer first, then ones with unread replies, then ones still working or running background tasks, then idle ones with nothing new; newest message first within each. A session waiting on you *(a question or permission prompt)* shows its time in red, and a bubble on its avatar counts the replies from Claude since you last opened it on that device *(up to 99+)*. Idle sessions carry no tag; one whose turn is over but still has shells, agents or monitors running in the background shows Claude's own count, like "2 shells". Zero counts are left out of the summary line.
+- **Repo icons**: a session in a git repo with a logo shows it instead of the letter avatar, in the session list, the chat header and the new session picker. tether looks in `.git/logo.*` *(never committed, so it stays on this machine)*, then `logo.*` in the repo root *(GitLab's project avatar convention)*, then `.screens/logo.*`, as png, svg, jpg or webp. The file comes from the repo, so only a regular file *(not a symlink)* of 512 KB or less whose bytes match its extension is used, raster images no larger than 2048 pixels a side, served under a policy that lets nothing in it run or load.
 - **Version**: the running version shows next to the title. tether checks GitHub for newer releases at start and every 6 hours; if there are any, an alert icon opens the newest version's number, how many versions behind you are, and the release notes.
 - **Switching sessions**: the left and right arrow keys step through the live sessions in this order, wrapping around. On a phone, swipe left or right across a chat to do the same. Arrows keep their usual job while you type and in the terminal.
 - **Usage**: two bars at the top right show the plan's 5-hour session and weekly usage, recorded by `tether limits` from your status line *(hidden until it has run, and on API keys, which have no plan limits)*.
@@ -222,3 +223,7 @@ End-to-end test in WebKit with an iPhone profile: starts a throwaway session, dr
 - [marked](https://github.com/markedjs/marked) *(MIT)*, [DOMPurify](https://github.com/cure53/DOMPurify) *(Apache-2.0 / MPL-2.0)* and [highlight.js](https://github.com/highlightjs/highlight.js) *(BSD-3-Clause)*
 - [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) *(SIL Open Font License)*
 - [Unbounded](https://github.com/googlefonts/unbounded) *(SIL Open Font License; Bold, cut down to the letters of the title)*
+
+---
+
+###### Mirrors: [SuperNETs](https://git.supernets.org/acidvegas/) • [GitHub](https://github.com/acidvegas/) • [GitLab](https://gitlab.com/acidvegas/) • [Codeberg](https://codeberg.org/acidvegas/)

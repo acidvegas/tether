@@ -95,12 +95,17 @@ function badge(node, state, base = 'state-chip', label = STATE_LABEL[state] || s
 
 const dirName = (p) => (p || '').split('/').filter(Boolean).pop() || '~';
 
-// A coloured circle with two letters, like a Signal contact; the colour is stable per key.
-function avatar(node, key, label) {
+// The URL of a folder's repo icon, given the version the server reported, or '' for none.
+const iconURL = (dir, version) => version ? `/api/icon?${new URLSearchParams({ dir, v: version })}` : '';
+
+// A coloured circle with two letters, like a Signal contact; the colour is stable per key. With
+// an icon URL, the repo's icon fills the circle instead.
+function avatar(node, key, label, icon) {
 	let h = 0;
 	for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-	node.style.background = AVATAR_COLORS[h % AVATAR_COLORS.length];
-	const letters = label.replace(/[^a-z0-9]/gi, '').slice(0, 2) || '?';
+	const bg = icon ? `center / cover no-repeat url("${icon}"), var(--surface-2)` : AVATAR_COLORS[h % AVATAR_COLORS.length];
+	if (node.dataset.bg !== bg) { node.style.background = bg; node.dataset.bg = bg; } // unchanged: don't reload the image
+	const letters = icon ? '' : label.replace(/[^a-z0-9]/gi, '').slice(0, 2) || '?';
 	if (node.firstChild?.nodeType === 3) node.firstChild.textContent = letters;
 	else node.prepend(letters);
 }
