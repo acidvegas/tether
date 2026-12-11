@@ -4,6 +4,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -436,6 +437,51 @@ func TestSameOrigin(t *testing.T) {
 	r.Header.Set("Origin", "http://100.1.2.3:8080")
 	if !sameOrigin(r) {
 		t.Error("same Origin rejected")
+	}
+}
+
+func TestSlim(t *testing.T) {
+	body := strings.Repeat("hello ", 1000)
+	h := slim(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/missing" {
+			http.Error(w, body, http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, body)
+	}))
+	get := func(path string, hdr ...string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", path, nil)
+		for i := 0; i < len(hdr); i += 2 {
+			r.Header.Set(hdr[i], hdr[i+1])
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	w := get("/api/sessions", "Accept-Encoding", "gzip, br")
+	z, err := gzip.NewReader(w.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := io.ReadAll(z); string(got) != body {
+		t.Error("gzipped body differs")
+	}
+	etag := w.Header().Get("ETag")
+	if w := get("/api/sessions", "If-None-Match", etag); w.Code != 304 || w.Body.Len() != 0 {
+		t.Errorf("unchanged: %d with %d bytes, want an empty 304", w.Code, w.Body.Len())
+	}
+	if w := get("/api/sessions", "If-None-Match", `W/"old"`); w.Code != 200 || w.Body.String() != body {
+		t.Errorf("changed, no gzip: %d, want 200 and the plain body", w.Code)
+	}
+	if w := get("/missing", "Accept-Encoding", "gzip"); w.Code != 404 || w.Header().Get("ETag") != "" {
+		t.Errorf("error: %d with ETag %q, want 404 and none", w.Code, w.Header().Get("ETag"))
+	}
+	if w := get("/api/chat"); w.Header().Get("ETag") != "" || w.Header().Get("Cache-Control") != "no-store" {
+		t.Error("chat polls should not be cached")
+	}
+	if w := get("/api/image", "Accept-Encoding", "gzip"); w.Body.String() != body || w.Header().Get("Content-Encoding") != "" {
+		t.Error("images should pass through untouched")
 	}
 }
 

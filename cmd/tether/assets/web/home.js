@@ -174,10 +174,17 @@ function renderStats() {
 	if (!view) document.title = waiting ? `(${waiting}) tether` : 'tether'; // a session sets its own title
 }
 
+let sessions = { etag: '', data: {} }; // the last session list: an unchanged one isn't sent again
+
 async function refresh() {
 	let data;
 	try {
-		data = await api('/api/sessions');
+		const res = await fetch('/api/sessions', sessions.etag ? { headers: { 'If-None-Match': sessions.etag } } : {});
+		if (res.status !== 304) {
+			if (!res.ok) throw new Error(`HTTP ${res.status}`);
+			sessions = { etag: res.headers.get('ETag'), data: await res.json() };
+		}
+		data = sessions.data;
 	} catch { connection(false); return; } // offline for a moment: the next tick retries
 	connection(true);
 	try {

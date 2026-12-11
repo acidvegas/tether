@@ -4,7 +4,10 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -118,7 +121,7 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	mux.HandleFunc("POST /api/upload", s.handleUpload)
 	mux.HandleFunc("GET /api/upload", s.handleUploadImage)
 
-	srv := &http.Server{Handler: s.guard(mux), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
+	srv := &http.Server{Handler: s.guard(slim(mux)), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 	ln, err := listenOn(listen)
 	if err != nil {
 		return err
@@ -271,7 +274,7 @@ func scanLive() ([]liveSession, map[string]bool, error) {
 	out := make([]liveSession, 0, len(list))
 	for _, l := range list {
 		st := states[l.Name]
-		ls := liveSession{Name: l.Name, State: sessionState(l, st), Cwd: l.Cwd, SessionID: st.SessionID, Created: l.Created, Activity: l.Activity, Attached: l.Attached}
+		ls := liveSession{Name: l.Name, State: sessionState(l, st), Cwd: l.Cwd, SessionID: st.SessionID, Created: l.Created, Attached: l.Attached}
 		if t, ok := transcripts.byPath(st.Transcript); ok {
 			ls.Title, ls.Prompt, ls.Updated = t.Title, t.Prompt, t.Modified
 			ls.Replies = followTranscript(st.Transcript)
@@ -1044,6 +1047,57 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 		return false
 	}
 	return true
+}
+
+// buffered holds a response back so slim can look at it whole.
+type buffered struct {
+	http.ResponseWriter
+	status int
+	body   bytes.Buffer
+}
+
+func (b *buffered) WriteHeader(status int)      { b.status = status }
+func (b *buffered) Write(p []byte) (int, error) { return b.body.Write(p) }
+
+// slim saves phones data: text is gzipped, and a browser that already has the current copy of
+// something gets an empty 304. Images are left alone: they don't compress, and have a max-age.
+func slim(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if r.Method != http.MethodGet || r.Header.Get("Range") != "" || p == "/ws" || p == "/api/image" || p == "/api/upload" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		b := &buffered{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(b, r)
+		h, body := w.Header(), b.body.Bytes()
+		h.Set("Vary", "Accept-Encoding")
+		if b.status == http.StatusOK && p == "/api/chat" {
+			h.Set("Cache-Control", "no-store") // every poll has its own URL, so a kept copy is never used
+		} else if b.status == http.StatusOK {
+			etag := fmt.Sprintf(`W/"%x"`, sha256.Sum256(body))
+			h.Set("ETag", etag)
+			if strings.Contains(r.Header.Get("If-None-Match"), etag) {
+				h.Del("Content-Type")
+				h.Del("Content-Length")
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		}
+		ct := h.Get("Content-Type")
+		text := strings.HasPrefix(ct, "text/") || strings.Contains(ct, "json") || strings.Contains(ct, "svg")
+		if text && len(body) >= 1024 && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			var z bytes.Buffer
+			gz := gzip.NewWriter(&z)
+			gz.Write(body)
+			gz.Close()
+			body = z.Bytes()
+			h.Set("Content-Encoding", "gzip")
+		}
+		h.Set("Content-Length", strconv.Itoa(len(body)))
+		w.WriteHeader(b.status)
+		w.Write(body)
+	})
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
