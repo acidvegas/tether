@@ -123,6 +123,11 @@ function renderMarkdown(target, text) {
 		pre.classList.add('has-copy');
 		pre.append(copyButton(() => code.textContent));
 	});
+	target.querySelectorAll('table').forEach((table) => {
+		const wrap = el('div', 'table-wrap');
+		table.replaceWith(wrap);
+		wrap.append(table);
+	});
 }
 
 
