@@ -71,7 +71,7 @@ function renderLive() {
 		const cls = `row ${s.state}`;
 		if (c.card.className !== cls) c.card.className = cls;
 		badge(c.badge, s.state, 'state-chip', s.background || undefined);
-		avatar(c.avatar, s.name, dirName(s.cwd));
+		avatar(c.avatar, s.name, dirName(s.cwd), iconURL(s.cwd, s.icon));
 		setText(c.title, s.title || s.prompt || dirName(s.cwd));
 		setText(c.time, ago(lastTouch(s)));
 		setText(c.sub, tilde(s.cwd));
@@ -100,7 +100,7 @@ function renderRecent() {
 		const row = el('button', 'row');
 		row.type = 'button';
 		const av = el('span', 'avatar');
-		avatar(av, t.cwd || t.id, dirName(t.cwd));
+		avatar(av, t.cwd || t.id, dirName(t.cwd), iconURL(t.cwd, t.icon));
 		const main = el('div', 'row-main');
 		const top = el('div', 'row-top');
 		top.append(el('span', 'row-name', t.title || t.prompt), el('span', 'row-time', ago(t.modified)));
@@ -209,7 +209,7 @@ function startPolling() {
 // New session sheet. Paths are relative to the root (~/dev), which is never typed or shown: recent
 // folders and a folder browser, or search over every repo when something is typed. Tapping a row
 // selects it; Start launches Claude there. Opening a folder selects it too.
-const pick = { root: '', recent: [], repos: [], at: '', entries: [], sel: null };
+const pick = { root: '', recent: [], repos: [], icons: {}, at: '', entries: [], sel: null };
 const baseName = (rel) => rel.split('/').pop() || 'home';
 const parentOf = (rel) => rel.split('/').slice(0, -1).join('/');
 
@@ -246,7 +246,10 @@ function searchRepos(q) {
 
 function pickRow(rel, sub, opens) {
 	const row = el('div', `pick-row${pick.sel === rel ? ' on' : ''}`);
-	row.append(el('span', `pick-ic${pick.repos.includes(rel) ? ' repo' : ''}`, pick.repos.includes(rel) ? '⎇' : '▤'));
+	const icon = iconURL(`${pick.root}/${rel}`, pick.icons[rel]);
+	const ic = el('span', `pick-ic${pick.repos.includes(rel) ? ' repo' : ''}`, icon ? null : pick.repos.includes(rel) ? '⎇' : '▤');
+	if (icon) ic.style.background = `center / cover no-repeat url("${icon}")`;
+	row.append(ic);
 	const nm = el('span', 'pick-nm', baseName(rel));
 	if (live.some((s) => s.cwd === `${pick.root}/${rel}`)) nm.append(el('span', 'pick-live', ' ●'));
 	const text = el('span', 'pick-text');

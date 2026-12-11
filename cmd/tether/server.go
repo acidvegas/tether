@@ -105,6 +105,7 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	})
 	mux.HandleFunc("GET /api/sessions", s.handleSessions)
 	mux.HandleFunc("GET /api/dirs", s.handleDirs)
+	mux.HandleFunc("GET /api/icon", s.handleIcon)
 	mux.HandleFunc("GET /api/ls", s.handleLs)
 	mux.HandleFunc("POST /api/new", s.handleNew)
 	mux.HandleFunc("POST /api/resume", s.handleResume)
@@ -239,6 +240,7 @@ type liveSession struct {
 	Created    time.Time `json:"created"`
 	Activity   time.Time `json:"activity"`
 	Attached   int       `json:"attached"`
+	Icon       string    `json:"icon,omitempty"` // version of the repo's icon, for /api/icon
 }
 
 func (s *server) live() ([]liveSession, map[string]bool, error) {
@@ -275,6 +277,7 @@ func scanLive() ([]liveSession, map[string]bool, error) {
 	for _, l := range list {
 		st := states[l.Name]
 		ls := liveSession{Name: l.Name, State: sessionState(l, st), Cwd: l.Cwd, SessionID: st.SessionID, Created: l.Created, Attached: l.Attached}
+		_, ls.Icon, _ = repoIcon(l.Cwd)
 		if t, ok := transcripts.byPath(st.Transcript); ok {
 			ls.Title, ls.Prompt, ls.Updated = t.Title, t.Prompt, t.Modified
 			ls.Replies = followTranscript(st.Transcript)
@@ -307,6 +310,7 @@ func (s *server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	recent := []Transcript{}
 	for _, t := range transcripts.recent(recentWindow) {
 		if !ids[t.ID] {
+			_, t.Icon, _ = repoIcon(t.Cwd)
 			recent = append(recent, t)
 		}
 	}
@@ -324,7 +328,40 @@ func (s *server) handleDirs(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, map[string]any{"root": s.newRoot, "recent": recent, "repos": findRepos(s.newRoot)})
+	repos := findRepos(s.newRoot)
+	icons := map[string]string{} // relative path -> icon version, for folders whose repo has an icon
+	for _, rel := range append(repos, recent...) {
+		if _, v, ok := repoIcon(filepath.Join(s.newRoot, rel)); ok {
+			icons[rel] = v
+		}
+	}
+	writeJSON(w, map[string]any{"root": s.newRoot, "recent": recent, "repos": repos, "icons": icons})
+}
+
+// handleIcon serves the icon of the git repo holding dir (see repoIcon). The file is checked again
+// as it is read, and served under a policy that lets nothing in it run or load, so even an SVG
+// opened on its own can't act as a page.
+func (s *server) handleIcon(w http.ResponseWriter, r *http.Request) {
+	dir := r.URL.Query().Get("dir")
+	if !filepath.IsAbs(dir) {
+		http.Error(w, "dir must be an absolute path", http.StatusBadRequest)
+		return
+	}
+	path, _, ok := repoIcon(dir)
+	if !ok {
+		http.Error(w, "no icon", http.StatusNotFound)
+		return
+	}
+	data, err := readIcon(path)
+	if err != nil {
+		http.Error(w, "no icon", http.StatusNotFound)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", iconTypes[filepath.Ext(path)])
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+	h.Set("Cache-Control", "private, max-age=86400") // the page asks with the icon's version, so a change is a new URL
+	w.Write(data)
 }
 
 // repoDepth is how deep under the root findRepos looks: ~/dev/git/<owner>/<repo> is three.

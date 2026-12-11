@@ -240,7 +240,7 @@ function viewHeader(name, state) {
 	document.title = `${$('view-name').textContent} - tether`;
 	$('view-name').title = s?.renaming ? 'Renames when Claude finishes this turn' : name;
 	$('view-name').classList.toggle('renaming', !!s?.renaming);
-	avatar($('view-avatar'), name, s ? dirName(s.cwd) : name.replace(/^claude-/, ''));
+	avatar($('view-avatar'), name, s ? dirName(s.cwd) : name.replace(/^claude-/, ''), s ? iconURL(s.cwd, s.icon) : '');
 	badge($('view-state'), state, 'view-state', (state === 'background' && s?.background) || undefined);
 }
 

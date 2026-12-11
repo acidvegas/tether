@@ -4,9 +4,12 @@
 package main
 
 import (
+	"bytes"
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -899,5 +902,98 @@ func TestPushWithoutSession(t *testing.T) {
 	cmdPush([]string{"claude-x-1", "t", "b"})
 	if click != "https://t.example/#/s/claude-x-1" {
 		t.Fatalf("click=%q", click)
+	}
+}
+
+func pngBytes(t *testing.T, w, h int) []byte {
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, w, h))); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func TestRepoIcon(t *testing.T) {
+	repo := t.TempDir()
+	sub := filepath.Join(repo, "cmd", "x")
+	os.MkdirAll(sub, 0o700)
+	os.MkdirAll(filepath.Join(repo, ".git"), 0o700)
+	os.MkdirAll(filepath.Join(repo, ".screens"), 0o700)
+	want := func(path string) {
+		t.Helper()
+		got, v, ok := repoIcon(sub)
+		if path == "" {
+			if ok {
+				t.Fatalf("repoIcon = %q, want none", got)
+			}
+			return
+		}
+		if !ok || got != path || v == "" {
+			t.Fatalf("repoIcon = %q %q %v, want %q", got, v, ok, path)
+		}
+	}
+	want("")
+	if _, _, ok := repoIcon(t.TempDir()); ok {
+		t.Fatal("icon outside a repo")
+	}
+
+	// lookup order: .git, then the repo root, then .screens
+	os.WriteFile(filepath.Join(repo, ".screens", "logo.png"), pngBytes(t, 64, 64), 0o600)
+	want(filepath.Join(repo, ".screens", "logo.png"))
+	os.WriteFile(filepath.Join(repo, "logo.svg"), []byte("<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>"), 0o600)
+	want(filepath.Join(repo, "logo.svg"))
+	os.WriteFile(filepath.Join(repo, ".git", "logo.png"), pngBytes(t, 64, 64), 0o600)
+	want(filepath.Join(repo, ".git", "logo.png"))
+	os.Remove(filepath.Join(repo, ".git", "logo.png"))
+	os.Remove(filepath.Join(repo, "logo.svg"))
+
+	// files that must not be served: a symlink, text named .png, a huge image, an oversize file
+	secret := filepath.Join(t.TempDir(), "secret")
+	os.WriteFile(secret, pngBytes(t, 8, 8), 0o600)
+	os.Symlink(secret, filepath.Join(repo, ".git", "logo.png"))
+	os.WriteFile(filepath.Join(repo, "logo.png"), []byte("<html><script>alert(1)</script></html>"), 0o600)
+	os.WriteFile(filepath.Join(repo, "logo.jpg"), pngBytes(t, 8, 8), 0o600) // a PNG named .jpg
+	os.WriteFile(filepath.Join(repo, "logo.webp"), append([]byte("RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x00\x00\x00\x00"), 0xff, 0xff, 0x00, 0xff, 0xff, 0x00), 0o600)
+	os.WriteFile(filepath.Join(repo, "logo.svg"), []byte("not an svg"), 0o600)
+	os.WriteFile(filepath.Join(repo, ".screens", "logo.svg"), append([]byte("<svg>"), make([]byte, iconMax)...), 0o600)
+	os.Remove(filepath.Join(repo, ".screens", "logo.png"))
+	os.WriteFile(filepath.Join(repo, ".screens", "logo.png"), pngBytes(t, iconMaxSide+1, 1), 0o600)
+	want("")
+
+	// a worktree's .git file leads to the main repo's git folder
+	os.Remove(filepath.Join(repo, ".git", "logo.png"))
+	os.WriteFile(filepath.Join(repo, ".git", "logo.png"), pngBytes(t, 32, 32), 0o600)
+	wtGit := filepath.Join(repo, ".git", "worktrees", "wt")
+	os.MkdirAll(wtGit, 0o700)
+	os.WriteFile(filepath.Join(wtGit, "commondir"), []byte("../..\n"), 0o600)
+	wt := t.TempDir()
+	os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+wtGit+"\n"), 0o600)
+	if got, _, ok := repoIcon(wt); !ok || got != filepath.Join(repo, ".git", "logo.png") {
+		t.Fatalf("worktree icon = %q %v", got, ok)
+	}
+
+	if w, h, ok := webpSize(append([]byte("RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x00\x00\x00\x00"), 0x3f, 0x00, 0x00, 0x1f, 0x00, 0x00)); !ok || w != 64 || h != 32 {
+		t.Fatalf("webpSize = %d %d %v", w, h, ok)
+	}
+}
+
+func TestHandleIcon(t *testing.T) {
+	repo := t.TempDir()
+	os.MkdirAll(filepath.Join(repo, ".git"), 0o700)
+	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`)
+	os.WriteFile(filepath.Join(repo, "logo.svg"), svg, 0o600)
+	s := &server{}
+	w := httptest.NewRecorder()
+	s.handleIcon(w, httptest.NewRequest("GET", "/api/icon?dir="+repo, nil))
+	h := w.Header()
+	if w.Code != 200 || h.Get("Content-Type") != "image/svg+xml" || !strings.Contains(h.Get("Content-Security-Policy"), "sandbox") || !bytes.Equal(w.Body.Bytes(), svg) {
+		t.Fatalf("icon = %d %v %q", w.Code, h, w.Body.String())
+	}
+	for _, dir := range []string{"relative/path", t.TempDir()} {
+		w := httptest.NewRecorder()
+		s.handleIcon(w, httptest.NewRequest("GET", "/api/icon?dir="+dir, nil))
+		if w.Code == 200 {
+			t.Fatalf("icon served for %q", dir)
+		}
 	}
 }

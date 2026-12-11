@@ -31,7 +31,8 @@ type Transcript struct {
 	Cwd      string    `json:"cwd"`
 	Title    string    `json:"title"`
 	Prompt   string    `json:"prompt"`
-	Modified time.Time `json:"modified"` // the last message, or the file's mtime if none has a timestamp
+	Modified time.Time `json:"modified"`       // the last message, or the file's mtime if none has a timestamp
+	Icon     string    `json:"icon,omitempty"` // version of the repo's icon, set for the session list
 	path     string
 	size     int64
 	mtime    time.Time // cache key: Claude Code rewrites transcripts without adding messages
