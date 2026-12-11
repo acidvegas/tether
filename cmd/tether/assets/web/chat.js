@@ -37,6 +37,7 @@ function contextBar(c) {
 	const mark = bar.querySelector('.ctx-mark');
 	mark.hidden = !c.compact || c.compact >= c.size;
 	mark.style.left = pct(c.compact);
+	mark.dataset.tip = `Auto-compacts at ~${fmtTokens(c.compact)}`;
 	const left = c.compact ? c.tokens / c.compact : 0;
 	bar.classList.toggle('warn', left >= 0.8 && left < 1);
 	bar.classList.toggle('over', left >= 1);
@@ -178,6 +179,16 @@ async function pollChat(v, now) {
 		const box = $('chat');
 		const nearBottom = !c.live || c.stuck !== false; // at the bottom as of your last scroll: follow new content
 		for (const e of data.events) renderEvent(v, e);
+		// nothing reaches the transcript while Claude compacts: show it from the status line until it does
+		const compacting = log.querySelector(':scope > .compacting');
+		if (data.state === 'working' && /^Compacting/.test(data.activity || '')) {
+			if (!compacting) {
+				endGroup(v);
+				const d = compactBlock('Compacting…');
+				d.classList.add('compacting', 'running');
+				log.append(d);
+			}
+		} else if (data.state !== 'working') compacting?.remove();
 		showOutbox(v); // messages still waiting to be sent, at the bottom
 		c.offset = data.offset;
 		c.state = data.state;
@@ -542,6 +553,15 @@ function unshowSent(v, p) {
 	if (i >= 0) v.chat.pending.splice(i, 1);
 }
 
+// A compaction: one folded line, tap it for the summary Claude carries on from.
+function compactBlock(label) {
+	const d = el('details', 'group compact');
+	const sum = el('summary');
+	sum.append(el('span', 'group-label', label));
+	d.append(sum, el('div', 'compact-body'));
+	return d;
+}
+
 function renderEvent(v, e) {
 	const c = v.chat;
 	const log = $('chat-log');
@@ -611,6 +631,22 @@ function renderEvent(v, e) {
 		d.append(body, stamp(e.ts), msgCopyButton(e.text));
 		log.append(d);
 		renderMarkdown(body, e.text);
+		break;
+	}
+	case 'compact': { // Claude Code compacted the conversation; its summary follows
+		endGroup(v);
+		log.querySelector(':scope > .compacting')?.remove();
+		log.append(compactBlock(e.ms ? `Compacted in ${Math.max(1, Math.round(e.ms / 1000))}s` : 'Compacted'));
+		break;
+	}
+	case 'summary': {
+		let d = log.lastElementChild;
+		if (!d?.classList.contains('compact') || d.classList.contains('compacting') || d.querySelector('.compact-body').textContent) {
+			endGroup(v);
+			d = compactBlock('Compacted');
+			log.append(d);
+		}
+		d.querySelector('.compact-body').textContent = e.text;
 		break;
 	}
 	case 'thinking': {

@@ -34,7 +34,7 @@ const (
 
 // ChatEvent is one item of the chat view, built from a session transcript.
 type ChatEvent struct {
-	K         string     `json:"k"` // user, queued, unqueued, text, thinking, tool, result, ask
+	K         string     `json:"k"` // user, queued, unqueued, text, thinking, tool, result, ask, compact, summary
 	ID        string     `json:"id,omitempty"`
 	Text      string     `json:"text,omitempty"`
 	Name      string     `json:"name,omitempty"`
@@ -123,14 +123,19 @@ func readChatFrom(path string, offset, before int64) ([]ChatEvent, int64, int64,
 func lineEvents(line []byte, at int64) []ChatEvent {
 	var l struct {
 		Type      string          `json:"type"`
+		Subtype   string          `json:"subtype"`
 		Sidechain bool            `json:"isSidechain"`
 		Meta      bool            `json:"isMeta"`
+		Summary   bool            `json:"isCompactSummary"`
 		Timestamp string          `json:"timestamp"`
 		ThinkMS   int64           `json:"thinkingDurationMs"`
 		Result    json.RawMessage `json:"toolUseResult"` // an object, or a string for an error
 		Message   struct {
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
+		Compact struct {
+			MS int64 `json:"durationMs"`
+		} `json:"compactMetadata"`
 		Attachment struct {
 			Type   string          `json:"type"`
 			Prompt json.RawMessage `json:"prompt"` // text, or text and image blocks when an image was queued
@@ -193,10 +198,30 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 		}
 		return events
 	}
+	// Compaction writes a boundary with how long it took, then the summary Claude continues from as
+	// a user message; the chat shows them as one folded "Compacted" block instead of a user bubble.
+	if l.Type == "system" && l.Subtype == "compact_boundary" {
+		return []ChatEvent{{K: "compact", MS: l.Compact.MS, TS: l.Timestamp}}
+	}
 	if l.Type != "user" && l.Type != "assistant" {
 		return nil
 	}
 	var text string
+	if l.Summary {
+		if json.Unmarshal(l.Message.Content, &text) != nil {
+			var blocks []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			}
+			json.Unmarshal(l.Message.Content, &blocks)
+			for _, b := range blocks {
+				if b.Type == "text" {
+					text += b.Text
+				}
+			}
+		}
+		return []ChatEvent{{K: "summary", Text: strings.TrimSpace(text)}}
+	}
 	if json.Unmarshal(l.Message.Content, &text) == nil {
 		if l.Type == "user" && !isNoise(text) {
 			return []ChatEvent{{K: "user", Text: strings.TrimSpace(text), TS: l.Timestamp}}
