@@ -201,10 +201,29 @@ func TestQueuedMessage(t *testing.T) {
 	}
 }
 
+func TestPastedMessage(t *testing.T) {
+	str := `{"type":"user","message":{"role":"user","content":"\n\n<pasted_content id=\"1\">\nhello\n</pasted_content>"}}`
+	blk := `{"type":"user","message":{"role":"user","content":[{"type":"text","text":"\n\n<pasted_content id=\"1\">\nhello\n</pasted_content>"}]}}`
+	want := "<pasted_content id=\"1\">\nhello\n</pasted_content>"
+	for _, l := range []string{str, blk} {
+		if ev := lineEvents([]byte(l), 0); len(ev) != 1 || ev[0].K != "user" || ev[0].Text != want {
+			t.Fatalf("pasted message %s gave %+v", l, ev)
+		}
+	}
+	task := `{"type":"user","message":{"role":"user","content":"<task-notification>x</task-notification>"}}`
+	if ev := lineEvents([]byte(task), 0); len(ev) != 0 {
+		t.Fatalf("task notification shown: %+v", ev)
+	}
+}
+
 func TestQueueOperations(t *testing.T) {
 	enq := `{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-05T15:01:55.760Z","content":"also testing interrupting you"}`
 	if ev := lineEvents([]byte(enq), 0); len(ev) != 1 || ev[0].K != "queued" || ev[0].Text != "also testing interrupting you" {
 		t.Fatalf("enqueue = %+v", ev)
+	}
+	paste := `{"type":"queue-operation","operation":"enqueue","content":"<pasted_content id=\"a4d8\">\nline 1\nline 2\n</pasted_content>"}`
+	if ev := lineEvents([]byte(paste), 0); len(ev) != 1 || ev[0].K != "queued" || ev[0].Text != "<pasted_content id=\"a4d8\">\nline 1\nline 2\n</pasted_content>" {
+		t.Fatalf("pasted enqueue = %+v", ev)
 	}
 	task := `{"type":"queue-operation","operation":"enqueue","content":"<task-notification>x</task-notification>"}`
 	rm := `{"type":"queue-operation","operation":"remove","reason":"absorbed_mid_turn","content":"hi"}`

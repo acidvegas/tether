@@ -146,7 +146,7 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 	}
 	// A message typed while Claude works is written as "enqueue" right away; the message itself only
 	// lands when Claude takes it in, which can be many seconds later. "popAll" pulled the queue back
-	// into Claude's input box. Content starting with "<" is a background task notification.
+	// into Claude's input box. Content starting with "<" other than a paste is a background task notification.
 	if l.Type == "queue-operation" {
 		var q struct {
 			Op      string `json:"operation"`
@@ -155,7 +155,7 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 		json.Unmarshal(line, &q)
 		text := strings.TrimSpace(q.Content)
 		switch {
-		case q.Op == "enqueue" && text != "" && !strings.HasPrefix(text, "<"):
+		case q.Op == "enqueue" && !isNoise(text):
 			return []ChatEvent{{K: "queued", Text: text, TS: l.Timestamp}}
 		case q.Op == "popAll":
 			return []ChatEvent{{K: "unqueued"}}

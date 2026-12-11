@@ -329,6 +329,10 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 
 .msg-user-wrap { align-self: flex-end; max-width: 85%; display: flex; flex-direction: column; align-items: flex-end; margin-top: 6px; }
 .msg-paste { margin: 2px 0; padding: 2px 0 2px 10px; border-left: 3px solid rgba(255, 255, 255, 0.45); color: rgba(255, 255, 255, 0.88); }
+.msg-paste-fold { display: block; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-style: italic; cursor: pointer; }
+.msg-paste-fold::before { content: '▾ '; }
+.msg-paste.folded .msg-paste-fold::before { content: '▸ '; }
+.msg-paste.folded .msg-paste-body { display: none; }
 .msg-user {
 	padding: 8px 12px 6px;
 	background: var(--bubble-out);
