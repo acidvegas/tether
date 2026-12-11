@@ -216,6 +216,21 @@ func TestPastedMessage(t *testing.T) {
 	}
 }
 
+func TestCompaction(t *testing.T) {
+	boundary := `{"type":"system","subtype":"compact_boundary","content":"Conversation compacted","timestamp":"2026-12-11T22:32:34.525Z","compactMetadata":{"trigger":"manual","preTokens":27280,"durationMs":9080}}`
+	if ev := lineEvents([]byte(boundary), 0); len(ev) != 1 || ev[0].K != "compact" || ev[0].MS != 9080 || ev[0].TS != "2026-12-11T22:32:34.525Z" {
+		t.Fatalf("compact boundary = %+v", ev)
+	}
+	summary := `{"type":"user","isCompactSummary":true,"isVisibleInTranscriptOnly":true,"message":{"role":"user","content":"This session is being continued from a previous conversation.\n\nSummary: x"}}`
+	if ev := lineEvents([]byte(summary), 0); len(ev) != 1 || ev[0].K != "summary" || ev[0].Text != "This session is being continued from a previous conversation.\n\nSummary: x" {
+		t.Fatalf("compact summary = %+v", ev)
+	}
+	blocks := `{"type":"user","isCompactSummary":true,"message":{"role":"user","content":[{"type":"text","text":"<system-reminder>y</system-reminder>"}]}}`
+	if ev := lineEvents([]byte(blocks), 0); len(ev) != 1 || ev[0].K != "summary" || ev[0].Text != "<system-reminder>y</system-reminder>" {
+		t.Fatalf("compact summary blocks = %+v", ev)
+	}
+}
+
 func TestQueueOperations(t *testing.T) {
 	enq := `{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-05T15:01:55.760Z","content":"also testing interrupting you"}`
 	if ev := lineEvents([]byte(enq), 0); len(ev) != 1 || ev[0].K != "queued" || ev[0].Text != "also testing interrupting you" {

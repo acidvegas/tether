@@ -397,6 +397,7 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .group[open] > summary::before { transform: rotate(45deg); }
 .group.running > summary::after { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); animation: pulse 1.2s ease-in-out infinite; }
 .group-body { padding: 0 12px 10px; display: flex; flex-direction: column; gap: 10px; }
+.compact-body { padding: 0 12px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .think-head { display: flex; gap: 6px; align-items: baseline; list-style: none; cursor: pointer; overflow: hidden; color: var(--text-2); }
 .think-head::-webkit-details-marker { display: none; }
 .think-head::before { content: ""; flex: none; align-self: center; width: 5px; height: 5px; margin: 0 4px 0 1px; border-right: 2px solid var(--text-3); border-bottom: 2px solid var(--text-3); transform: rotate(-45deg); transition: transform 0.15s; }
@@ -664,5 +665,8 @@ pre.has-copy { position: relative; padding-top: 30px; }
 	.ctx-bar.over .ctx-fill { background: var(--danger); }
 	.ctx-mark { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--text-2); border-radius: 1px; }
 	.ctx-mark[hidden] { display: none; }
+	.ctx-mark::before { content: ""; position: absolute; inset: -4px -6px; } /* easier to hover than 2px */
+	.ctx-mark::after { content: attr(data-tip); display: none; position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 10; padding: 4px 8px; border-radius: 6px; background: var(--surface-2); color: var(--text); font-size: 12px; white-space: nowrap; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4); pointer-events: none; }
+	.ctx-mark:hover::after { display: block; }
 	.ctx-label { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 }
