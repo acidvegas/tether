@@ -264,6 +264,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 
 .view-bar {
 	position: relative;
+	z-index: 10; /* above the chat, so the menu and the context bar's tip can hang over it */
 	display: flex;
 	align-items: center;
 	gap: 6px;
@@ -665,8 +666,7 @@ pre.has-copy { position: relative; padding-top: 30px; }
 	.ctx-bar.over .ctx-fill { background: var(--danger); }
 	.ctx-mark { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--text-2); border-radius: 1px; }
 	.ctx-mark[hidden] { display: none; }
-	.ctx-mark::before { content: ""; position: absolute; inset: -4px -6px; } /* easier to hover than 2px */
-	.ctx-mark::after { content: attr(data-tip); display: none; position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 10; padding: 4px 8px; border-radius: 6px; background: var(--surface-2); color: var(--text); font-size: 12px; white-space: nowrap; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4); pointer-events: none; }
-	.ctx-mark:hover::after { display: block; }
+	.ctx-bar::after { content: attr(data-tip); display: none; position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 10; padding: 4px 8px; border-radius: 6px; background: var(--surface-2); color: var(--text); font-size: 12px; white-space: nowrap; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4); pointer-events: none; }
+	.ctx-bar:hover::after { display: block; }
 	.ctx-label { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 }
