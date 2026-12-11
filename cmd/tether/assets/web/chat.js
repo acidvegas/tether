@@ -37,12 +37,11 @@ function contextBar(c) {
 	const mark = bar.querySelector('.ctx-mark');
 	mark.hidden = !c.compact || c.compact >= c.size;
 	mark.style.left = pct(c.compact);
-	mark.dataset.tip = `Auto-compacts at ~${fmtTokens(c.compact)}`;
 	const left = c.compact ? c.tokens / c.compact : 0;
 	bar.classList.toggle('warn', left >= 0.8 && left < 1);
 	bar.classList.toggle('over', left >= 1);
 	bar.querySelector('.ctx-label').textContent = `${fmtTokens(c.tokens)} / ${fmtTokens(c.size)}`;
-	bar.title = `Context: ${fmtTokens(c.tokens)} of ${fmtTokens(c.size)} tokens` + (c.compact ? `, auto-compacts at ~${fmtTokens(c.compact)}` : '');
+	bar.dataset.tip = `Context: ${fmtTokens(c.tokens)} of ${fmtTokens(c.size)} tokens` + (c.compact ? `, auto-compacts at ~${fmtTokens(c.compact)}` : '');
 }
 
 function copyButton(getText) {
