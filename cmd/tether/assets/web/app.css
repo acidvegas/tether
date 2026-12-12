@@ -26,6 +26,7 @@
 	--ok: #4cc26e;
 	--warn: #f0a33a;
 	--line-2: #3a3a3a;
+	--rule: #454545;
 	--code-bg: #161616;
 	--pre-bg: #1a1a1a;
 	--code-fg: #d6d6d6;
@@ -159,8 +160,12 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .theme-opt { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; border: 2px solid transparent; font: 500 13px/1.2 var(--ui); text-align: left; cursor: pointer; touch-action: manipulation; }
 .theme-opt.on { border-color: var(--accent-hi); }
+.theme-chat { display: flex; flex-direction: column; gap: 4px; }
+.theme-chat i { display: block; height: 10px; border-radius: 5px; }
+.theme-chat .in { width: 70%; }
+.theme-chat .out { width: 55%; align-self: flex-end; }
 .theme-dots { display: flex; gap: 4px; }
-.theme-dots i { width: 14px; height: 14px; border-radius: 50%; }
+.theme-dots i { width: 12px; height: 12px; border-radius: 50%; }
 .update-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .dialog.update-dialog { width: min(92vw, 880px); }
 .update-notes { max-height: 70dvh; overflow-y: auto; font-size: 14px; }
@@ -401,13 +406,13 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .msg-body blockquote { border-left: 3px solid var(--text-3); padding-left: 10px; color: var(--text-2); }
 .msg-body .table-wrap { overflow-x: auto; overflow-wrap: break-word; }
 .msg-body table { border-collapse: collapse; font-size: 0.92em; }
-.msg-body th, .msg-body td { border: 1px solid var(--line-2); padding: 5px 9px; text-align: left; }
+.msg-body th, .msg-body td { border: 1px solid var(--rule); padding: 5px 9px; text-align: left; }
 .msg-body th { background: rgba(255, 255, 255, 0.05); }
 @media (max-width: 899px) { /* readable columns that scroll sideways, rather than all squeezed into the bubble */
 	.msg-body table { width: max-content; }
 	.msg-body th, .msg-body td { max-width: 240px; }
 }
-.msg-body hr { border: 0; border-top: 1px solid var(--line-2); }
+.msg-body hr { border: 0; border-top: 1px solid var(--rule); }
 
 pre.has-copy { position: relative; padding-top: 30px; }
 .copy-btn { position: absolute; top: 6px; right: 6px; font: 600 11px/1 var(--ui); color: var(--text-2); background: rgba(255, 255, 255, 0.08); border: none; border-radius: 999px; padding: 5px 10px; cursor: pointer; touch-action: manipulation; }

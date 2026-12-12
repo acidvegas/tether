@@ -359,17 +359,25 @@ $('rename-btn').onclick = () => {
 	$('rename-input').select();
 };
 // Settings: the theme applies at once and is kept on this device.
+const THEME_DEFAULT_SYN = ['', '', '#a5d6a7', '#f8a87a', '#82aaff', '#c792ea']; // tether's code colours, at the ansi indexes the tiles show
 function renderThemes() {
 	const cur = themeId();
 	$('theme-grid').replaceChildren(...Object.entries(THEMES).map(([id, t]) => {
-		const ui = t.ui || ['#121212', '#1b1b1b', '#232323', '', '', '#2c6bed', '', '#e9e9e9', '', '', '', '#f25d55', '#4cc26e', '#f0a33a'];
+		// a tiny chat in the theme: Claude's bubble, yours, and code colours (keyword, string, type, number)
+		const ui = t.ui || ['#121212', '#1b1b1b', '#232323', '#2c2c2c', '#303030', '#2c6bed', '#5a8ff5', '#e9e9e9'];
+		const ansi = t.ansi || THEME_DEFAULT_SYN;
 		const b = el('button', `theme-opt${id === cur ? ' on' : ''}`);
 		b.type = 'button';
 		b.style.background = ui[0];
 		b.style.color = ui[7];
+		const chat = el('span', 'theme-chat');
+		const bin = el('i', 'in'), bout = el('i', 'out');
+		bin.style.background = ui[4];
+		bout.style.background = ui[5];
+		chat.append(bin, bout);
 		const dots = el('span', 'theme-dots');
-		for (const c of [ui[5], ui[12], ui[13], ui[11]]) { const d = el('i'); d.style.background = c; dots.append(d); }
-		b.append(dots, el('span', null, t.name));
+		for (const c of [ansi[4], ansi[2], ansi[5], ansi[3]]) { const d = el('i'); d.style.background = c; dots.append(d); }
+		b.append(chat, dots, el('span', null, t.name));
 		b.onclick = () => {
 			localStorage.setItem('tether.theme', id);
 			applyTheme(id);
