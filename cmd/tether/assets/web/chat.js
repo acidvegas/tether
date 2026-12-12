@@ -407,6 +407,12 @@ function imageLink(src) {
 		const box = $('chat');
 		if (view?.chat && view.chat.stuck !== false && box.contains(img)) box.scrollTop = box.scrollHeight;
 	}, { once: true });
+	if (src.startsWith('/api/upload')) img.addEventListener('error', () => { // uploads are removed after 7 days
+		const tile = el('div', 'chat-img-expired');
+		tile.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 16l5-5 4 4M14 13l2-2 5 5M4 4l16 16"/></svg>';
+		tile.append(el('span', null, 'expired'));
+		a.replaceWith(tile);
+	}, { once: true });
 	a.append(img);
 	a.onclick = (e) => { e.preventDefault(); openViewer(src); }; // a new window in a Home Screen app has no way back
 	return a;

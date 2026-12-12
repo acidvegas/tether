@@ -400,6 +400,17 @@ func TestUploads(t *testing.T) {
 	if len(entries) != 1 || entries[0].Name() != "claude-a-1" {
 		t.Fatalf("uploads after reap: %v", entries)
 	}
+	// a live session's uploads go after 7 days
+	stale := filepath.Join(uploadsDir(), "claude-a-1", "old.png")
+	os.WriteFile(stale, nil, 0o600)
+	week := time.Now().Add(-uploadMaxAge - time.Minute)
+	os.Chtimes(stale, week, week)
+	lastUploadPrune = time.Time{}
+	pruneUploads()
+	files, _ := os.ReadDir(filepath.Join(uploadsDir(), "claude-a-1"))
+	if len(files) != 1 || files[0].Name() != "x.png" {
+		t.Fatalf("uploads after prune: %v", files)
+	}
 }
 
 func TestLinePrompt(t *testing.T) {

@@ -420,6 +420,29 @@ func reapStates(live []Session) {
 			}
 		}
 	}
+	pruneUploads()
+}
+
+// uploadMaxAge is how long a file uploaded from the page is kept while its session runs on.
+const uploadMaxAge = 7 * 24 * time.Hour
+
+var lastUploadPrune time.Time
+
+// pruneUploads deletes uploads older than uploadMaxAge from live sessions, at most once an hour.
+func pruneUploads() {
+	if time.Since(lastUploadPrune) < time.Hour {
+		return
+	}
+	lastUploadPrune = time.Now()
+	dirs, _ := os.ReadDir(uploadsDir())
+	for _, d := range dirs {
+		files, _ := os.ReadDir(filepath.Join(uploadsDir(), d.Name()))
+		for _, f := range files {
+			if info, err := f.Info(); err == nil && time.Since(info.ModTime()) > uploadMaxAge {
+				os.Remove(filepath.Join(uploadsDir(), d.Name(), f.Name()))
+			}
+		}
+	}
 }
 
 // sessionState is the state shown for a live session.
