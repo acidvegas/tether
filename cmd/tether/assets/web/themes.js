@@ -59,11 +59,12 @@ const themeId = () => (THEMES[localStorage.getItem('tether.theme')] ? localStora
 function applyTheme(id) {
 	const t = THEMES[id] || THEMES.tether;
 	const root = document.documentElement.style;
-	for (const v of [...UI_VARS, '--accent', '--code-bg', '--code-fg', '--line-2', ...SYN_VARS.map(([v]) => v)]) root.removeProperty(v);
+	for (const v of [...UI_VARS, '--accent', '--code-bg', '--pre-bg', '--code-fg', '--line-2', ...SYN_VARS.map(([v]) => v)]) root.removeProperty(v);
 	if (t.ui) {
 		UI_VARS.forEach((v, i) => root.setProperty(v, t.ui[i]));
 		root.setProperty('--accent', t.ui[5]);
 		root.setProperty('--code-bg', t.ui[1]);
+		root.setProperty('--pre-bg', t.ui[1]);
 		root.setProperty('--code-fg', t.ui[7]);
 		root.setProperty('--line-2', t.ui[3]);
 		for (const [v, i] of SYN_VARS) root.setProperty(v, t.ansi[i]);

@@ -27,6 +27,7 @@
 	--warn: #f0a33a;
 	--line-2: #3a3a3a;
 	--code-bg: #161616;
+	--pre-bg: #1a1a1a;
 	--code-fg: #d6d6d6;
 	--syn-kw: #82aaff;
 	--syn-str: #a5d6a7;
@@ -395,7 +396,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .msg-body strong { font-weight: 650; }
 .msg-body a { color: var(--accent-hi); }
 .msg-body code { font-family: var(--mono); font-size: 0.86em; background: rgba(0, 0, 0, 0.3); padding: 1px 5px; border-radius: 5px; }
-.msg-body pre { background: #1a1a1a; border-radius: 12px; padding: 10px 12px; overflow-x: auto; }
+.msg-body pre { background: var(--pre-bg); border-radius: 12px; padding: 10px 12px; overflow-x: auto; }
 .msg-body pre code { background: none; padding: 0; font-size: 0.82em; line-height: 1.5; }
 .msg-body blockquote { border-left: 3px solid var(--text-3); padding-left: 10px; color: var(--text-2); }
 .msg-body .table-wrap { overflow-x: auto; overflow-wrap: break-word; }
