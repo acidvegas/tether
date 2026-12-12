@@ -451,8 +451,8 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .diff { margin-top: 6px; background: var(--code-bg); border-radius: 10px; padding: 6px 0; font: 400 0.95em/1.5 var(--mono); color: var(--code-fg); max-height: 60vh; overflow: auto; }
 .diff .pv-more { margin-left: 10px; }
 .dl { display: flex; padding-right: 10px; }
-.dl.add { background: rgba(76, 194, 110, 0.16); }
-.dl.del { background: rgba(242, 93, 85, 0.16); }
+.dl.add { background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.dl.del { background: color-mix(in srgb, var(--danger) 16%, transparent); }
 .dl.gap { color: var(--text-3); }
 .dn { flex: none; min-width: 3.5ch; padding: 0 6px 0 8px; text-align: right; color: var(--text-3); user-select: none; }
 .dm { flex: none; width: 2ch; color: var(--text-3); user-select: none; }

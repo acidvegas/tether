@@ -336,10 +336,15 @@ function editCard(v, e) {
 	const card = el('div', 'edit-card running');
 	const head = el('div', 'tool-head');
 	head.append(el('span', 'tool-dot', '●'), el('span', 'tool-name', e.name), e.summary ? el('span', 'tool-sum', ` · ${e.summary}`) : '');
-	const body = e.lang === 'diff' ? diffView(e.code.split('\n').map((l) => l[0] + l.slice(2))) : e.code ? previewBlock(e.code, e.lang) : el('div');
+	const body = editBody(e);
 	card.append(head, body);
 	$('chat-log').append(card);
-	v.chat.tools.set(e.id, { card, body });
+	v.chat.tools.set(e.id, { card, body, e });
+}
+
+// an edit's change: a diff for Edit and MultiEdit, the content for Write
+function editBody(e) {
+	return e.lang === 'diff' ? diffView(e.code.split('\n').map((l) => l[0] + l.slice(2)), null, e.fileLang) : e.code ? previewBlock(e.code, e.lang) : el('div');
 }
 
 // The result: Claude Code's own patch, with line numbers, replaces the diff made from the input. A
@@ -347,7 +352,7 @@ function editCard(v, e) {
 function editResult(t, e) {
 	t.card.classList.remove('running');
 	if (e.patch?.length) {
-		const d = diffView(null, e.patch);
+		const d = diffView(null, e.patch, t.e?.fileLang);
 		t.body.replaceWith(d);
 		t.body = d;
 	} else if (e.error) {
@@ -357,8 +362,9 @@ function editResult(t, e) {
 }
 
 // A diff, from lines prefixed ' ', '-' or '+' (anything else is a gap between parts), or from patch
-// hunks, which number each line. Long diffs show the first lines with a button for the rest.
-function diffView(lines, hunks) {
+// hunks, which number each line. Long diffs show the first lines with a button for the rest. Each
+// line's code is coloured in the file's language, when known.
+function diffView(lines, hunks, lang) {
 	const rows = [];
 	if (hunks) {
 		hunks.forEach((h, i) => {
@@ -377,7 +383,10 @@ function diffView(lines, hunks) {
 	const add = (from, to) => {
 		for (const [kind, num, text] of rows.slice(from, to)) {
 			const row = el('div', `dl ${kind}`);
-			row.append(el('span', 'dn', String(num)), el('span', 'dm', { del: '-', add: '+' }[kind] || ' '), el('span', 'dt', text));
+			const dt = el('span', 'dt hljs');
+			if (kind !== 'gap' && lang && hljs.getLanguage(lang)) dt.innerHTML = hljs.highlight(text, { language: lang, ignoreIllegals: true }).value;
+			else dt.textContent = text;
+			row.append(el('span', 'dn', String(num)), el('span', 'dm', { del: '-', add: '+' }[kind] || ' '), dt);
 			wrap.insertBefore(row, wrap.querySelector(':scope > .pv-more'));
 		}
 	};
@@ -896,7 +905,8 @@ function chatStatus(v, state, activity, prompt) {
 		if (prompt.title) card.append(el('div', 'ask-head', prompt.title.toUpperCase()));
 		// the tool call it asks about, whole and coloured from the transcript; the screen's copy is cut to the pane
 		const tool = [...v.chat.tools.values()].reverse().find((t) => (t.item || t.card).classList.contains('running'));
-		if (tool?.code) {
+		if (tool?.card) card.append(editBody(tool.e)); // a file edit: the change itself
+		else if (tool?.code) {
 			if (tool.lang === 'bash' && DESTRUCTIVE_RE.test(tool.code)) card.append(el('div', 'ask-danger', 'destructive'));
 			card.append(codeBlock(tool.code, tool.lang, 'ask-body'));
 		} else if (prompt.body) card.append(el('pre', 'ask-body', prompt.body));

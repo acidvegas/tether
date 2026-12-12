@@ -39,9 +39,10 @@ type ChatEvent struct {
 	Text      string     `json:"text,omitempty"`
 	Name      string     `json:"name,omitempty"`
 	Summary   string     `json:"summary,omitempty"`
-	Img       string     `json:"img,omitempty"`  // "offset:block[:part]" of an image in the transcript, for /api/image
-	Code      string     `json:"code,omitempty"` // a tool call's input: the command for Bash, JSON otherwise
-	Lang      string     `json:"lang,omitempty"` // highlight.js language of Code
+	Img       string     `json:"img,omitempty"`      // "offset:block[:part]" of an image in the transcript, for /api/image
+	Code      string     `json:"code,omitempty"`     // a tool call's input: the command for Bash, JSON otherwise
+	Lang      string     `json:"lang,omitempty"`     // highlight.js language of Code
+	FileLang  string     `json:"fileLang,omitempty"` // an edit's file language, for the code inside its diff
 	TS        string     `json:"ts,omitempty"`
 	Error     bool       `json:"error,omitempty"`
 	MS        int64      `json:"ms,omitempty"`    // how long a thinking block took, as Claude Code recorded it
@@ -261,7 +262,15 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 			events = append(events, ChatEvent{K: "ask", ID: b.ID, Questions: in.Questions})
 		case b.Type == "tool_use":
 			code, lang := toolCode(b.Name, b.Input)
-			events = append(events, ChatEvent{K: "tool", ID: b.ID, Name: b.Name, Summary: toolSummary(b.Name, b.Input), Code: code, Lang: lang})
+			ev := ChatEvent{K: "tool", ID: b.ID, Name: b.Name, Summary: toolSummary(b.Name, b.Input), Code: code, Lang: lang}
+			if lang == "diff" { // an edit: the file's language colours the code inside the diff
+				var in struct {
+					FilePath string `json:"file_path"`
+				}
+				json.Unmarshal(b.Input, &in)
+				ev.FileLang = langForPath(in.FilePath)
+			}
+			events = append(events, ev)
 		case b.Type == "tool_result":
 			ev := ChatEvent{K: "result", ID: b.ToolUseID, Text: clip(resultText(b.Content), chatResultMax), Error: b.IsError}
 			if part := firstImagePart(b.Content); part >= 0 {
