@@ -683,7 +683,7 @@ function renderEvent(v, e) {
 		follow(c, item);
 		g.tools.push(e.name);
 		g.running++;
-		c.tools.set(e.id, { item, g });
+		c.tools.set(e.id, { item, g, code: e.code, lang: e.lang });
 		groupSummary(g);
 		break;
 	}
@@ -859,6 +859,9 @@ function askCard(v, e) {
 	return card;
 }
 
+// commands that destroy data or history, tagged red on a permission card
+const DESTRUCTIVE_RE = /\brm\s+(-\w*[rf]|--recursive|--force)|\bgit\s+push\b.*\s(--force\S*|-f)\b|\bgit\s+reset\s+--hard|\bgit\s+clean\s+-\w*f|\bgit\s+branch\s+-D\b|\bdd\b.*\bof=|\bmkfs|\bwipefs\b|\bshred\b|\b(zfs|zpool)\s+destroy|\bDROP\s+(TABLE|DATABASE)\b|\bTRUNCATE\s+TABLE\b|>\s*\/dev\/(sd|nvme)/;
+
 // The page is only told when the status words change, so it counts the seconds of "Thinking… (7s)" itself.
 let activityTimer = 0;
 function showActivity(txt, activity) {
@@ -891,11 +894,13 @@ function chatStatus(v, state, activity, prompt) {
 		s.classList.add('has-prompt');
 		const card = el('div', 'ask');
 		if (prompt.title) card.append(el('div', 'ask-head', prompt.title.toUpperCase()));
-		if (prompt.body) card.append(el('pre', 'ask-body', prompt.body));
-		else {
-			const running = [...v.chat.tools.values()].map((t) => t.item || t.card).reverse().find((x) => x.classList.contains('running'));
-			if (running) card.append(running.querySelector('.tool-head').cloneNode(true));
-		}
+		// the tool call it asks about, whole and coloured from the transcript; the screen's copy is cut to the pane
+		const tool = [...v.chat.tools.values()].reverse().find((t) => (t.item || t.card).classList.contains('running'));
+		if (tool?.code) {
+			if (tool.lang === 'bash' && DESTRUCTIVE_RE.test(tool.code)) card.append(el('div', 'ask-danger', 'destructive'));
+			card.append(codeBlock(tool.code, tool.lang, 'ask-body'));
+		} else if (prompt.body) card.append(el('pre', 'ask-body', prompt.body));
+		else if (tool) card.append((tool.item || tool.card).querySelector('.tool-head').cloneNode(true));
 		card.append(el('div', 'ask-text', prompt.question));
 		const opts = el('div', 'ask-opts');
 		const err = el('div', 'ask-err');
