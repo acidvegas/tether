@@ -269,12 +269,18 @@ func TestParseLimits(t *testing.T) {
 }
 
 func TestParseContext(t *testing.T) {
-	got := parseContext([]byte(`{"context_window":{"total_input_tokens":100000,"context_window_size":1000000,"used_percentage":25}}`))
-	if got == nil || *got != (Context{100000, 1000000, 400000}) {
-		t.Fatalf("parseContext = %v", got)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "")
+	got := parseContext([]byte(`{"context_window":{"total_input_tokens":100000,"context_window_size":200000,"used_percentage":56}}`))
+	if got == nil || *got != (Context{100000, 200000, 171000}) {
+		t.Fatalf("defaults = %v", got)
 	}
-	if got := parseContext([]byte(`{"context_window":{"total_input_tokens":0,"context_window_size":200000,"used_percentage":null}}`)); got == nil || *got != (Context{0, 200000, 0}) {
-		t.Fatalf("before the first reply = %v", got)
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o700)
+	os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte(`{"autoCompactWindow":500000}`), 0o600)
+	t.Setenv("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "75")
+	if got := parseContext([]byte(`{"context_window":{"total_input_tokens":33785,"context_window_size":1000000,"used_percentage":7}}`)); got == nil || *got != (Context{33785, 1000000, 360000}) {
+		t.Fatalf("window and override = %v", got)
 	}
 	if parseContext([]byte(`{"model":{}}`)) != nil || parseContext([]byte("garbage")) != nil {
 		t.Fatal("no context window should give nil")
