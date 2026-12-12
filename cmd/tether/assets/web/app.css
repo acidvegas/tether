@@ -490,6 +490,8 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .ask-foot .btn:not(.ghost), .ask-panel > .btn { background: var(--accent); color: #fff; }
 .ask-err { color: var(--danger); font-size: 0.88em; margin-top: 8px; }
 .ask-err:empty { display: none; }
+.ask-explain { color: var(--text-2); font-size: 0.92em; line-height: 1.45; margin: -4px 0 10px; padding: 8px 12px; border-left: 3px solid var(--accent); background: var(--surface-2); border-radius: 0 10px 10px 0; white-space: pre-wrap; }
+.ask-explain.err { color: var(--danger); border-left-color: var(--danger); }
 .ask-answer { color: var(--text-2); font-size: 0.9em; margin-top: 6px; white-space: pre-wrap; }
 .ask-review { margin-bottom: 12px; }
 .ask-review .ask-text { margin-bottom: 2px; }

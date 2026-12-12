@@ -905,7 +905,7 @@ function chatStatus(v, state, activity, prompt) {
 		const card = el('div', 'ask');
 		if (prompt.title) card.append(el('div', 'ask-head', prompt.title.toUpperCase()));
 		// the tool call it asks about, whole and coloured from the transcript; the screen's copy is cut to the pane
-		const tool = [...v.chat.tools.values()].reverse().find((t) => (t.item || t.card).classList.contains('running'));
+		const [toolId, tool] = [...v.chat.tools].reverse().find(([, t]) => (t.item || t.card).classList.contains('running')) || [];
 		if (tool?.card) card.append(editBody(tool.e)); // a file edit: the change itself
 		else if (tool?.code) {
 			if (tool.lang === 'bash' && DESTRUCTIVE_RE.test(tool.code)) card.append(el('div', 'ask-danger', 'destructive'));
@@ -913,6 +913,9 @@ function chatStatus(v, state, activity, prompt) {
 		} else if (prompt.body) card.append(el('pre', 'ask-body', prompt.body));
 		else if (tool) card.append((tool.item || tool.card).querySelector('.tool-head').cloneNode(true));
 		card.append(el('div', 'ask-text', prompt.question));
+		const why = el('div', 'ask-explain');
+		why.hidden = true;
+		card.append(why);
 		const opts = el('div', 'ask-opts');
 		const err = el('div', 'ask-err');
 		prompt.options.forEach((o) => {
@@ -934,6 +937,24 @@ function chatStatus(v, state, activity, prompt) {
 		const term = el('button', 'btn', 'Open terminal');
 		term.onclick = () => setMode(v, 'term');
 		const foot = el('div', 'ask-foot');
+		if (toolId) { // Claude Haiku explains the call in a sentence or two
+			const ex = el('button', 'btn ghost', 'What does this do?');
+			ex.onclick = async () => {
+				ex.disabled = true;
+				why.hidden = false;
+				why.classList.remove('err');
+				why.textContent = 'Asking Haiku…';
+				try {
+					why.textContent = (await api('/api/explain', { name: v.name, id: toolId })).text;
+					ex.remove();
+				} catch (x) {
+					why.classList.add('err');
+					why.textContent = x.message;
+					ex.disabled = false;
+				}
+			};
+			foot.append(ex);
+		}
 		foot.append(term);
 		card.append(opts, err, foot);
 		s.append(card);

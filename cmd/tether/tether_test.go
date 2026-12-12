@@ -1149,3 +1149,16 @@ func TestPINLock(t *testing.T) {
 		t.Fatal("pin --clear left a PIN")
 	}
 }
+
+func TestToolCall(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	os.WriteFile(path, []byte(`{"type":"user","message":{"content":"mentions \"toolu_2\" in text"}}`+"\n"+
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"/a"}},{"type":"tool_use","id":"toolu_2","name":"Bash","input":{"command":"ls"}}]}}`), 0o600)
+	name, in, err := toolCall(path, "toolu_2")
+	if err != nil || name != "Bash" || string(in) != `{"command":"ls"}` {
+		t.Fatalf("got %q %s %v", name, in, err)
+	}
+	if _, _, err := toolCall(path, "toolu_9"); err == nil {
+		t.Fatal("missing id found")
+	}
+}

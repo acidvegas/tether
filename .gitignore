@@ -1,3 +1,4 @@
 /tether
 /.venv/
 __pycache__/
+/cmd/tether/tether
