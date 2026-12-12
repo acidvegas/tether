@@ -8,6 +8,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#121212">
+<script src="/themes.js"></script>
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="tether">
@@ -34,6 +35,9 @@
 			<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/></svg>
 		</button>
 		<div id="limits" class="limits" hidden></div>
+		<button id="settings-btn" class="settings-btn" type="button" aria-label="Settings" title="Settings">
+			<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+		</button>
 	</header>
 	<p class="stats" id="stats" aria-live="polite"></p>
 
@@ -137,6 +141,17 @@
 		<div class="dialog-actions">
 			<button type="button" class="btn ghost" id="new-cancel">Cancel</button>
 			<button type="submit" class="btn primary" id="new-start" disabled>Start</button>
+		</div>
+	</form>
+</dialog>
+
+<dialog id="settings-dialog" class="dialog settings-dialog">
+	<form method="dialog">
+		<p class="dialog-title">Settings</p>
+		<p class="settings-sec">Theme</p>
+		<div id="theme-grid" class="theme-grid"></div>
+		<div class="dialog-actions">
+			<button value="close" class="btn ghost">Done</button>
 		</div>
 	</form>
 </dialog>

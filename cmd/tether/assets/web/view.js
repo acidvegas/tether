@@ -50,7 +50,7 @@ async function openView(name) {
 		cursorStyle: 'block',
 		allowProposedApi: true,
 		scrollback: 2000,
-		theme: THEME,
+		theme: termTheme(),
 		macOptionIsMeta: true,
 		rightClickSelectsWord: true,
 		drawBoldTextInBrightColors: false,
