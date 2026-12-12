@@ -702,7 +702,7 @@ func TestParsePrompt(t *testing.T) {
 	}
 	p, ok := parsePrompt(pane)
 	if !ok || p.Title != "Bash command" || p.Question != "Do you want to proceed?" || len(p.Options) != 2 || p.Options[1].Label != "No" ||
-		p.Body != "Push the repo\n│ git push\nRule Bash(git push:*) from user settings says to ask." {
+		p.Body != "Push the repo\n│ git push\nRule Bash(git push:*) from user settings says to ask." || !p.cancel {
 		t.Fatalf("parsePrompt = %+v %v", p, ok)
 	}
 	// a narrow pane wraps a long option onto the next line
@@ -716,6 +716,9 @@ func TestParsePrompt(t *testing.T) {
 	})
 	if !ok || len(p.Options) != 3 || p.Options[1].Label != "Yes, and don't ask again for git * commands in /home/user/dev/project" || p.Options[2].Label != "No" {
 		t.Fatalf("wrapped option = %+v %v", p, ok)
+	}
+	if p, ok := parsePrompt([]string{"Steps:", "1. build", "2. test", "", "✻ Working…"}); !ok || p.cancel {
+		t.Fatalf("a numbered list in a reply = %+v %v, want parsed without the cancel hint", p, ok)
 	}
 	if _, ok := parsePrompt([]string{"❯ ", "some text", "  2. not a menu start"}); ok {
 		t.Fatal("parsed a menu that doesn't start at 1")

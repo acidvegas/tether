@@ -780,6 +780,7 @@ type Prompt struct {
 	Body     string         `json:"body,omitempty"` // what it asks about, like the command, between the title and the question
 	Options  []PromptOption `json:"options"`
 	trust    bool           // the folder trust screen
+	cancel   bool           // the line under the options is Claude Code's "Esc to cancel" hint
 }
 
 type PromptOption struct {
@@ -930,6 +931,12 @@ func parsePrompt(lines []string) (Prompt, bool) {
 	}
 	if len(p.Options) < 2 || p.Question == "" {
 		return Prompt{}, false
+	}
+	for _, l := range lines[end+1:] {
+		if t := strings.TrimSpace(l); t != "" {
+			p.cancel = strings.Contains(strings.ToLower(t), "esc to cancel")
+			break
+		}
 	}
 	return p, true
 }
