@@ -160,6 +160,10 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .theme-opt { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; border: 2px solid transparent; font: 500 13px/1.2 var(--ui); text-align: left; cursor: pointer; touch-action: manipulation; }
 .theme-opt.on { border-color: var(--accent-hi); }
+.pin-form { display: flex; flex-direction: column; gap: 8px; }
+.pin-form input[hidden], .pin-actions button[hidden] { display: none; }
+.pin-err { min-height: 1.2em; margin: 0; font-size: 13px; color: var(--danger); }
+.pin-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .theme-chat { display: flex; flex-direction: column; gap: 4px; }
 .theme-chat i { display: block; height: 10px; border-radius: 5px; }
 .theme-chat .in { width: 70%; }

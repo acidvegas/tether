@@ -63,6 +63,8 @@ type server struct {
 	liveAt   time.Time
 	liveList []liveSession
 	liveIDs  map[string]bool
+
+	pin pinLock // the optional PIN lock, see auth.go
 }
 
 func serve(listen string, skipPermissions bool, newRoot string) error {
@@ -113,6 +115,9 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	mux.HandleFunc("GET /ws", s.handleWS)
 	mux.HandleFunc("GET /api/events", s.handleEvents)
 	mux.HandleFunc("GET /api/search", s.handleSearch)
+	mux.HandleFunc("POST /api/login", s.handleLogin)
+	mux.HandleFunc("GET /api/pin", s.handlePINState)
+	mux.HandleFunc("POST /api/pin", s.handlePIN)
 	mux.HandleFunc("GET /api/chat", s.handleChat)
 	mux.HandleFunc("POST /api/send", s.handleSend)
 	mux.HandleFunc("POST /api/online", s.handleOnline)
@@ -124,7 +129,7 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	mux.HandleFunc("POST /api/upload", s.handleUpload)
 	mux.HandleFunc("GET /api/upload", s.handleUploadImage)
 
-	srv := &http.Server{Handler: s.guard(slim(mux)), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
+	srv := &http.Server{Handler: s.guard(s.auth(slim(mux))), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 	ln, err := listenOn(listen)
 	if err != nil {
 		return err

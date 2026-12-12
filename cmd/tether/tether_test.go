@@ -1084,3 +1084,68 @@ func TestSearchTranscripts(t *testing.T) {
 		t.Fatalf("snippet = %q", s)
 	}
 }
+
+func TestPINLock(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &server{}
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("app")) })
+	h := s.auth(ok)
+	get := func(path string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", path, nil)
+		for _, c := range cookies {
+			r.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := get("/api/sessions"); w.Code != 200 {
+		t.Fatalf("no PIN set: %d", w.Code)
+	}
+	if err := savePIN("123456"); err != nil {
+		t.Fatal(err)
+	}
+	if w := get("/api/sessions"); w.Code != http.StatusUnauthorized {
+		t.Fatalf("API without a cookie: %d", w.Code)
+	}
+	if w := get("/"); w.Code != 200 || !strings.Contains(w.Body.String(), "tether is locked") {
+		t.Fatalf("page without a cookie: %d", w.Code)
+	}
+	if w := get("/login.js"); w.Body.String() != "app" {
+		t.Fatal("the sign-in page's script must load without a cookie")
+	}
+	// a signed cookie gets in; a forged or old one doesn't
+	p := s.pin.current()
+	good := &http.Cookie{Name: authCookie, Value: cookieValue(p.Key, time.Now())}
+	if w := get("/api/sessions", good); w.Body.String() != "app" {
+		t.Fatalf("valid cookie: %d", w.Code)
+	}
+	if w := get("/api/sessions", &http.Cookie{Name: authCookie, Value: cookieValue([]byte("other key"), time.Now())}); w.Code != http.StatusUnauthorized {
+		t.Fatal("cookie signed with another key got in")
+	}
+	if w := get("/api/sessions", &http.Cookie{Name: authCookie, Value: cookieValue(p.Key, time.Now().Add(-authLife-time.Hour))}); w.Code != http.StatusUnauthorized {
+		t.Fatal("expired cookie got in")
+	}
+	// signing everyone out invalidates the old cookie
+	newKey(p)
+	if w := get("/api/sessions", good); w.Code != http.StatusUnauthorized {
+		t.Fatal("cookie still works after signing everyone out")
+	}
+	// five wrong PINs lock sign-in, even for the right one
+	p = s.pin.current()
+	for range pinTries {
+		if s.pin.check(p, "000000") == nil {
+			t.Fatal("wrong PIN accepted")
+		}
+	}
+	if err := s.pin.check(p, "123456"); err == nil || !strings.Contains(err.Error(), "too many") {
+		t.Fatalf("after %d wrong PINs: %v", pinTries, err)
+	}
+	s.pin.locked = time.Time{}
+	if err := s.pin.check(p, "123456"); err != nil {
+		t.Fatalf("right PIN after the lockout: %v", err)
+	}
+	if err := cmdPin([]string{"--clear"}); err != nil || s.pin.current() != nil {
+		t.Fatal("pin --clear left a PIN")
+	}
+}

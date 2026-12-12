@@ -27,6 +27,7 @@ const usage = `usage: tether <command> [args]
                            serve the web UI
   hook                     record session state (called by Claude Code hooks)
   limits                   record plan and context usage from the status line JSON on stdin
+  pin --clear              remove the web UI's PIN lock
 `
 
 func main() {
@@ -55,6 +56,8 @@ func main() {
 		cmdRename(os.Args[2:])
 	case "limits":
 		cmdLimits()
+	case "pin":
+		err = cmdPin(os.Args[2:])
 	case "-h", "--help", "help":
 		fmt.Print(usage)
 	default:

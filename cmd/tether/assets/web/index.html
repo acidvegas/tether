@@ -155,6 +155,18 @@
 		<p class="dialog-title">Settings</p>
 		<p class="settings-sec">Theme</p>
 		<div id="theme-grid" class="theme-grid"></div>
+		<p class="settings-sec">PIN lock</p>
+		<p id="pin-state" class="dialog-sub"></p>
+		<div id="pin-form" class="pin-form">
+			<input id="pin-current" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="12" placeholder="Current PIN" autocomplete="current-password">
+			<input id="pin-new" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="12" placeholder="New PIN (4-12 digits)" autocomplete="new-password">
+			<p id="pin-err" class="pin-err" role="alert"></p>
+			<div class="pin-actions">
+				<button type="button" class="btn primary" id="pin-save">Set PIN</button>
+				<button type="button" class="btn ghost" id="pin-off">Turn off</button>
+				<button type="button" class="btn ghost" id="pin-out">Sign out other devices</button>
+			</div>
+		</div>
 		<div class="dialog-actions">
 			<button value="close" class="btn ghost">Done</button>
 		</div>

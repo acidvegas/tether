@@ -1,0 +1,294 @@
+// tether - Developed by acidvegas in Go (https://github.com/acidvegas)
+// cmd/tether/auth.go
+
+package main
+
+import (
+	"crypto/hmac"
+	"crypto/pbkdf2"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	_ "embed"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The optional PIN lock. Off until a PIN is set in Settings; then every page, API call and socket
+// needs a sign-in cookie, which lasts 30 days from the last use on that device. Five wrong PINs
+// lock sign-in for 15 minutes. `tether pin --clear` on the machine removes the PIN.
+const (
+	pinIter      = 600_000
+	authCookie   = "tether_auth"
+	authLife     = 30 * 24 * time.Hour
+	authRenew    = 24 * time.Hour // a cookie older than this is renewed on use
+	pinTries     = 5
+	pinLockout   = 15 * time.Minute
+	pinMinDigits = 4
+	pinMaxDigits = 12
+)
+
+var pinRe = regexp.MustCompile(fmt.Sprintf(`^[0-9]{%d,%d}$`, pinMinDigits, pinMaxDigits))
+
+func pinPath() string { return filepath.Join(stateDir(), "pin") }
+
+// pinFile is the PIN's salted hash and the key that signs sign-in cookies. A new key signs every
+// device out.
+type pinFile struct {
+	Salt []byte `json:"salt"`
+	Hash []byte `json:"hash"`
+	Iter int    `json:"iter"`
+	Key  []byte `json:"key"`
+}
+
+// pinLock is the PIN file as last read, reloaded when it is replaced on disk, and the wrong-PIN count.
+type pinLock struct {
+	mu     sync.Mutex
+	info   os.FileInfo // the file pin was read from; every save writes a new file (see writeAtomic)
+	pin    *pinFile
+	fails  int
+	locked time.Time
+}
+
+// current returns the PIN file, or nil when no PIN is set.
+func (l *pinLock) current() *pinFile {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	info, err := os.Stat(pinPath())
+	if err != nil {
+		l.pin, l.info = nil, nil
+		return nil
+	}
+	if l.pin != nil && os.SameFile(info, l.info) {
+		return l.pin
+	}
+	data, err := os.ReadFile(pinPath())
+	var p pinFile
+	if err != nil || json.Unmarshal(data, &p) != nil || len(p.Hash) == 0 || len(p.Key) == 0 {
+		l.pin = nil
+		return nil
+	}
+	l.pin, l.info = &p, info
+	return l.pin
+}
+
+// check compares pin to the stored hash, counting wrong tries toward the lockout.
+func (l *pinLock) check(p *pinFile, pin string) error {
+	l.mu.Lock()
+	if time.Now().Before(l.locked) {
+		wait := time.Until(l.locked).Round(time.Minute)
+		l.mu.Unlock()
+		return fmt.Errorf("too many wrong PINs: try again in %v", max(wait, time.Minute))
+	}
+	l.mu.Unlock()
+	h, err := pbkdf2.Key(sha256.New, pin, p.Salt, p.Iter, len(p.Hash))
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err != nil || subtle.ConstantTimeCompare(h, p.Hash) != 1 {
+		if l.fails++; l.fails >= pinTries {
+			l.fails, l.locked = 0, time.Now().Add(pinLockout)
+		}
+		return errors.New("wrong PIN")
+	}
+	l.fails = 0
+	return nil
+}
+
+// savePIN stores a new PIN with a new signing key, or removes the PIN when pin is "".
+func savePIN(pin string) error {
+	if pin == "" {
+		if err := os.Remove(pinPath()); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	p := pinFile{Salt: make([]byte, 16), Iter: pinIter, Key: make([]byte, 32)}
+	rand.Read(p.Salt)
+	rand.Read(p.Key)
+	var err error
+	if p.Hash, err = pbkdf2.Key(sha256.New, pin, p.Salt, p.Iter, 32); err != nil {
+		return err
+	}
+	data, _ := json.Marshal(p)
+	os.MkdirAll(stateDir(), 0o700)
+	writeAtomic(pinPath(), data)
+	if _, err := os.Stat(pinPath()); err != nil {
+		return errors.New("could not save the PIN")
+	}
+	return nil
+}
+
+// newKey replaces the cookie signing key, which signs every device out.
+func newKey(p *pinFile) {
+	q := *p
+	q.Key = make([]byte, 32)
+	rand.Read(q.Key)
+	data, _ := json.Marshal(q)
+	writeAtomic(pinPath(), data)
+}
+
+// cookieValue is the cookie's issue time and its signature.
+func cookieValue(key []byte, issued time.Time) string {
+	b := binary.BigEndian.AppendUint64(nil, uint64(issued.Unix()))
+	m := hmac.New(sha256.New, key)
+	m.Write(b)
+	return base64.RawURLEncoding.EncodeToString(b) + "." + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+// cookieIssued returns when a valid, unexpired cookie was issued.
+func cookieIssued(key []byte, v string) (time.Time, bool) {
+	ts, sig, ok := strings.Cut(v, ".")
+	b, err1 := base64.RawURLEncoding.DecodeString(ts)
+	s, err2 := base64.RawURLEncoding.DecodeString(sig)
+	if !ok || err1 != nil || err2 != nil || len(b) != 8 {
+		return time.Time{}, false
+	}
+	m := hmac.New(sha256.New, key)
+	m.Write(b)
+	if !hmac.Equal(s, m.Sum(nil)) {
+		return time.Time{}, false
+	}
+	issued := time.Unix(int64(binary.BigEndian.Uint64(b)), 0)
+	return issued, time.Since(issued) < authLife && time.Until(issued) < time.Minute
+}
+
+func setAuthCookie(w http.ResponseWriter, r *http.Request, key []byte) {
+	http.SetCookie(w, &http.Cookie{
+		Name: authCookie, Value: cookieValue(key, time.Now()), Path: "/", MaxAge: int(authLife.Seconds()),
+		HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" || strings.HasPrefix(r.Header.Get("Origin"), "https://"),
+	})
+}
+
+// signedIn reports whether the request carries a valid cookie for p.
+func signedIn(r *http.Request, p *pinFile) (time.Time, bool) {
+	c, err := r.Cookie(authCookie)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return cookieIssued(p.Key, c.Value)
+}
+
+// openPaths are served without signing in: the sign-in page's own files.
+func openPath(p string) bool {
+	return p == "/login.js" || p == "/api/login" || p == "/offline.html" || p == "/sw.js" || p == "/manifest.webmanifest" ||
+		strings.HasPrefix(p, "/fonts/") || strings.HasPrefix(p, "/icons/")
+}
+
+//go:embed assets/login.html
+var loginHTML string
+
+var loginTmpl = template.Must(template.New("login").Parse(loginHTML))
+
+// auth asks for the PIN when one is set: API calls and sockets get 401, pages the sign-in page.
+func (s *server) auth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := s.pin.current()
+		if p == nil || openPath(r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		issued, ok := signedIn(r, p)
+		if !ok {
+			if isAPI(r) {
+				httpError(w, errors.New("sign in"), http.StatusUnauthorized)
+				return
+			}
+			css, _ := webFS.ReadFile("assets/web/error.css")
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			loginTmpl.Execute(w, struct{ CSS template.CSS }{template.CSS(css)})
+			return
+		}
+		if time.Since(issued) > authRenew { // in use: another 30 days from now
+			setAuthCookie(w, r, p.Key)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PIN string `json:"pin"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	p := s.pin.current()
+	if p == nil {
+		writeJSON(w, map[string]bool{"ok": true})
+		return
+	}
+	if err := s.pin.check(p, req.PIN); err != nil {
+		httpError(w, err, http.StatusUnauthorized)
+		return
+	}
+	setAuthCookie(w, r, p.Key)
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *server) handlePINState(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]bool{"on": s.pin.current() != nil})
+}
+
+// handlePIN sets, changes or removes the PIN (new ""), or signs every other device out (out).
+// With a PIN set, the current one is needed for any of it.
+func (s *server) handlePIN(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Current string `json:"current"`
+		New     string `json:"new"`
+		Out     bool   `json:"out"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	p := s.pin.current()
+	if p != nil {
+		if err := s.pin.check(p, req.Current); err != nil {
+			httpError(w, err, http.StatusForbidden)
+			return
+		}
+	}
+	switch {
+	case req.Out && p != nil:
+		newKey(p)
+	case req.Out:
+		httpError(w, errors.New("no PIN is set"), http.StatusBadRequest)
+		return
+	case req.New != "" && !pinRe.MatchString(req.New):
+		httpError(w, fmt.Errorf("the PIN must be %d to %d digits", pinMinDigits, pinMaxDigits), http.StatusBadRequest)
+		return
+	default:
+		if err := savePIN(req.New); err != nil {
+			httpError(w, err, http.StatusInternalServerError)
+			return
+		}
+	}
+	if q := s.pin.current(); q != nil { // keep this device signed in under the new key
+		setAuthCookie(w, r, q.Key)
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// cmdPin handles `tether pin --clear`, which removes the PIN.
+func cmdPin(args []string) error {
+	if len(args) != 1 || args[0] != "--clear" {
+		return errors.New("usage: tether pin --clear")
+	}
+	if err := savePIN(""); err != nil {
+		return err
+	}
+	fmt.Println("PIN removed: the web UI no longer asks for one")
+	return nil
+}
