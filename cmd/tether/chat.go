@@ -554,6 +554,87 @@ func clip(s string, n int) string {
 	return s
 }
 
+// Usage is the tokens a session's transcript has used so far, summed over Claude's replies.
+type Usage struct {
+	In         int64 `json:"in"`         // input not from the cache
+	CacheRead  int64 `json:"cacheRead"`  // input read from the prompt cache
+	CacheWrite int64 `json:"cacheWrite"` // input written to the prompt cache
+	Out        int64 `json:"out"`
+}
+
+// usageCache keeps each transcript's running total and how far it has been read, so each poll
+// only reads what was appended since.
+var usageCache = struct {
+	sync.Mutex
+	m map[string]*usageState
+}{m: map[string]*usageState{}}
+
+type usageState struct {
+	offset int64
+	total  Usage
+	lastID string // a reply is written as one line per content block, each with the same usage
+	last   Usage
+}
+
+// sessionUsage returns the transcript's token use, counting each reply once.
+func sessionUsage(path string) Usage {
+	usageCache.Lock()
+	defer usageCache.Unlock()
+	st := usageCache.m[path]
+	if st == nil {
+		st = &usageState{}
+		usageCache.m[path] = st
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return st.total
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || info.Size() < st.offset { // rewritten: start over
+		*st = usageState{}
+	}
+	f.Seek(st.offset, io.SeekStart)
+	r := bufio.NewReaderSize(f, 1<<16)
+	for {
+		line, err := r.ReadBytes('\n')
+		if err != nil { // a partial last line is read again next time
+			break
+		}
+		st.offset += int64(len(line))
+		if !bytes.Contains(line, []byte(`"usage"`)) {
+			continue
+		}
+		var l struct {
+			Message struct {
+				ID    string `json:"id"`
+				Usage struct {
+					In         int64 `json:"input_tokens"`
+					CacheRead  int64 `json:"cache_read_input_tokens"`
+					CacheWrite int64 `json:"cache_creation_input_tokens"`
+					Out        int64 `json:"output_tokens"`
+				} `json:"usage"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &l) != nil || l.Message.ID == "" {
+			continue
+		}
+		u := Usage(l.Message.Usage)
+		if l.Message.ID != st.lastID {
+			st.total.In += u.In
+			st.total.CacheRead += u.CacheRead
+			st.total.CacheWrite += u.CacheWrite
+			st.total.Out += u.Out
+		} else { // the same reply again: replace what it counted with its latest figures
+			st.total.In += u.In - st.last.In
+			st.total.CacheRead += u.CacheRead - st.last.CacheRead
+			st.total.CacheWrite += u.CacheWrite - st.last.CacheWrite
+			st.total.Out += u.Out - st.last.Out
+		}
+		st.lastID, st.last = l.Message.ID, u
+	}
+	return st.total
+}
+
 // askCache holds pendingAsk's answer per transcript until the file changes: a waiting session is
 // polled every 2s, and reading a long transcript each time is most of that request's work.
 var askCache = struct {

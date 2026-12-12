@@ -1036,3 +1036,21 @@ func TestHandleIcon(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionUsage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	reply := func(id string, in, out int64) string {
+		return fmt.Sprintf(`{"type":"assistant","message":{"id":%q,"usage":{"input_tokens":%d,"cache_read_input_tokens":100,"cache_creation_input_tokens":10,"output_tokens":%d}}}`+"\n", id, in, out)
+	}
+	// one reply written as two lines counts once; a partial line waits for the rest
+	os.WriteFile(path, []byte(reply("a", 5, 1)+reply("a", 5, 7)+`{"type":"user"}`+"\n"+reply("b", 3, 2)+`{"type":"assi`), 0o600)
+	if u := sessionUsage(path); u != (Usage{In: 8, CacheRead: 200, CacheWrite: 20, Out: 9}) {
+		t.Fatalf("usage = %+v", u)
+	}
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(`stant","message":{"id":"c","usage":{"input_tokens":1,"output_tokens":1}}}` + "\n")
+	f.Close()
+	if u := sessionUsage(path); u != (Usage{In: 9, CacheRead: 200, CacheWrite: 20, Out: 10}) {
+		t.Fatalf("usage after append = %+v", u)
+	}
+}

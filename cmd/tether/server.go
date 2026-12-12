@@ -584,6 +584,7 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	if c := sessionContext(l.Name); c != nil {
 		resp["context"] = c
 	}
+	resp["usage"] = sessionUsage(path)
 	switch l.State {
 	case "working":
 		// a permission menu shows before Claude Code's "waiting" notification, which lags ~6s: show it now

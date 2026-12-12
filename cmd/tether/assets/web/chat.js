@@ -28,7 +28,7 @@ function copyText(text) {
 // Context bar, top center of the chat on desktop: tokens in the context window out of the model's
 // window, with a mark where Claude Code auto-compacts. Turns amber near the mark and red past it.
 const fmtTokens = (n) => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1e3)}K`;
-function contextBar(c) {
+function contextBar(c, u) {
 	const bar = $('ctx-bar');
 	bar.hidden = !c;
 	if (!c) return;
@@ -41,7 +41,8 @@ function contextBar(c) {
 	bar.classList.toggle('warn', left >= 0.8 && left < 1);
 	bar.classList.toggle('over', left >= 1);
 	bar.querySelector('.ctx-label').textContent = `${fmtTokens(c.tokens)} / ${fmtTokens(c.size)}`;
-	bar.dataset.tip = `Context: ${fmtTokens(c.tokens)} of ${fmtTokens(c.size)} tokens` + (c.compact ? `, auto-compacts at ~${fmtTokens(c.compact)}` : '');
+	bar.dataset.tip = `Context: ${fmtTokens(c.tokens)} of ${fmtTokens(c.size)} tokens` + (c.compact ? `, auto-compacts at ~${fmtTokens(c.compact)}` : '') +
+		(u ? `\nSession: ${fmtTokens(u.in + u.cacheRead + u.cacheWrite)} in (${fmtTokens(u.cacheRead)} from cache), ${fmtTokens(u.out)} out` : '');
 }
 
 function copyButton(getText) {
@@ -202,7 +203,7 @@ async function pollChat(v, now) {
 		const s = live.find((x) => x.name === v.name);
 		if (s && data.title) s.title = data.title; // a /rename shows without waiting for the session list
 		viewHeader(v.name, data.state);
-		contextBar(data.context);
+		contextBar(data.context, data.usage);
 		if (nearBottom) box.scrollTop = box.scrollHeight;
 		else if (data.events.length) $('jump').classList.add('new');
 		if (!c.live && box.scrollTop < 400) await loadOlder(v); // first load too short to scroll: fill the screen from further back
