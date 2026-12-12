@@ -1054,3 +1054,33 @@ func TestSessionUsage(t *testing.T) {
 		t.Fatalf("usage after append = %+v", u)
 	}
 }
+
+func TestSearchTranscripts(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TETHER_PROJECTS_DIR", dir)
+	os.MkdirAll(filepath.Join(dir, "p"), 0o700)
+	id := "11111111-2222-3333-4444-555555555555"
+	path := filepath.Join(dir, "p", id+".jsonl")
+	lines := `{"type":"user","cwd":"/x","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"set up the Grafana box"}}
+{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"Bash","input":{"command":"grafana-only-in-a-tool"}}]}}
+{"type":"assistant","timestamp":"2026-01-01T00:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"Plug into port 2 and open Grafana."}]}}
+`
+	os.WriteFile(path, []byte(lines), 0o600)
+	hits := searchTranscripts("grafana")
+	if len(hits) != 2 || hits[0].Role != "claude" || hits[1].Role != "user" || hits[0].ID != id || hits[0].Snippet != "Plug into port 2 and open Grafana." {
+		t.Fatalf("hits = %+v", hits)
+	}
+	// appended lines are found without rereading; a too-short query finds nothing
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(`{"type":"user","timestamp":"2026-01-01T00:00:03Z","message":{"role":"user","content":"grafana again"}}` + "\n")
+	f.Close()
+	if hits := searchTranscripts("GRAFANA"); len(hits) != 3 {
+		t.Fatalf("after append = %+v", hits)
+	}
+	if hits := searchTranscripts("p"); len(hits) != 0 {
+		t.Fatalf("one letter = %+v", hits)
+	}
+	if s := snippet(strings.Repeat("a", 200)+"needle"+strings.Repeat("b", 200), strings.Repeat("a", 200)+"needle"+strings.Repeat("b", 200), 200, 6); !strings.HasPrefix(s, "…") || !strings.HasSuffix(s, "…") || !strings.Contains(s, "needle") {
+		t.Fatalf("snippet = %q", s)
+	}
+}

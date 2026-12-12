@@ -420,7 +420,50 @@ $('new-form').onsubmit = async (e) => {
 	}
 };
 
-$('recent-filter').oninput = renderRecent;
+$('recent-filter').oninput = () => { renderRecent(); $('msg-panel').hidden = true; };
+
+// Enter in the search box: search what you and Claude wrote in the last 30 days of transcripts.
+// Tapping a hit resumes its session, or opens it when it's still live.
+let searchSeq = 0;
+$('recent-filter').onkeydown = async (e) => {
+	if (e.key !== 'Enter') return;
+	e.preventDefault();
+	const q = $('recent-filter').value.trim();
+	if (q.length < 2) return;
+	const seq = ++searchSeq;
+	$('msg-panel').hidden = false;
+	$('msg-count').textContent = '';
+	$('msg-results').replaceChildren(el('p', 'empty', 'Searching…'));
+	let hits;
+	try {
+		({ hits } = await api(`/api/search?${new URLSearchParams({ q })}`));
+	} catch (err) {
+		if (seq === searchSeq) $('msg-results').replaceChildren(el('p', 'empty', err.message));
+		return;
+	}
+	if (seq !== searchSeq) return;
+	$('msg-count').textContent = hits.length;
+	if (!hits.length) { $('msg-results').replaceChildren(el('p', 'empty', 'No messages found in the last 30 days.')); return; }
+	$('msg-results').replaceChildren(...hits.map((h) => {
+		const row = el('button', 'row');
+		row.type = 'button';
+		const av = el('span', 'avatar');
+		avatar(av, h.cwd || h.id, dirName(h.cwd), iconURL(h.cwd, h.icon));
+		const main = el('div', 'row-main');
+		const top = el('div', 'row-top');
+		top.append(el('span', 'row-name', h.title || tilde(h.cwd)), el('span', 'row-time', ago(h.ts)));
+		const bottom = el('div', 'row-bottom');
+		bottom.append(el('span', 'row-sub msg-hit', `${h.role === 'user' ? 'You' : 'Claude'}: ${h.snippet}`));
+		main.append(top, bottom);
+		row.append(av, main);
+		row.onclick = () => {
+			const s = live.find((x) => x.session_id === h.id);
+			if (s) go(s.name);
+			else resume(h.id, row);
+		};
+		return row;
+	}));
+};
 
 function confirmKill(name) {
 	const dlg = $('confirm');

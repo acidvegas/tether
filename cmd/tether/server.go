@@ -112,6 +112,7 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	mux.HandleFunc("POST /api/kill", s.handleKill)
 	mux.HandleFunc("GET /ws", s.handleWS)
 	mux.HandleFunc("GET /api/events", s.handleEvents)
+	mux.HandleFunc("GET /api/search", s.handleSearch)
 	mux.HandleFunc("GET /api/chat", s.handleChat)
 	mux.HandleFunc("POST /api/send", s.handleSend)
 	mux.HandleFunc("POST /api/online", s.handleOnline)

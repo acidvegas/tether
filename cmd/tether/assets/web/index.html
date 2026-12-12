@@ -42,7 +42,7 @@
 	<p class="stats" id="stats" aria-live="polite"></p>
 
 	<div class="search">
-		<input id="recent-filter" type="search" placeholder="Search" spellcheck="false" autocapitalize="off" autocorrect="off">
+		<input id="recent-filter" type="search" placeholder="Search, Enter for messages" enterkeyhint="search" spellcheck="false" autocapitalize="off" autocorrect="off">
 	</div>
 
 	<section id="live-panel" hidden>
@@ -54,6 +54,11 @@
 		<h2 class="section"><button type="button" id="recent-toggle" class="section-toggle" aria-expanded="false" aria-controls="recent">Recent <span class="count" id="recent-count">0</span></button></h2>
 		<div id="recent" class="list"></div>
 		<p id="recent-empty" class="empty" hidden>Nothing in the last 7 days.</p>
+	</section>
+
+	<section id="msg-panel" hidden>
+		<h2 class="section">Messages <span class="count" id="msg-count"></span></h2>
+		<div id="msg-results" class="list"></div>
 	</section>
 
 	<button id="new-btn" class="fab" type="button" aria-label="New session" title="New session">
