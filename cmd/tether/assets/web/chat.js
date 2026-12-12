@@ -488,7 +488,7 @@ function uploadImages(v, text) {
 	if (!files.length) return { text, imgs: [] };
 	return { text: rest.replace(/^ +| +$/gm, '').trim(), imgs: files.map((f) => imageLink(`/api/upload?${new URLSearchParams({ name: v.name, file: f })}`)) };
 }
-const pendingMatch = (p, text) => p.text === text || p.text === unwrapPastes(text) || (p.imgKey !== undefined && p.imgKey === imageTags(text));
+const pendingMatch = (p, text) => p.text === text || p.text === unwrapPastes(text).trim() || (p.imgKey !== undefined && p.imgKey === imageTags(text));
 
 // Claude Code wraps pasted text in <pasted_content id="…"> tags; a bubble shows it as a quote block.
 const PASTE_RE = /<pasted_content id="([^"]*)">\n?([\s\S]*?)\n?<\/pasted_content(?: id="\1")?>/g;
