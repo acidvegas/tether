@@ -545,8 +545,40 @@ func clip(s string, n int) string {
 	return s
 }
 
+// askCache holds pendingAsk's answer per transcript until the file changes: a waiting session is
+// polled every 2s, and reading a long transcript each time is most of that request's work.
+var askCache = struct {
+	sync.Mutex
+	m map[string]askCached
+}{m: map[string]askCached{}}
+
+type askCached struct {
+	size  int64
+	mtime time.Time
+	ask   ChatEvent
+	ok    bool
+}
+
 // pendingAsk returns the latest AskUserQuestion in the transcript that has no answer yet.
 func pendingAsk(path string) (ChatEvent, bool) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return ChatEvent{}, false
+	}
+	askCache.Lock()
+	c, hit := askCache.m[path]
+	askCache.Unlock()
+	if hit && c.size == info.Size() && c.mtime.Equal(info.ModTime()) {
+		return c.ask, c.ok
+	}
+	ask, ok := readPendingAsk(path)
+	askCache.Lock()
+	askCache.m[path] = askCached{info.Size(), info.ModTime(), ask, ok}
+	askCache.Unlock()
+	return ask, ok
+}
+
+func readPendingAsk(path string) (ChatEvent, bool) {
 	events, _, err := readChat(path, -1)
 	if err != nil {
 		return ChatEvent{}, false
