@@ -52,15 +52,17 @@ func repoIcon(dir string) (path, version string, ok bool) {
 	if !found {
 		return "", "", false
 	}
-	for _, base := range []string{gitDir, root, filepath.Join(root, ".screens")} {
-		for _, ext := range iconExts {
-			p := filepath.Join(base, "logo"+ext)
-			st, err := os.Lstat(p)
-			if err != nil || !st.Mode().IsRegular() || st.Size() == 0 || st.Size() > iconMax {
-				continue
-			}
-			if iconOK(p, st) {
-				return p, fmt.Sprintf("%x-%x", st.ModTime().UnixNano(), st.Size()), true
+	for _, base := range []string{gitDir, root, filepath.Join(root, ".screens"), filepath.Join(root, "docs")} {
+		for _, name := range []string{"logo", "icon"} {
+			for _, ext := range iconExts {
+				p := filepath.Join(base, name+ext)
+				st, err := os.Lstat(p)
+				if err != nil || !st.Mode().IsRegular() || st.Size() == 0 || st.Size() > iconMax {
+					continue
+				}
+				if iconOK(p, st) {
+					return p, fmt.Sprintf("%x-%x", st.ModTime().UnixNano(), st.Size()), true
+				}
 			}
 		}
 	}

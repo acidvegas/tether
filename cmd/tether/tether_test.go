@@ -969,7 +969,14 @@ func TestRepoIcon(t *testing.T) {
 		t.Fatal("icon outside a repo")
 	}
 
-	// lookup order: .git, then the repo root, then .screens
+	// lookup order: .git, then the repo root, then .screens, then docs; logo before icon in each
+	os.MkdirAll(filepath.Join(repo, "docs"), 0o700)
+	os.WriteFile(filepath.Join(repo, "docs", "icon.png"), pngBytes(t, 64, 64), 0o600)
+	want(filepath.Join(repo, "docs", "icon.png"))
+	os.WriteFile(filepath.Join(repo, ".screens", "icon.png"), pngBytes(t, 64, 64), 0o600)
+	want(filepath.Join(repo, ".screens", "icon.png"))
+	os.Remove(filepath.Join(repo, ".screens", "icon.png"))
+	os.Remove(filepath.Join(repo, "docs", "icon.png"))
 	os.WriteFile(filepath.Join(repo, ".screens", "logo.png"), pngBytes(t, 64, 64), 0o600)
 	want(filepath.Join(repo, ".screens", "logo.png"))
 	os.WriteFile(filepath.Join(repo, "logo.svg"), []byte("<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>"), 0o600)
