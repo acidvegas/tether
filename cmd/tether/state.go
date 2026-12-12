@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -282,31 +283,45 @@ func cmdLimits() {
 }
 
 // Context is a session's context window use: tokens in it, the model's window, and the size
-// at which Claude Code auto-compacts (0 when unknown or off).
+// at which Claude Code auto-compacts.
 type Context struct {
 	Tokens  int64 `json:"tokens"`
 	Size    int64 `json:"size"`
 	Compact int64 `json:"compact"`
 }
 
-// parseContext reads the status line's context_window. Its used_percentage is of the auto-compact
-// window, so that window is tokens*100/pct; it can't be known before the first reply.
+// parseContext reads the status line's context_window. The auto-compact point isn't in it, so it
+// comes from compactAt.
 func parseContext(data []byte) *Context {
 	var in struct {
 		CW struct {
-			Tokens int64    `json:"total_input_tokens"`
-			Size   int64    `json:"context_window_size"`
-			Pct    *float64 `json:"used_percentage"`
+			Tokens int64 `json:"total_input_tokens"`
+			Size   int64 `json:"context_window_size"`
 		} `json:"context_window"`
 	}
 	if json.Unmarshal(data, &in) != nil || in.CW.Size <= 0 {
 		return nil
 	}
-	c := &Context{Tokens: in.CW.Tokens, Size: in.CW.Size}
-	if in.CW.Pct != nil && *in.CW.Pct > 0 && in.CW.Tokens > 0 {
-		c.Compact = min(int64(float64(in.CW.Tokens)*100 / *in.CW.Pct), c.Size)
+	return &Context{Tokens: in.CW.Tokens, Size: in.CW.Size, Compact: compactAt(in.CW.Size)}
+}
+
+// compactAt is where Claude Code auto-compacts: CLAUDE_AUTOCOMPACT_PCT_OVERRIDE percent (95 unset)
+// of the window (autoCompactWindow in ~/.claude/settings.json, capped at the model's) less the
+// 20k it reserves for output. Past compactions at 75% of 500k landed at ~363k, which this matches.
+func compactAt(size int64) int64 {
+	window := size
+	var s struct {
+		Window int64 `json:"autoCompactWindow"`
 	}
-	return c
+	home, _ := os.UserHomeDir()
+	if data, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json")); err == nil && json.Unmarshal(data, &s) == nil && s.Window > 0 {
+		window = min(s.Window, size)
+	}
+	pct := int64(95)
+	if n, err := strconv.ParseInt(os.Getenv("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"), 10, 64); err == nil && n >= 1 && n <= 100 {
+		pct = n
+	}
+	return max(window-20000, 0) * pct / 100
 }
 
 func parseLimits(data []byte) map[string]Limit {
