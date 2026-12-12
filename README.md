@@ -45,7 +45,7 @@ Every interactive Claude Code session runs inside its own tmux session, and a sm
 - `claude --resume <id>` or `claude -c` on a conversation that is already live attaches you to its tmux session instead of starting a second claude on the same transcript. A bare `claude --resume` first lists the sessions live in that directory so you can attach to one.
 - When `claude` exits, its tmux session ends with it. There are no leftover sessions to clean up.
 - Claude Code hooks call `tether hook`, which records each session's state *(working, waiting, idle)* and its session id in `~/.local/state/tether/sessions/`. State for sessions that no longer exist is removed automatically.
-- `tether serve` serves the web UI. The chat view is read from the session's transcript. The terminal view is a `tmux attach` running on a PTY and relayed over a WebSocket to [xterm.js](https://xtermjs.org/). Closing the tab, a sleeping phone *(detected by a 20s ping)* or tether itself exiting all end that viewer. The `claude` process is never touched.
+- `tether serve` serves the web UI. The chat view is read from the session's transcript. Each open page keeps a WebSocket that tells it when the session list or the open session changed, so it fetches then instead of polling *(with a 15s fallback, and plain polling while the socket is down)*. The terminal view is a `tmux attach` running on a PTY and relayed over a WebSocket to [xterm.js](https://xtermjs.org/). Closing the tab, a sleeping phone *(detected by a 20s ping)* or tether itself exiting all end that viewer. The `claude` process is never touched.
 - Restarting or upgrading tether does not affect running sessions. Open browser tabs reconnect on their own.
 
 ## Build

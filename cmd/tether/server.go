@@ -111,6 +111,7 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	mux.HandleFunc("POST /api/resume", s.handleResume)
 	mux.HandleFunc("POST /api/kill", s.handleKill)
 	mux.HandleFunc("GET /ws", s.handleWS)
+	mux.HandleFunc("GET /api/events", s.handleEvents)
 	mux.HandleFunc("GET /api/chat", s.handleChat)
 	mux.HandleFunc("POST /api/send", s.handleSend)
 	mux.HandleFunc("POST /api/online", s.handleOnline)
@@ -886,6 +887,94 @@ func checkDir(dir, root string) (string, error) {
 	return filepath.Clean(dir), nil
 }
 
+// handleEvents tells an open page when to fetch, instead of it polling: "live" when the session
+// list changed, "chat" when the named session's transcript, state, context use, activity or prompt did. The
+// list is checked every 2s (a scan costs ~30ms), the session every 500ms, its screen only while
+// Claude works or waits. The page still fetches every 15s in case a change slips past.
+func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name")
+	if name != "" && !validName(name) {
+		http.Error(w, "unknown session", http.StatusNotFound)
+		return
+	}
+	c, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	ctx := c.CloseRead(s.root)
+	defer c.CloseNow()
+	send := func(msg string) bool {
+		wctx, cancel := context.WithTimeout(ctx, writeTimeout)
+		defer cancel()
+		return c.Write(wctx, websocket.MessageText, []byte(msg)) == nil
+	}
+	liveSig := func() string {
+		list, _, _ := s.live()
+		b, _ := json.Marshal(list)
+		return string(b)
+	}
+	chatSig := func() string {
+		st := readStates()[name]
+		sig := fmt.Sprint(st.State, st.Event, st.Updated, st.Transcript)
+		for _, path := range []string{st.Transcript, filepath.Join(contextDir(), name+".json")} {
+			if info, err := os.Stat(path); err == nil {
+				sig += fmt.Sprint(info.Size(), info.ModTime().UnixNano())
+			}
+		}
+		if st.State == "working" || st.State == "waiting" { // what the screen says, not its spinner or seconds, which the page counts itself
+			out, _ := tmux("capture-pane", "-p", "-t", "="+name+":")
+			lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+			for i := len(lines) - 1; i >= 0 && i >= len(lines)-20; i-- {
+				if m := activityRe.FindStringSubmatch(strings.TrimSpace(lines[i])); m != nil {
+					sig += m[1]
+					break
+				}
+			}
+			if p, ok := parsePrompt(lines); ok {
+				sig += fmt.Sprint(p.Question, p.cancel)
+			}
+		}
+		return sig
+	}
+	lastLive, lastChat := liveSig(), ""
+	if name != "" {
+		lastChat = chatSig()
+	}
+	tick, ping := time.NewTicker(500*time.Millisecond), time.NewTicker(pingEvery)
+	defer tick.Stop()
+	defer ping.Stop()
+	for n := 1; ; n++ {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ping.C:
+			pctx, cancel := context.WithTimeout(ctx, pingTimeout)
+			err := c.Ping(pctx)
+			cancel()
+			if err != nil {
+				return
+			}
+		case <-tick.C:
+			if n%4 == 0 {
+				if sig := liveSig(); sig != lastLive {
+					lastLive = sig
+					if !send("live") {
+						return
+					}
+				}
+			}
+			if name != "" {
+				if sig := chatSig(); sig != lastChat {
+					lastChat = sig
+					if !send("chat") {
+						return
+					}
+				}
+			}
+		}
+	}
+}
+
 // handleWS attaches a tmux client on a PTY to the session and relays it over a WebSocket.
 // Binary frames carry terminal bytes both ways; text frames carry JSON control messages.
 func (s *server) handleWS(w http.ResponseWriter, r *http.Request) {
@@ -1106,7 +1195,7 @@ func (b *buffered) Write(p []byte) (int, error) { return b.body.Write(p) }
 func slim(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if r.Method != http.MethodGet || r.Header.Get("Range") != "" || p == "/ws" || p == "/api/image" || p == "/api/upload" {
+		if r.Method != http.MethodGet || r.Header.Get("Range") != "" || p == "/ws" || p == "/api/events" || p == "/api/image" || p == "/api/upload" {
 			next.ServeHTTP(w, r)
 			return
 		}

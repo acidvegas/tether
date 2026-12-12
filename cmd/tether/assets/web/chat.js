@@ -152,7 +152,7 @@ async function pollChat(v, now) {
 	if (!c || v !== view || v.mode !== 'chat' || v.ended) return;
 	clearTimeout(c.timer);
 	if (!now && document.hidden) { c.timer = setTimeout(() => pollChat(v), 2000); return; }
-	if (c.busy) return;
+	if (c.busy) { c.again = true; return; } // a nudge mid-fetch: fetch again once this one is done
 	c.busy = true;
 	try {
 		const q = new URLSearchParams({ name: v.name, offset: c.offset, transcript: c.transcript || '', idle: ((Date.now() - lastInput) / 1000).toFixed(1) });
@@ -213,7 +213,9 @@ async function pollChat(v, now) {
 		}
 	} catch { /* network blip: try again on the next tick */ } finally {
 		c.busy = false;
-		if (v === view && v.mode === 'chat' && !v.ended) c.timer = setTimeout(() => pollChat(v), c.state === 'working' ? 800 : 2000);
+		const again = c.again;
+		c.again = false;
+		if (v === view && v.mode === 'chat' && !v.ended) c.timer = setTimeout(() => pollChat(v), again ? 0 : events.ok ? 15000 : c.state === 'working' ? 800 : 2000);
 	}
 }
 
@@ -857,6 +859,21 @@ function askCard(v, e) {
 	return card;
 }
 
+// The page is only told when the status words change, so it counts the seconds of "Thinking… (7s)" itself.
+let activityTimer = 0;
+function showActivity(txt, activity) {
+	clearInterval(activityTimer);
+	txt.textContent = activity || 'Working…';
+	const m = /^(.*\()(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?\)$/.exec(activity || '');
+	if (!m || !(m[2] || m[3] || m[4])) return;
+	const start = Date.now() - ((+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0)) * 1000;
+	activityTimer = setInterval(() => {
+		if (!txt.isConnected) { clearInterval(activityTimer); return; }
+		const t = Math.floor((Date.now() - start) / 1000), h = Math.floor(t / 3600), min = Math.floor(t % 3600 / 60), sec = t % 60;
+		txt.textContent = m[1] + (h ? `${h}h ${min}m` : min ? `${min}m ${sec}s` : `${sec}s`) + ')';
+	}, 1000);
+}
+
 // The line under the chat: what Claude is doing right now (its live status line), a prompt the chat
 // can't show, or the session ending.
 function chatStatus(v, state, activity, prompt) {
@@ -867,7 +884,7 @@ function chatStatus(v, state, activity, prompt) {
 	s.dataset.key = key;
 	// still working, only the timer moved: change the text and keep the stop button under the finger
 	const txt = s.querySelector('.status-text');
-	if (state === 'working' && s.classList.contains('working') && txt) { txt.textContent = activity || 'Working…'; return; }
+	if (state === 'working' && s.classList.contains('working') && txt) { showActivity(txt, activity); return; }
 	s.className = 'chat-status';
 	s.replaceChildren();
 	if (state === 'waiting' && prompt) {
@@ -912,7 +929,9 @@ function chatStatus(v, state, activity, prompt) {
 		stop.setAttribute('aria-label', 'Stop Claude');
 		stop.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 		stop.onclick = () => api('/api/key', { name: v.name, key: 'escape' }).catch((e) => toast(e.message));
-		s.append(el('span', 'status-text', activity || 'Working…'), stop);
+		const t = el('span', 'status-text');
+		showActivity(t, activity);
+		s.append(t, stop);
 	} else if (state === 'waiting' && !openAsk) {
 		s.classList.add('waiting');
 		const b = el('button', 'btn', 'Open terminal');

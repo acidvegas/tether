@@ -177,6 +177,7 @@ function renderStats() {
 let sessions = { etag: '', data: {} }; // the last session list: an unchanged one isn't sent again
 
 async function refresh() {
+	lastRefresh = Date.now();
 	let data;
 	try {
 		const res = await fetch('/api/sessions', sessions.etag ? { headers: { 'If-None-Match': sessions.etag } } : {});
@@ -202,8 +203,37 @@ async function refresh() {
 function startPolling() {
 	clearInterval(pollTimer);
 	refresh();
-	// a hidden tab keeps polling while notifications or sounds are on, so it can still alert
-	pollTimer = setInterval(() => { if (!document.hidden || notifyOn() || soundOn()) refresh(); }, view ? 5000 : 3000);
+	watchEvents();
+	// a hidden tab keeps polling while notifications or sounds are on, so it can still alert; with
+	// the events socket up, the server says when to fetch and this is only a 15s safety net
+	pollTimer = setInterval(() => {
+		if (events.ok && Date.now() - lastRefresh < 15000) return;
+		if (!document.hidden || notifyOn() || soundOn()) refresh();
+	}, view ? 5000 : 3000);
+}
+
+// The events socket: the server sends "live" when the session list changed and "chat" when the
+// open session did, so the page fetches then instead of on a timer. Reopened for each view.
+let lastRefresh = 0;
+const events = { ws: null, ok: false, retry: 0, timer: 0 };
+function watchEvents() {
+	clearTimeout(events.timer);
+	if (events.ws) { events.ws.onclose = null; events.ws.close(1000); }
+	const name = view ? view.name : '';
+	const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/events?name=${encodeURIComponent(name)}`);
+	events.ws = ws;
+	events.ok = false;
+	ws.onopen = () => { events.ok = true; events.retry = 0; };
+	ws.onmessage = (e) => {
+		if (e.data === 'live' && (!document.hidden || notifyOn() || soundOn())) refresh();
+		else if (e.data === 'chat' && view && view.name === name && view.mode === 'chat') pollChat(view);
+	};
+	ws.onclose = () => { // back to plain polling until it reconnects
+		if (events.ws !== ws) return;
+		events.ws = null;
+		events.ok = false;
+		events.timer = setTimeout(watchEvents, Math.min(1000 * 2 ** events.retry++, 30000));
+	};
 }
 
 // New session sheet. Paths are relative to the root (~/dev), which is never typed or shown: recent
