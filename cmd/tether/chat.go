@@ -852,13 +852,25 @@ func parsePrompt(lines []string) (Prompt, bool) {
 	if end < 0 {
 		return Prompt{}, false
 	}
+	// walk up to option 1; a narrow pane wraps a long option, so a line between options continues the one above it
 	start := end
-	for start > 0 && promptOptionRe.MatchString(lines[start-1]) {
-		start--
+	for ; start >= 0; start-- {
+		if m := promptOptionRe.FindStringSubmatch(lines[start]); m != nil && m[1] == "1" {
+			break
+		} else if m == nil && strings.TrimSpace(lines[start]) == "" {
+			return Prompt{}, false
+		}
+	}
+	if start < 0 {
+		return Prompt{}, false
 	}
 	var p Prompt
 	for i := start; i <= end; i++ {
 		m := promptOptionRe.FindStringSubmatch(lines[i])
+		if m == nil {
+			p.Options[len(p.Options)-1].Label += " " + strings.TrimSpace(lines[i])
+			continue
+		}
 		n, _ := strconv.Atoi(m[1])
 		if n != len(p.Options)+1 {
 			return Prompt{}, false // not a clean 1..n menu
