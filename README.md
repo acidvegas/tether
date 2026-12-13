@@ -65,12 +65,6 @@ systemctl --user enable --now tether
 
 Everything else *(car mode voices, phone alerts, commands, files, security)* is in the [docs](https://acidvegas.github.io/tether/docs.html).
 
-## Tests
-
-```sh
-go test ./...
-```
-
 ## Credits
 
 - [xterm.js](https://github.com/xtermjs/xterm.js) *(MIT)*
