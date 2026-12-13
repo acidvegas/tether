@@ -1356,6 +1356,8 @@ func TestSayNumbers(t *testing.T) {
 		"open http://127.0.0.1:8080 at 10:30:45":    "open http://one hundred twenty-seven dot zero dot zero dot one:eight thousand eighty at ten:thirty:forty-five",
 		"3–5 min, 5 min, at 5pm or 9 a.m., 1x, -5":  "three to five minutes, five minutes, at five PM or nine AM, one times, minus five",
 		"12:5 and 25:00":                            "twelve:five and twenty-five:zero zero",
+		"Python3 and Python3.12 on IPv6, v2, md5":   "Python three and Python three point one two on IPv six, version two, md five",
+		"commit b536321 and abc1234 stay":           "commit b536321 and abc1234 stay",
 	} {
 		if got := sayNumbers(in); got != want {
 			t.Errorf("%q:\n got %q\nwant %q", in, got, want)

@@ -85,6 +85,17 @@ var sentenceRe = regexp.MustCompile(`(?s).+?(?:[.!?]+["')\]]*(?:\s+|$)|$)`)
 // "thirteenth", "1990s" "nineteen nineties", "100%" "one hundred percent", "2026-12-13"
 // "December thirteenth, twenty twenty-six", "127.0.0.1" "one hundred twenty-seven dot zero dot zero dot one".
 func sayNumbers(s string) string {
+	// a name glued to a number is said apart: "Python3" "Python three", "IPv6" "IPv six", "v2" "version two"
+	s = gluedRe.ReplaceAllStringFunc(s, func(m string) string {
+		g := gluedRe.FindStringSubmatch(m)
+		if len(m) >= 7 && hexRe.MatchString(m) { // a commit hash, not a name
+			return m
+		}
+		if g[1] == "v" || g[1] == "V" {
+			return "version " + g[2]
+		}
+		return g[1] + " " + g[2]
+	})
 	s = thousandsRe.ReplaceAllStringFunc(s, func(m string) string { return strings.ReplaceAll(m, ",", "") })
 	s = dateRe.ReplaceAllStringFunc(s, func(m string) string {
 		y, _ := strconv.Atoi(m[:4])
@@ -181,6 +192,8 @@ func sayNumbers(s string) string {
 }
 
 var (
+	gluedRe     = regexp.MustCompile(`\b([A-Za-z]+)(\d+(?:\.\d+)*)\b`)
+	hexRe       = regexp.MustCompile(`^[0-9a-fA-F]+$`)
 	thousandsRe = regexp.MustCompile(`\b\d{1,3}(?:,\d{3})+\b`)
 	dateRe      = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}\b`)
 	ipRe        = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b`)
