@@ -207,6 +207,7 @@ async function pollChat(v, now) {
 		if (s && data.title) s.title = data.title; // a /rename shows without waiting for the session list
 		viewHeader(v.name, data.state);
 		contextBar(data.context, data.usage);
+		gitLine(data.git);
 		if (nearBottom) box.scrollTop = box.scrollHeight;
 		else if (data.events.length) $('jump').classList.add('new');
 		if (!c.live && box.scrollTop < 400) await loadOlder(v); // first load too short to scroll: fill the screen from further back

@@ -74,7 +74,8 @@ function renderLive() {
 		avatar(c.avatar, s.name, dirName(s.cwd), iconURL(s.cwd, s.icon));
 		setText(c.title, s.title || s.prompt || dirName(s.cwd));
 		setText(c.time, ago(lastTouch(s)));
-		setText(c.sub, tilde(s.cwd));
+		setText(c.sub, s.project || tilde(s.cwd));
+		c.sub.title = tilde(s.cwd);
 		const n = unreadCount(s);
 		setText(c.unread, n > 99 ? '99+' : String(n));
 		c.unread.hidden = n === 0;

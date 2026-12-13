@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -1340,6 +1341,32 @@ func TestTTS(t *testing.T) {
 	write("TTS_PROVIDER=other\nTTS_VOICE=x\n")
 	if ttsConfig() != nil {
 		t.Fatal("unknown provider accepted")
+	}
+}
+
+func TestGitStatus(t *testing.T) {
+	g := parseGitStatus("# branch.oid 0123456789abcdef\n# branch.head main\n# branch.upstream origin/main\n# branch.ab +2 -1\n1 .M N... 100644 100644 100644 a b say.go\n")
+	if *g != (gitInfo{Branch: "main", Dirty: true, Ahead: 2, Behind: 1}) {
+		t.Errorf("parsed %+v", *g)
+	}
+	if g := parseGitStatus("# branch.oid 0123456789abcdef\n# branch.head (detached)\n"); *g != (gitInfo{Branch: "0123456"}) {
+		t.Errorf("detached %+v", *g)
+	}
+	repo := t.TempDir()
+	if gitStatus(repo) != nil || projectName(repo) != filepath.Base(repo) {
+		t.Fatal("not a repo")
+	}
+	for _, args := range [][]string{{"init", "-q", "-b", "trunk"}, {"commit", "-q", "--allow-empty", "-m", "x"}} {
+		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	sub := filepath.Join(repo, "a", "b")
+	os.MkdirAll(sub, 0o700)
+	os.WriteFile(filepath.Join(repo, "new.txt"), []byte("x"), 0o600)
+	if g := readGitStatus(sub); g == nil || g.Branch != "trunk" || !g.Dirty || projectName(sub) != filepath.Base(repo) {
+		t.Fatalf("repo: %+v %s", g, projectName(sub))
 	}
 }
 

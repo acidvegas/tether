@@ -263,6 +263,7 @@ type liveSession struct {
 	Activity   time.Time `json:"activity"`
 	Attached   int       `json:"attached"`
 	Icon       string    `json:"icon,omitempty"` // version of the repo's icon, for /api/icon
+	Project    string    `json:"project"`        // the repo's folder name, or the folder's outside a repo
 }
 
 func (s *server) live() ([]liveSession, map[string]bool, error) {
@@ -300,6 +301,7 @@ func scanLive() ([]liveSession, map[string]bool, error) {
 		st := states[l.Name]
 		ls := liveSession{Name: l.Name, State: sessionState(l, st), Cwd: l.Cwd, SessionID: st.SessionID, Created: l.Created, Attached: l.Attached}
 		_, ls.Icon, _ = repoIcon(l.Cwd)
+		ls.Project = projectName(l.Cwd)
 		if t, ok := transcripts.byPath(st.Transcript); ok {
 			ls.Title, ls.Prompt, ls.Updated = t.Title, t.Prompt, t.Modified
 			ls.Replies = followTranscript(st.Transcript)
@@ -611,6 +613,9 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 		resp["context"] = c
 	}
 	resp["usage"] = sessionUsage(path)
+	if g := gitStatus(l.Cwd); g != nil {
+		resp["git"] = g
+	}
 	switch l.State {
 	case "working":
 		// a permission menu shows before Claude Code's "waiting" notification, which lags ~6s: show it now

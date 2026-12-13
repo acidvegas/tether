@@ -17,6 +17,7 @@ function wsURL(name, cols, rows) {
 
 async function openView(name) {
 	closeView();
+	gitLine(null); // the last session's branch never shows on this one
 	// a link to a session that ended or never existed: say so instead of opening an empty view
 	if (!live.some((s) => s.name === name)) {
 		const known = await api('/api/sessions').then((d) => (d.live || []).some((s) => s.name === name), () => true);
@@ -238,11 +239,22 @@ function updateViewState() {
 function viewHeader(name, state) {
 	const s = live.find((x) => x.name === name);
 	$('view-name').textContent = s ? (s.title || s.prompt || dirName(s.cwd)) : name;
-	document.title = `${$('view-name').textContent} - tether`;
+	$('view-proj').textContent = s?.project || '';
+	$('view-proj').title = s ? tilde(s.cwd) : '';
+	document.title = s?.project ? `${s.project}: ${$('view-name').textContent}` : `${$('view-name').textContent} - tether`;
 	$('view-name').title = s?.renaming ? 'Renames when Claude finishes this turn' : name;
 	$('view-name').classList.toggle('renaming', !!s?.renaming);
 	avatar($('view-avatar'), name, s ? dirName(s.cwd) : name.replace(/^claude-/, ''), s ? iconURL(s.cwd, s.icon) : '');
 	badge($('view-state'), state, 'view-state', (state === 'background' && s?.background) || undefined);
+}
+
+// The repo's branch, uncommitted changes and commits ahead or behind, like a shell prompt: "main ✱ ↑2".
+function gitLine(g) {
+	const e = $('view-git');
+	e.hidden = !g;
+	if (!g) return;
+	e.textContent = [g.branch + (g.dirty ? ' ✱' : ''), g.ahead ? `↑${g.ahead}` : '', g.behind ? `↓${g.behind}` : ''].filter(Boolean).join(' ');
+	e.title = [`On ${g.branch}`, g.dirty && 'uncommitted changes', g.ahead && `${g.ahead} to push`, g.behind && `${g.behind} to pull`].filter(Boolean).join(', ');
 }
 
 function setCtrl(on) {

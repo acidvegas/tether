@@ -346,7 +346,11 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .view-title { flex: 1; min-width: 0; display: flex; flex-direction: column; margin-left: 4px; }
 .view-name { font-weight: 600; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .view-name.renaming { font-style: italic; opacity: .7; }
-.view-state { font-size: 12.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.view-sub { display: flex; gap: 6px; min-width: 0; font-size: 12.5px; white-space: nowrap; }
+.view-proj, .view-git { flex: none; color: var(--text-2); }
+.view-git { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+.view-sub > :not([hidden]):not(:empty) ~ :not([hidden]):not(:empty)::before { content: '·'; margin-right: 6px; color: var(--text-2); font-weight: 400; }
+.view-state { min-width: 0; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
 .view-state.working, .view-state.background { color: var(--ok); }
 .view-state.waiting { color: var(--danger); font-weight: 600; }
 
