@@ -366,6 +366,26 @@ function carSend() {
 }
 
 $('car-mic').onclick = () => (listening ? listening.stop() : listen());
+// Says a summary ({text, parts}) or a prompt ({text}): a server voice plays the first sentence while it makes the rest.
+function sayAgain(r) {
+	if (useServerVoice() && r.parts?.length) sayParts(r.parts);
+	else speak(r.text);
+}
+
+// Say again: the last thing car mode read out, or after a reload the last reply's summary.
+$('car-again').onclick = async () => {
+	const v = view;
+	if (!v) return;
+	stopSpeaking();
+	let last = v.chat?.car?.last;
+	if (!last) {
+		try { last = await api(`/api/speech?${new URLSearchParams({ name: v.name })}`); } catch { speak('I could not get the last reply.'); return; }
+		if (v !== view) return;
+	}
+	if (last.text) sayAgain(last);
+	else speak("There's nothing to say again yet.");
+};
+
 $('car-clear').onclick = () => { sendAfter = false; if (listening) listening.stop(); setCarText(''); };
 $('car-send').onclick = () => {
 	if (listening) { sendAfter = true; listening.stop(); } else carSend();
@@ -450,13 +470,14 @@ async function carUpdate(v, data, wasLive) {
 	for (const e of data.events) {
 		if (e.k !== 'ask' || !e.questions?.length) continue;
 		const q = e.questions[0];
-		speak(`Claude asks: ${q.question} ${q.options.map((o) => o.label).join(', or ')}?${e.questions.length > 1 ? ` And ${e.questions.length - 1} more on the screen.` : ''}`);
+		car.last = { text: `Claude asks: ${q.question} ${q.options.map((o) => o.label).join(', or ')}?${e.questions.length > 1 ? ` And ${e.questions.length - 1} more on the screen.` : ''}` };
+		speak(car.last.text);
 	}
 	const openAsk = [...c.asks.values()].some((a) => !a.classList.contains('done')); // read out above, from the transcript
 	if (data.state === 'waiting' && data.prompt && !openAsk) {
 		const running = [...c.tools].reverse().find(([, t]) => (t.item || t.card).classList.contains('running'));
 		const key = JSON.stringify([data.prompt.question, data.prompt.options.map((o) => o.label), running?.[0] || '']);
-		if (key !== car.prompt) { car.prompt = key; speak(promptSpeech(v, data.prompt)); }
+		if (key !== car.prompt) { car.prompt = key; car.last = { text: promptSpeech(v, data.prompt) }; speak(car.last.text); }
 	} else car.prompt = '';
 	const was = car.state;
 	car.state = data.state;
@@ -466,9 +487,8 @@ async function carUpdate(v, data, wasLive) {
 			const r = await api(`/api/speech?${new URLSearchParams({ name: v.name })}`);
 			if (r.key !== car.spoken && carOn(v.name) && v === view) { // still in this session
 				car.spoken = r.key;
-				// a server voice plays the first sentence while it makes the rest
-				if (useServerVoice() && r.parts?.length) sayParts(r.parts);
-				else speak(r.text);
+				car.last = r;
+				sayAgain(r);
 			}
 		} catch (x) { if (carOn(v.name) && v === view) speak('I could not summarize that reply.'); }
 	}

@@ -128,7 +128,10 @@
 	<div id="car-panel" class="car-panel">
 		<div id="car-view" class="car-view" role="button" tabindex="0" aria-label="Edit with the keyboard"></div>
 		<textarea id="car-text" class="car-text" rows="2" aria-label="Message" hidden></textarea>
-		<p id="car-hint" class="car-hint"></p>
+		<div class="car-top">
+			<p id="car-hint" class="car-hint"></p>
+			<button type="button" id="car-again" class="car-again" aria-label="Say the last reply again"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg>Say again</button>
+		</div>
 		<div class="car-row">
 			<button type="button" id="car-clear" class="car-side" aria-label="Clear" title="Clear"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
 			<button type="button" id="car-mic" class="car-mic" aria-label="Talk" title="Talk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>

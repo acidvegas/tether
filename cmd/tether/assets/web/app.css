@@ -586,6 +586,10 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .car-text:focus { outline: none; }
 .car-hint { margin: 0; font-size: 16px; font-weight: 600; color: var(--accent-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .car-hint:empty { display: none; }
+.car-top { display: flex; align-items: center; gap: 10px; }
+.car-top .car-hint { flex: 1; min-width: 0; }
+.car-again { display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; height: 40px; padding: 0 14px; border: none; border-radius: 999px; background: var(--surface-2); color: var(--text-2); font: 600 15px/1 var(--ui); cursor: pointer; touch-action: manipulation; }
+.car-again svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .car-row { display: flex; align-items: center; justify-content: space-between; padding: 0 8px; }
 .car-side { display: grid; place-items: center; width: 58px; height: 58px; padding: 0; border: none; border-radius: 50%; background: var(--surface-2); color: var(--text-2); cursor: pointer; touch-action: manipulation; }
 .car-side.send { background: var(--accent); color: #fff; }

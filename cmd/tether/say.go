@@ -175,7 +175,7 @@ var (
 		"stdout": "standard out", "stderr": "standard error", "stdin": "standard in", "sudo": "sue do", "regex": "rej ex",
 		"json": "jason", "yaml": "yammel", "k8s": "kubernetes", "i18n": "internationalization", "a11y": "accessibility",
 		"sqlite": "sequel light", "postgresql": "postgres", "mysql": "my sequel", "oauth": "oh auth", "macos": "mac O S",
-		"ios": "eye O S", "pypi": "pie P I", "venv": "vee env", "async": "ay sink", "amd64": "A M D 64",
+		"ios": "eye O S", "pypi": "pie P I", "venv": "vee env", "async": "ay sink", "amd64": "A M D 64", "vlan": "vee lan", "vlans": "vee lans",
 	}
 	techRe   = wordsRe(techWords, "(?i)")
 	acronyms = map[string]string{

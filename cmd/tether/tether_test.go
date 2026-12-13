@@ -1378,6 +1378,7 @@ func TestSayText(t *testing.T) {
 		"Edit the README and JSON via the CLI w/o the API, ~5 min":     "Edit the read me and jason via the C L I without the A P I, about five minutes",
 		"It hit 72°F, +3 from > 60":                                    "It hit seventy-two degrees Fahrenheit, plus three from more than sixty",
 		"Python3 on macOS":                                             "Python three on mac O S",
+		"Put it on VLAN 20, then the other VLANs":                      "Put it on vee lan twenty, then the other vee lans",
 	} {
 		if got := sayText(in); got != want {
 			t.Errorf("%q:\n got %q\nwant %q", in, got, want)
