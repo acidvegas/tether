@@ -790,6 +790,7 @@ func (s *server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 
 // answerAsk types the keys that answer the pending AskUserQuestion with this id, and checks it closed.
 func (s *server) answerAsk(name, path, id string, keys []string) error {
+	focusMenu(name)
 	if err := sendKeys(name, keys); err != nil {
 		return err
 	}
@@ -838,6 +839,7 @@ func (s *server) pickOption(name string, p Prompt, n int) error {
 	if keys == nil {
 		keys = []string{strconv.Itoa(n)}
 	}
+	focusMenu(name)
 	if err := sendKeys(name, keys); err != nil {
 		return err
 	}

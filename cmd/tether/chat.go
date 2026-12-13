@@ -914,6 +914,36 @@ var (
 	promptRuleRe   = regexp.MustCompile(`^\s*[─━]{10,}\s*$`)
 )
 
+// draftHint is the line Claude Code shows under a menu while its message box has text in it: the
+// menu takes no keys until the box is sent or cleared, so a picked number goes into the box instead.
+const draftHint = "Send or clear your message to answer"
+
+// menuFocused matches the cursor on a menu's option, there only while the menu takes keys.
+var menuFocused = regexp.MustCompile(`(?m)^\s*❯ \d+\.`)
+
+// focusMenu empties Claude's message box when text left in it keeps the menu above from taking
+// keys: Ctrl+S stashes the draft (Claude Code gives it back later), or, with a draft already
+// stashed, Ctrl+U clears it. Then it waits for the menu to take keys again.
+func focusMenu(name string) {
+	pane := func() string { out, _ := tmux("capture-pane", "-p", "-t", "="+name+":"); return out }
+	out := pane()
+	if !strings.Contains(out, draftHint) {
+		return
+	}
+	key := "C-u"
+	if strings.Contains(out, "ctrl+s to stash") {
+		key = "C-s"
+	}
+	for range 20 { // Ctrl+U clears one line of a longer draft at a time
+		sendKeys(name, []string{key})
+		if waitCleared(time.Second, func() bool { return !strings.Contains(pane(), draftHint) }) {
+			break
+		}
+		key = "C-u"
+	}
+	waitCleared(2*time.Second, func() bool { return menuFocused.MatchString(pane()) })
+}
+
 // panePrompt reads the numbered menu at the bottom of the pane: the option lines (numbered from 1),
 // the question line above them and the title under the last horizontal rule.
 func panePrompt(name string) (Prompt, bool) {

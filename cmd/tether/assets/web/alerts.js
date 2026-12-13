@@ -35,7 +35,26 @@ const ALERTS = {
 	ended:   { body: 'Session ended.', notes: [[330, 0, 0.3]], buzz: [150] },
 };
 
-function alertFor(kind, s) {
+// Every open tab sees the same state change, so the first to claim it sounds the alert and the rest
+// stay quiet. A change is named by its session, kind and time; claims are kept a minute, and made
+// under a lock shared by the tabs where there is one.
+const ALERT_CLAIM = 60000;
+function claimAlert(key) {
+	const claim = () => {
+		let seen = {};
+		try { seen = JSON.parse(localStorage.getItem('tether.alerts')) || {}; } catch { /* start over */ }
+		const now = Date.now();
+		for (const k of Object.keys(seen)) if (!(now - seen[k] < ALERT_CLAIM)) delete seen[k];
+		const mine = !seen[key];
+		if (mine) seen[key] = now;
+		localStorage.setItem('tether.alerts', JSON.stringify(seen));
+		return mine;
+	};
+	return navigator.locks ? navigator.locks.request('tether-alerts', claim) : Promise.resolve(claim());
+}
+
+async function alertFor(kind, s) {
+	if (!(await claimAlert(`${kind}:${s.name}:${s.updated || ''}`))) return;
 	const a = ALERTS[kind];
 	if (soundOn()) {
 		tones(a.notes);

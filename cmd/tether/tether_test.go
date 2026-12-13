@@ -496,6 +496,14 @@ func TestSameOrigin(t *testing.T) {
 	}
 }
 
+func TestMenuFocused(t *testing.T) {
+	focused := " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n tab to amend · esc to cancel"
+	blocked := " Do you want to proceed?\n   1. Yes\n   2. No\n  " + draftHint + " · ctrl+s to stash\n❯ draft"
+	if !menuFocused.MatchString(focused) || menuFocused.MatchString(blocked) {
+		t.Fatal("menuFocused should only match a menu with its cursor on an option")
+	}
+}
+
 func TestCrossSiteAPI(t *testing.T) {
 	s := &server{unix: true}
 	h := s.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
