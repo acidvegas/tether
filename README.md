@@ -204,7 +204,7 @@ TTS_VOICE=af_heart                  # the voice name, or the ElevenLabs voice ID
 TTS_NAME=Heart                      # optional: the name shown in Settings
 ```
 
-It then shows up in Settings → Car mode → Voice as "*name* (server)". tether asks the endpoint for MP3 and plays it on the phone, so the key never leaves the server; each text is kept in `~/.local/state/tether/voice/` *(the 1,000 most recently said)*, so a line is only made once. Turning car mode on makes the common lines, like permission prompts, ahead of time. If the server voice fails, the phone's voice says it instead. The file is read on every request, so changes need no restart.
+It then shows up in Settings → Car mode → Voice as "*name* (server)". tether asks the endpoint for MP3 and plays it on the phone, so the key never leaves the server; each text is kept in `~/.local/state/tether/voice/` *(the 1,000 most recently said)*, so a line is only made once. Turning car mode on makes the common lines, like permission prompts, ahead of time. Voice models often come out quiet, so when `ffmpeg` is installed each clip is raised to about -15 LUFS, with its peaks limited. If the server voice fails, the phone's voice says it instead. The file is read on every request, so changes need no restart.
 
 ## Server transcription
 

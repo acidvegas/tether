@@ -16,8 +16,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -151,7 +154,7 @@ var ttsCache = struct {
 
 // ttsSay returns the MP3 of text in the server voice, from the cache when it was said before.
 func ttsSay(ctx context.Context, cfg map[string]string, text string) ([]byte, error) {
-	key := sha256.Sum256([]byte(cfg["TTS_PROVIDER"] + "\x00" + cfg["TTS_URL"] + "\x00" + cfg["TTS_MODEL"] + "\x00" + cfg["TTS_VOICE"] + "\x00" + text))
+	key := sha256.Sum256([]byte("loud\x00" + cfg["TTS_PROVIDER"] + "\x00" + cfg["TTS_URL"] + "\x00" + cfg["TTS_MODEL"] + "\x00" + cfg["TTS_VOICE"] + "\x00" + text))
 	ttsCache.Lock()
 	audio, ok := ttsCache.m[key]
 	ttsCache.Unlock()
@@ -188,10 +191,48 @@ func ttsRun(key [32]byte, cfg map[string]string, text string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("voice server: %s: %s", resp.Status, clip(strings.TrimSpace(string(audio)), 200))
 	}
+	audio = louder(audio)
 	ttsRemember(key, audio)
 	ttsDiskSave(key, audio)
 	return audio, nil
 }
+
+// louder brings a clip up to about the loudness of other audio on a phone, when ffmpeg is installed:
+// voice models often come out quiet (around -20 LUFS). It measures the clip, raises it to
+// ttsLoudness and limits the peaks so they don't clip; on any failure the clip stays as it was.
+func louder(audio []byte) []byte {
+	ff, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		return audio
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	measure := exec.CommandContext(ctx, ff, "-hide_banner", "-nostats", "-i", "pipe:0", "-af", "ebur128", "-f", "null", "-")
+	measure.Stdin = bytes.NewReader(audio)
+	out, _ := measure.CombinedOutput()
+	m := loudnessRe.FindAllSubmatch(out, -1)
+	if len(m) == 0 {
+		return audio
+	}
+	now, err := strconv.ParseFloat(string(m[len(m)-1][1]), 64)
+	gain := ttsLoudness - now
+	if err != nil || gain < 1 || gain > 20 {
+		return audio
+	}
+	raise := exec.CommandContext(ctx, ff, "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
+		"-af", fmt.Sprintf("volume=%.1fdB,alimiter=limit=0.89:attack=1:release=40:level=false", gain),
+		"-c:a", "libmp3lame", "-b:a", "128k", "-f", "mp3", "pipe:1")
+	raise.Stdin = bytes.NewReader(audio)
+	if louder, err := raise.Output(); err == nil && len(louder) > 0 {
+		return louder
+	}
+	return audio
+}
+
+// The level clips are raised to; the limiter takes about 2 LU back, so they land near -15 LUFS.
+const ttsLoudness = -13.0
+
+var loudnessRe = regexp.MustCompile(`I:\s+(-?[0-9.]+) LUFS`)
 
 func ttsRemember(key [32]byte, audio []byte) {
 	ttsCache.Lock()
