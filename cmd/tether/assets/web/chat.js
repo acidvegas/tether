@@ -724,6 +724,24 @@ function renderEvent(v, e) {
 	}
 }
 
+// Question text, with its URLs as links that open in a new tab.
+function askText(text) {
+	const d = el('div', 'ask-text');
+	const s = text || '';
+	let at = 0;
+	for (const m of s.matchAll(/https?:\/\/[^\s<>"')\]]+/g)) {
+		const url = m[0].replace(/[.,;:!?]+$/, '');
+		const a = el('a', null, url);
+		a.href = url;
+		a.target = '_blank';
+		a.rel = 'noopener noreferrer';
+		d.append(s.slice(at, m.index), a);
+		at = m.index + url.length;
+	}
+	d.append(s.slice(at));
+	return d;
+}
+
 // A question card. One question shows directly; several (or a multi-select) get tabs like Claude's
 // own menu: one question at a time, then a SUBMIT tab that reviews the answers. Every question has
 // a "type your own" box. The server turns the answers into the keys Claude's menu expects.
@@ -797,7 +815,7 @@ function askCard(v, e) {
 		if (active === qs.length) { // review tab
 			qs.forEach((q, k) => {
 				const row = el('div', 'ask-review');
-				row.append(el('div', 'ask-text', q.question), el('div', answered(k) ? 'ask-pick' : 'ask-missing', answered(k) ? `→ ${answerLabel(k)}` : '→ not answered'));
+				row.append(askText(q.question), el('div', answered(k) ? 'ask-pick' : 'ask-missing', answered(k) ? `→ ${answerLabel(k)}` : '→ not answered'));
 				panel.append(row);
 			});
 			const b = el('button', 'btn', 'Submit');
@@ -810,7 +828,7 @@ function askCard(v, e) {
 		}
 		const q = qs[i];
 		if (q.header) panel.append(el('div', 'ask-head', q.header.toUpperCase()));
-		panel.append(el('div', 'ask-text', q.question));
+		panel.append(askText(q.question));
 		const opts = el('div', 'ask-opts');
 		const refresh = () => opts.querySelectorAll('.ask-opt').forEach((x, k) => x.classList.toggle('on', picks[i].has(k + 1)));
 		q.options.forEach((o, j) => {
@@ -864,7 +882,7 @@ function askCard(v, e) {
 		tabs.remove();
 		err.remove();
 		panel.replaceChildren();
-		qs.forEach((q) => panel.append(el('div', 'ask-text', q.question)));
+		qs.forEach((q) => panel.append(askText(q.question)));
 		panel.append(el('div', 'ask-answer', /^The user doesn't want to proceed/.test(text) ? 'Cancelled' : text));
 	};
 	show(0);
@@ -915,7 +933,7 @@ function chatStatus(v, state, activity, prompt) {
 			card.append(codeBlock(tool.code, tool.lang, 'ask-body'));
 		} else if (prompt.body) card.append(el('pre', 'ask-body', prompt.body));
 		else if (tool) card.append((tool.item || tool.card).querySelector('.tool-head').cloneNode(true));
-		card.append(el('div', 'ask-text', prompt.question));
+		card.append(askText(prompt.question));
 		const why = el('div', 'ask-explain');
 		why.hidden = true;
 		card.append(why);
