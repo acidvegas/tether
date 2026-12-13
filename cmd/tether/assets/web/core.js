@@ -67,6 +67,7 @@ function toast(msg) {
 let offlineSince = 0;
 function connection(ok) {
 	$('conn').hidden = ok;
+	carConnection(ok); // car mode says when the signal drops
 	if (!ok) {
 		offlineSince ||= Date.now();
 		const n = outbox().length;

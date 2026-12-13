@@ -500,6 +500,7 @@ async function carUpdate(v, data, wasLive) {
 	const c = v.chat;
 	if (!carOn(v.name) || !wasLive) { c.car = { state: data.state, prompt: '' }; return; }
 	const car = c.car || (c.car = { state: data.state, prompt: '' });
+	keepChoppyClip();
 	const here = carHere();
 	for (const e of data.events) {
 		if (e.k !== 'ask' || !e.questions?.length) continue;
@@ -522,6 +523,42 @@ async function carUpdate(v, data, wasLive) {
 		if (was === 'working') speak(DONE_CUES[Math.floor(Math.random() * DONE_CUES.length)]); // right away, while the summary is made
 		await saySummary(v, car);
 	}
+}
+
+// Said when the connection drops in car mode. A server voice can't be reached then, so its clip is
+// fetched while there's signal and kept in memory; the phone's own voices work offline.
+const CHOPPY_LINE = 'Our signal is a little choppy. Give me a minute.';
+let choppyClip = null; // { voice, url }, or { voice } while it's fetched
+async function keepChoppyClip() {
+	if (!useServerVoice() || choppyClip?.voice === serverVoice) return;
+	const voice = serverVoice;
+	choppyClip = { voice };
+	try {
+		const res = await fetch(`/api/voice?${new URLSearchParams({ text: CHOPPY_LINE })}`, { signal: AbortSignal.timeout(20000) });
+		if (!res.ok) throw new Error(`HTTP ${res.status}`);
+		choppyClip = { voice, url: URL.createObjectURL(await res.blob()) };
+	} catch { choppyClip = null; } // tried again on the next poll
+}
+
+// Called with every connection check. Says CHOPPY_LINE once per outage, after it has lasted a few
+// seconds, so a quick blip or tether restarting says nothing.
+let choppyTimer = 0;
+let choppySaid = false;
+function carConnection(ok) {
+	if (ok) { clearTimeout(choppyTimer); choppyTimer = 0; choppySaid = false; return; }
+	if (choppyTimer || choppySaid) return;
+	choppyTimer = setTimeout(() => {
+		choppyTimer = 0;
+		const v = view;
+		if (!v || !carOn(v.name) || !carHere()) return;
+		choppySaid = true;
+		stopSpeaking();
+		if (useServerVoice() && choppyClip?.url) {
+			carAudio.src = choppyClip.url;
+			carAudio.playbackRate = voiceRate() / 0.95;
+			carAudio.play().catch(() => {});
+		} else speak(CHOPPY_LINE);
+	}, 5000);
 }
 
 // Only the tab you're using speaks: on a phone that's tether on screen, on a desktop the focused window.

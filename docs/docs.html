@@ -173,6 +173,7 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 			<li><b>Narrate while working</b> (Settings → Car mode, off by default) says the first sentence of what Claude is thinking or noting as it works, at most one line every 15 seconds. A prompt, a question or the end of the turn cuts it off.</li>
 			<li>Only the tab you are using speaks: tether on screen on a phone, the focused window on a desktop. Coming back to a tab says only the latest thing you missed, the open prompt or question, or else the last reply's summary.</li>
 			<li>Answering a card, answering by voice or sending a message stops what it was saying. On a card of several questions, each next question is read out as you answer.</li>
+			<li>If the connection drops for more than a few seconds, it says "Our signal is a little choppy. Give me a minute.", once per outage. A server voice's clip is fetched ahead, so this works with no signal.</li>
 			<li>Numbers, symbols, abbreviations and tech words are said the way people say them: "Python3" is "Python three", "PR #42" "P R number forty-two", "e.g." "for example", tmux "tee mux".</li>
 		</ul>
 		<p>For a speaking style, write it in plain words in <code>~/.config/tether/voice-style.md</code>, like "talk like a laid-back friend". Edits apply at once.</p>
