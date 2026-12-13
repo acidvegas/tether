@@ -1,0 +1,190 @@
+// tether - Developed by acidvegas in Go (https://github.com/acidvegas)
+// cmd/tether/tts.go
+
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// A server voice for car mode, as an option next to the phone's own voices: any OpenAI-compatible
+// speech endpoint (OpenAI, or a local server such as Kokoro-FastAPI or LocalAI) or ElevenLabs.
+// tether calls it, so the key never reaches the browser, and plays back the MP3 it returns.
+
+const (
+	ttsTimeout  = 60 * time.Second
+	ttsMaxText  = 2000
+	ttsCacheMax = 200
+)
+
+func ttsConfigPath() string {
+	if d := os.Getenv("XDG_CONFIG_HOME"); d != "" {
+		return filepath.Join(d, "tether", "tts.env")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".config", "tether", "tts.env")
+}
+
+// ttsConfig reads TTS_PROVIDER (openai or elevenlabs), TTS_URL, TTS_KEY, TTS_MODEL and TTS_VOICE;
+// no file, or no voice, means no server voice.
+func ttsConfig() map[string]string {
+	f, err := os.Open(ttsConfigPath())
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	cfg := map[string]string{}
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		k, v, ok := strings.Cut(strings.TrimSpace(sc.Text()), "=")
+		if ok && !strings.HasPrefix(k, "#") {
+			cfg[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'`)
+		}
+	}
+	if cfg["TTS_PROVIDER"] == "" {
+		cfg["TTS_PROVIDER"] = "openai"
+	}
+	switch cfg["TTS_PROVIDER"] {
+	case "openai":
+		if cfg["TTS_URL"] == "" {
+			cfg["TTS_URL"] = "https://api.openai.com/v1"
+		}
+		if cfg["TTS_MODEL"] == "" {
+			cfg["TTS_MODEL"] = "tts-1"
+		}
+	case "elevenlabs":
+		if cfg["TTS_URL"] == "" {
+			cfg["TTS_URL"] = "https://api.elevenlabs.io/v1"
+		}
+		if cfg["TTS_MODEL"] == "" {
+			cfg["TTS_MODEL"] = "eleven_flash_v2_5"
+		}
+	default:
+		return nil
+	}
+	if cfg["TTS_VOICE"] == "" {
+		return nil
+	}
+	return cfg
+}
+
+// ttsRequest builds the provider's request for text.
+func ttsRequest(ctx context.Context, cfg map[string]string, text string) (*http.Request, error) {
+	base := strings.TrimRight(cfg["TTS_URL"], "/")
+	var u string
+	var body any
+	if cfg["TTS_PROVIDER"] == "elevenlabs" {
+		u = base + "/text-to-speech/" + url.PathEscape(cfg["TTS_VOICE"]) + "?output_format=mp3_44100_128"
+		body = map[string]string{"text": text, "model_id": cfg["TTS_MODEL"]}
+	} else {
+		u = base + "/audio/speech"
+		body = map[string]string{"model": cfg["TTS_MODEL"], "voice": cfg["TTS_VOICE"], "input": text, "response_format": "mp3"}
+	}
+	data, _ := json.Marshal(body)
+	req, err := http.NewRequestWithContext(ctx, "POST", u, bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", pushUA)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "audio/mpeg")
+	if k := cfg["TTS_KEY"]; k != "" {
+		if cfg["TTS_PROVIDER"] == "elevenlabs" {
+			req.Header.Set("xi-api-key", k)
+		} else {
+			req.Header.Set("Authorization", "Bearer "+k)
+		}
+	}
+	return req, nil
+}
+
+var ttsCache = struct {
+	sync.Mutex
+	m map[[32]byte][]byte
+}{m: map[[32]byte][]byte{}}
+
+// ttsSay returns the MP3 of text in the server voice, from the cache when it was said before.
+func ttsSay(ctx context.Context, cfg map[string]string, text string) ([]byte, error) {
+	key := sha256.Sum256([]byte(cfg["TTS_PROVIDER"] + "\x00" + cfg["TTS_URL"] + "\x00" + cfg["TTS_MODEL"] + "\x00" + cfg["TTS_VOICE"] + "\x00" + text))
+	ttsCache.Lock()
+	audio, ok := ttsCache.m[key]
+	ttsCache.Unlock()
+	if ok {
+		return audio, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, ttsTimeout)
+	defer cancel()
+	req, err := ttsRequest(ctx, cfg, text)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	audio, err = io.ReadAll(io.LimitReader(resp.Body, 20<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("voice server: %s: %s", resp.Status, clip(strings.TrimSpace(string(audio)), 200))
+	}
+	ttsCache.Lock()
+	if len(ttsCache.m) >= ttsCacheMax {
+		clear(ttsCache.m)
+	}
+	ttsCache.m[key] = audio
+	ttsCache.Unlock()
+	return audio, nil
+}
+
+// handleVoiceInfo tells Settings whether a server voice is set up, and its name.
+func (s *server) handleVoiceInfo(w http.ResponseWriter, r *http.Request) {
+	cfg := ttsConfig()
+	if cfg == nil {
+		writeJSON(w, map[string]any{"server": false})
+		return
+	}
+	name := cfg["TTS_NAME"]
+	if name == "" {
+		name = cfg["TTS_VOICE"]
+	}
+	writeJSON(w, map[string]any{"server": true, "name": name})
+}
+
+// handleVoice speaks text in the server voice. The player asks for byte ranges, so ServeContent answers.
+func (s *server) handleVoice(w http.ResponseWriter, r *http.Request) {
+	cfg := ttsConfig()
+	if cfg == nil {
+		httpError(w, errors.New("no server voice set up"), http.StatusNotFound)
+		return
+	}
+	text := strings.TrimSpace(r.URL.Query().Get("text"))
+	if text == "" || len(text) > ttsMaxText {
+		httpError(w, errors.New("bad text"), http.StatusBadRequest)
+		return
+	}
+	audio, err := ttsSay(r.Context(), cfg, text)
+	if err != nil {
+		httpError(w, err, http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "audio/mpeg")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	http.ServeContent(w, r, "voice.mp3", time.Time{}, bytes.NewReader(audio))
+}

@@ -128,6 +128,8 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	mux.HandleFunc("POST /api/prompt", s.handlePrompt)
 	mux.HandleFunc("POST /api/explain", s.handleExplain)
 	mux.HandleFunc("GET /api/speech", s.handleSpeech)
+	mux.HandleFunc("GET /api/voice", s.handleVoice)
+	mux.HandleFunc("GET /api/voice/info", s.handleVoiceInfo)
 	mux.HandleFunc("GET /api/image", s.handleImage)
 	mux.HandleFunc("POST /api/upload", s.handleUpload)
 	mux.HandleFunc("GET /api/upload", s.handleUploadImage)

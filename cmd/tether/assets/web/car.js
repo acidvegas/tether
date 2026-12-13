@@ -1,6 +1,6 @@
 // tether - Developed by acidvegas in JavaScript (https://github.com/acidvegas)
 // cmd/tether/assets/web/car.js
-// Car mode: the phone speaks for the open session with its own built-in voices. At the end of each
+// Car mode: the phone speaks for the open session, with its own voices or a server voice. At the end of each
 // turn, Claude Haiku turns the reply into a line or two worth hearing; permission prompts and
 // Claude's questions are read out as they appear. On per session, per device.
 
@@ -23,30 +23,62 @@ function speakable(text) {
 		.trim();
 }
 
-// The voice and speed picked in Settings, per device.
+// The voice and speed picked in Settings, per device: a phone voice, or the server voice
+// (tts.env on the server, see README) when one is set up.
 const voiceRate = () => +(localStorage.getItem('tether.voice.rate') || 0.95);
 const voiceFor = () => {
 	const uri = localStorage.getItem('tether.voice');
 	return uri ? speechSynthesis.getVoices().find((x) => x.voiceURI === uri) : null;
 };
+let serverVoice = null; // its name, when the server has one
+api('/api/voice/info').then((r) => { serverVoice = r.server ? r.name : null; }).catch(() => {});
+const useServerVoice = () => serverVoice && localStorage.getItem('tether.voice') === 'server';
 
-// Sentences are spoken one at a time with a short breath between them; one long utterance runs them together.
+// Phone voices say one sentence at a time with a short breath between them; one long utterance runs
+// them together. A server voice gets the whole text, since its model paces itself.
 const SENTENCE_GAP = 400;
 let speechQueue = [];
 let speaking = false;
 
+// Server voice audio plays in one audio element, which a tap unlocks for later (see below).
+const carAudio = new Audio();
+const SILENT_AUDIO = 'data:audio/mp4;base64,AAAAHGZ0eXBNNEEgAAACAE00QSBpc29taXNvMgAAAxNtb292AAAAbG12aGQAAAAAAAAAAAAAAAAAAAPoAAAAyAABAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAACPXRyYWsAAABcdGtoZAAAAAMAAAAAAAAAAAAAAAEAAAAAAAAAyAAAAAAAAAAAAAAAAQEAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAACRlZHRzAAAAHGVsc3QAAAAAAAAAAQAAAMgAAAQAAAEAAAAAAbVtZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAAF3AAAAWwFXEAAAAAAAtaGRscgAAAAAAAAAAc291bgAAAAAAAAAAAAAAAFNvdW5kSGFuZGxlcgAAAAFgbWluZgAAABBzbWhkAAAAAAAAAAAAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAAAAEAAAEkc3RibAAAAGpzdHNkAAAAAAAAAAEAAABabXA0YQAAAAAAAAABAAAAAAAAAAAAAQAQAAAAAF3AAAAAAAA2ZXNkcwAAAAADgICAJQABAASAgIAXQBUAAAAAAH0AAAAFRwWAgIAFEwhW5QAGgICAAQIAAAAgc3R0cwAAAAAAAAACAAAABQAABAAAAAABAAACwAAAABxzdHNjAAAAAAAAAAEAAAABAAAABgAAAAEAAAAsc3RzegAAAAAAAAAAAAAABgAAABUAAAAEAAAABAAAAAQAAAAEAAAABAAAABRzdGNvAAAAAAAAAAEAAAM/AAAAGnNncGQBAAAAcm9sbAAAAAIAAAAB//8AAAAcc2JncAAAAAByb2xsAAAAAQAAAAYAAAABAAAAYnVkdGEAAABabWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAtaWxzdAAAACWpdG9vAAAAHWRhdGEAAAABAAAAAExhdmY2MC4xNi4xMDAAAAAIZnJlZQAAADFtZGF03gIATGF2YzYwLjMxLjEwMgACMEAOARggBwEYIAcBGCAHARggBwEYIAc=';
+
+// Browsers only let a page make sound after a tap. Car mode stays on across reloads, so the first
+// tap anywhere after one unlocks the speech voice and the audio element for later.
+let carUnlocked = false;
+function unlockSpeech() {
+	if (!carAudio.src || carAudio.ended || carAudio.paused) { carAudio.src = SILENT_AUDIO; carAudio.play().catch(() => {}); }
+	if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+}
+document.addEventListener('pointerdown', () => { if (!carUnlocked) { carUnlocked = true; unlockSpeech(); } }, { passive: true });
+
 function speak(text) {
-	if (!text || !('speechSynthesis' in window)) return;
+	if (!text) return;
 	const said = speakable(text);
-	speechQueue.push(...(said.match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [said]).map((x) => x.trim()).filter(Boolean));
+	if (!said) return;
+	if (useServerVoice()) speechQueue.push({ text: said, server: true });
+	else speechQueue.push(...(said.match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [said]).map((x) => x.trim()).filter(Boolean).map((x) => ({ text: x })));
 	if (!speaking) speakNext();
 }
 
-function speakNext() {
-	const line = speechQueue.shift();
-	if (!line) { speaking = false; return; }
+async function speakNext() {
+	const item = speechQueue.shift();
+	if (!item) { speaking = false; return; }
 	speaking = true;
-	const u = new SpeechSynthesisUtterance(line);
+	if (item.server) {
+		try {
+			const url = `/api/voice?${new URLSearchParams({ text: item.text })}`;
+			const res = await fetch(url); // made first, so the player's own requests hit the server's cache
+			if (!res.ok) throw new Error(`HTTP ${res.status}`);
+			carAudio.src = url;
+			carAudio.playbackRate = voiceRate() / 0.95;
+			carAudio.onended = carAudio.onerror = () => setTimeout(speakNext, SENTENCE_GAP);
+			await carAudio.play();
+			return;
+		} catch { /* the server voice failed: the phone's voice says it instead */ }
+	}
+	const u = new SpeechSynthesisUtterance(item.text);
 	u.rate = voiceRate();
 	const voice = voiceFor();
 	if (voice) { u.voice = voice; u.lang = voice.lang; }
@@ -57,28 +89,33 @@ function speakNext() {
 function stopSpeaking() {
 	speechQueue = [];
 	speaking = false;
+	carAudio.pause();
 	speechSynthesis?.cancel();
 }
 
-// Settings: the voices the browser offers, and the speed. Some browsers fill the list in late, so it
-// is asked for again a few times; with none on offer the picker is hidden and the default voice speaks.
+// Settings: the server voice, the voices the browser offers, and the speed. Some browsers fill the
+// list in late, so it is asked for again a few times.
 function renderVoices(tries = 0) {
 	const pick = $('voice-pick'), note = $('voice-note');
 	const voices = 'speechSynthesis' in window ? speechSynthesis.getVoices().filter((x) => /^en/i.test(x.lang)).sort((a, b) => a.name.localeCompare(b.name)) : [];
 	if (!voices.length && tries < 8 && 'speechSynthesis' in window) setTimeout(() => renderVoices(tries + 1), 250);
 	const cur = localStorage.getItem('tether.voice') || '';
-	pick.replaceChildren(new Option('Default voice', ''), ...voices.map((x) => new Option(`${x.name}${/premium/i.test(x.voiceURI) ? " (Premium)" : /enhanced/i.test(x.voiceURI) ? " (Enhanced)" : ""} · ${x.lang}`, x.voiceURI, false, x.voiceURI === cur)));
-	pick.hidden = !voices.length;
-	note.hidden = !!voices.length;
+	const opts = [new Option('Default voice', '')];
+	if (serverVoice) opts.push(new Option(`${serverVoice} (server)`, 'server', false, cur === 'server'));
+	opts.push(...voices.map((x) => new Option(`${x.name}${/premium/i.test(x.voiceURI) ? ' (Premium)' : /enhanced/i.test(x.voiceURI) ? ' (Enhanced)' : ''} · ${x.lang}`, x.voiceURI, false, x.voiceURI === cur)));
+	pick.replaceChildren(...opts);
+	pick.hidden = opts.length < 2;
+	note.hidden = opts.length > 1;
 	note.textContent = 'This browser offers tether no voices to choose from, so car mode uses its default voice.';
 	$('voice-rate').value = voiceRate();
 	$('voice-rate-val').textContent = `${voiceRate().toFixed(2)}×`;
-	$('voice-val').textContent = `${(voices.find((x) => x.voiceURI === cur)?.name || 'Default')} · ${voiceRate().toFixed(2)}×`;
+	const name = useServerVoice() ? serverVoice : voices.find((x) => x.voiceURI === cur)?.name || 'Default';
+	$('voice-val').textContent = `${name} · ${voiceRate().toFixed(2)}×`;
 }
 if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => { if ($('settings-dialog').open) renderVoices(); };
 $('voice-pick').onchange = (e) => { e.target.value ? localStorage.setItem('tether.voice', e.target.value) : localStorage.removeItem('tether.voice'); renderVoices(8); };
 $('voice-rate').oninput = (e) => { localStorage.setItem('tether.voice.rate', e.target.value); renderVoices(8); };
-$('voice-test').onclick = () => { stopSpeaking(); speak('Claude finished. I fixed the bug and the tests pass. The diff is on the screen if you want a look.'); };
+$('voice-test').onclick = () => { stopSpeaking(); unlockSpeech(); speak('Claude finished. I fixed the bug and the tests pass. The diff is on the screen if you want a look.'); };
 
 const CAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 16V12l2-5h10l2 5v4M3 16h18v2H3zM7.5 16v2.5M16.5 16v2.5M5 12h14"/></svg>';
 
@@ -98,6 +135,7 @@ $('car-item').onclick = () => {
 		toast('Car mode off');
 	} else {
 		localStorage.setItem(key, '1');
+		unlockSpeech();
 		speak('Car mode on.'); // speaking from a tap is what lets iPhones speak later without one
 		if (view.chat) view.chat.car = { state: view.chat.state, prompt: '' };
 	}

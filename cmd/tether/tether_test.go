@@ -1208,3 +1208,39 @@ func TestReplySigning(t *testing.T) {
 		t.Fatal("junk accepted")
 	}
 }
+
+func TestTTS(t *testing.T) {
+	var gotPath, gotAuth, gotKey string
+	var gotBody map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotAuth, gotKey = r.URL.String(), r.Header.Get("Authorization"), r.Header.Get("xi-api-key")
+		json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Write([]byte("MP3"))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	if ttsConfig() != nil {
+		t.Fatal("no file should mean no server voice")
+	}
+	os.MkdirAll(filepath.Join(dir, "tether"), 0o700)
+	write := func(s string) { os.WriteFile(filepath.Join(dir, "tether", "tts.env"), []byte(s), 0o600) }
+
+	write("TTS_URL=" + srv.URL + "/v1\nTTS_KEY=k1\nTTS_VOICE=alloy\n")
+	audio, err := ttsSay(t.Context(), ttsConfig(), "hello there")
+	if err != nil || string(audio) != "MP3" || gotPath != "/v1/audio/speech" || gotAuth != "Bearer k1" ||
+		gotBody["voice"] != "alloy" || gotBody["input"] != "hello there" || gotBody["model"] != "tts-1" || gotBody["response_format"] != "mp3" {
+		t.Fatalf("openai: %q %v path=%s auth=%s body=%v", audio, err, gotPath, gotAuth, gotBody)
+	}
+
+	write("TTS_PROVIDER=elevenlabs\nTTS_URL=" + srv.URL + "/v1\nTTS_KEY=k2\nTTS_VOICE=abc123\n")
+	if _, err := ttsSay(t.Context(), ttsConfig(), "hi"); err != nil || gotPath != "/v1/text-to-speech/abc123?output_format=mp3_44100_128" ||
+		gotKey != "k2" || gotBody["text"] != "hi" || gotBody["model_id"] != "eleven_flash_v2_5" {
+		t.Fatalf("elevenlabs: %v path=%s key=%s body=%v", err, gotPath, gotKey, gotBody)
+	}
+
+	write("TTS_PROVIDER=other\nTTS_VOICE=x\n")
+	if ttsConfig() != nil {
+		t.Fatal("unknown provider accepted")
+	}
+}
