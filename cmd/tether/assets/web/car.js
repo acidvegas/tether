@@ -67,7 +67,7 @@ function renderVoices(tries = 0) {
 	const voices = 'speechSynthesis' in window ? speechSynthesis.getVoices().filter((x) => /^en/i.test(x.lang)).sort((a, b) => a.name.localeCompare(b.name)) : [];
 	if (!voices.length && tries < 8 && 'speechSynthesis' in window) setTimeout(() => renderVoices(tries + 1), 250);
 	const cur = localStorage.getItem('tether.voice') || '';
-	pick.replaceChildren(new Option('Default voice', ''), ...voices.map((x) => new Option(`${x.name} (${x.lang})`, x.voiceURI, false, x.voiceURI === cur)));
+	pick.replaceChildren(new Option('Default voice', ''), ...voices.map((x) => new Option(`${x.name}${/premium/i.test(x.voiceURI) ? " (Premium)" : /enhanced/i.test(x.voiceURI) ? " (Enhanced)" : ""} · ${x.lang}`, x.voiceURI, false, x.voiceURI === cur)));
 	pick.hidden = !voices.length;
 	note.hidden = !!voices.length;
 	note.textContent = 'This browser offers tether no voices to choose from, so car mode uses its default voice.';
