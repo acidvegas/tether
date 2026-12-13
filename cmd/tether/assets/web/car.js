@@ -56,7 +56,7 @@ function unlockSpeech() {
 	if (!carAudio.src || carAudio.ended || carAudio.paused) { carAudio.src = SILENT_AUDIO; carAudio.play().catch(() => {}); }
 	if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
 }
-document.addEventListener('pointerdown', () => { if (!carUnlocked) { carUnlocked = true; unlockSpeech(); } }, { passive: true });
+document.addEventListener('pointerdown', () => { if (!carUnlocked) { carUnlocked = true; unlockSpeech(); wheelHold(); } }, { passive: true });
 
 function speak(text) {
 	if (!text) return;
@@ -79,12 +79,14 @@ let speechNow = null; // the item being said
 async function speakNext() {
 	const item = speechQueue.shift();
 	speechNow = item || null;
-	if (!item) { speaking = false; return; }
+	if (!item) { speaking = false; wheelHold(); return; }
 	speaking = true;
+	carScreen(item.line || item.text);
 	if (item.narr && !speechQueue.some((x) => x.narr)) narrStarted = Date.now(); // the line itself, not the skip before it
 	const gen = speechGen;
 	const next = (gap) => () => { if (gen === speechGen) setTimeout(() => gen === speechGen && speakNext(), gap); };
 	if (item.clip) { // a server voice clip kept in memory (see keepClips)
+		carAudio.loop = false;
 		carAudio.src = item.clip;
 		carAudio.playbackRate = voiceRate() / 0.95;
 		carAudio.onended = carAudio.onerror = next(SERVER_GAP);
@@ -97,6 +99,7 @@ async function speakNext() {
 			const res = await fetch(url, { signal: AbortSignal.timeout(20000) }); // made first, so the player's own requests hit the server's cache
 			if (gen !== speechGen) return; // stopped while the clip was made
 			if (!res.ok) throw new Error(`HTTP ${res.status}`);
+			carAudio.loop = false;
 			carAudio.src = url;
 			carAudio.playbackRate = voiceRate() / 0.95;
 			carAudio.onended = carAudio.onerror = next(SERVER_GAP);
@@ -170,12 +173,70 @@ function cutNarration() {
 	}
 }
 
+// Steering wheel controls (Settings, per device): the car's next and previous track buttons, and
+// play/pause, reach tether through the Media Session API, and the car's screen shows what's said as
+// the track title. Both need tether to own the phone's "now playing", so while car mode is open it
+// plays silence on a loop, which pauses other music. The hang-up button is a phone call control,
+// which web pages never get.
+const wheelOn = () => localStorage.getItem('tether.car.wheel') === '1' && 'mediaSession' in navigator;
+const wheelActive = () => wheelOn() && !!view && carOn(view.name) && $('view').classList.contains('car');
+
+// Keeps the now-playing slot while nothing is said, or lets it go when car mode or the setting is off.
+function wheelHold() {
+	if (!wheelActive()) {
+		if (carAudio.loop) { carAudio.loop = false; carAudio.pause(); }
+		if ('mediaSession' in navigator && navigator.mediaSession.metadata) navigator.mediaSession.metadata = null;
+		return;
+	}
+	if (speaking) return;
+	if (!carAudio.loop || carAudio.paused) { // after a reload this waits for the first tap, like all car mode sound
+		carAudio.loop = true;
+		carAudio.src = SILENT_AUDIO;
+		carAudio.onended = carAudio.onerror = null;
+		carAudio.play().catch(() => {});
+	}
+	navigator.mediaSession.playbackState = 'playing';
+	if (listening) return; // the screen shows what you're saying
+	const s = live.find((x) => x.name === view.name);
+	carScreen(s ? s.title || s.project || view.name : view.name);
+}
+
+// The car's screen: line as the track title, the project and state as the artist.
+function carScreen(line) {
+	if (!wheelActive() || !line) return;
+	const s = live.find((x) => x.name === view.name);
+	const title = line.replace(/\s+/g, ' ').slice(0, 160), artist = `${s?.project || 'tether'} · ${STATE_LABEL[s?.state] || 'car mode'}`;
+	const m = navigator.mediaSession.metadata;
+	if (m && m.title === title && m.artist === artist) return; // unchanged: some car screens flicker on every update
+	navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album: 'tether', artwork: [{ src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' }] });
+}
+
+// Next track: talk, and press it again to stop and send. Previous track: say again. Play or pause:
+// be quiet, and drop what was being said into the mic.
+function wheelButtons() {
+	if (!('mediaSession' in navigator)) return;
+	const act = (fn) => () => { if (wheelActive()) fn(); };
+	navigator.mediaSession.setActionHandler('nexttrack', act(() => {
+		if (listening) { sendAfter = true; listening.stop(); return; }
+		setCarText('');
+		listen();
+	}));
+	navigator.mediaSession.setActionHandler('previoustrack', act(() => $('car-again').click()));
+	const quiet = act(() => {
+		if (listening) { sendAfter = false; listening.stop(); setCarText(''); }
+		stopSpeaking();
+	});
+	navigator.mediaSession.setActionHandler('play', quiet);
+	navigator.mediaSession.setActionHandler('pause', quiet);
+}
+
 function stopSpeaking() {
 	speechGen++;
 	speechQueue = [];
 	speaking = false;
 	carAudio.pause();
 	carAudio.onended = carAudio.onerror = null;
+	wheelHold();
 	window.speechSynthesis?.cancel();
 }
 
@@ -194,6 +255,8 @@ function renderVoices(tries = 0) {
 	note.hidden = opts.length > 1;
 	note.textContent = 'This browser offers tether no voices to choose from, so car mode uses its default voice.';
 	$('narrate-on').checked = narrateOn();
+	$('wheel-on').checked = localStorage.getItem('tether.car.wheel') === '1';
+	$('wheel-row').hidden = !('mediaSession' in navigator);
 	$('voice-rate').value = voiceRate();
 	$('voice-rate-val').textContent = `${voiceRate().toFixed(2)}×`;
 	const name = useServerVoice() ? serverVoice : (cur && voices.find((x) => x.voiceURI === cur)?.name) || 'Default';
@@ -202,6 +265,11 @@ function renderVoices(tries = 0) {
 if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => { if ($('settings-dialog').open) renderVoices(); };
 $('voice-pick').onchange = (e) => { e.target.value ? localStorage.setItem('tether.voice', e.target.value) : localStorage.removeItem('tether.voice'); renderVoices(8); };
 $('voice-rate').oninput = (e) => { localStorage.setItem('tether.voice.rate', e.target.value); renderVoices(8); };
+wheelButtons();
+$('wheel-on').onchange = (e) => {
+	e.target.checked ? localStorage.setItem('tether.car.wheel', '1') : localStorage.removeItem('tether.car.wheel');
+	wheelHold(); // this change event is a tap, so the silent loop may start now
+};
 $('narrate-on').onchange = (e) => (e.target.checked ? localStorage.setItem('tether.car.narrate', '1') : localStorage.removeItem('tether.car.narrate'));
 $('voice-test').onclick = () => { stopSpeaking(); unlockSpeech(); speak('Claude finished. I fixed the bug and the tests pass. The diff is on the screen if you want a look.'); };
 
@@ -230,6 +298,7 @@ function carPanel() {
 	carMenu(); // the desktop toolbar shows it without opening the menu
 	if (!on && listening) listening.stop();
 	if (!on) growCompose(); // back from hidden: size it to its text
+	wheelHold();
 }
 
 function micState(busy) {
@@ -249,10 +318,12 @@ function carLeave() {
 	if (listening) listening.stop();
 	setCarText('');
 	$('view').classList.remove('car');
+	wheelHold();
 }
 
 function setCarText(text) {
 	$('car-text').value = text;
+	if (listening && text) carScreen(`You: ${text.slice(-120)}`);
 	carHint();
 	renderCarView();
 }
@@ -567,7 +638,7 @@ function keepClips() {
 }
 
 // A queue item for line: its kept clip in the server voice, or the line for a voice to say.
-const lineItem = (line) => (useServerVoice() && clips.urls.has(line) ? { clip: clips.urls.get(line) } : useServerVoice() ? { text: line, server: true } : { text: line, phone: true });
+const lineItem = (line) => (useServerVoice() && clips.urls.has(line) ? { clip: clips.urls.get(line), line } : useServerVoice() ? { text: line, server: true } : { text: line, phone: true });
 
 // Called with every connection check. A drop is announced after it has lasted a few seconds, so a
 // blip or tether restarting says nothing, and its return is announced too. Once a drop has been
