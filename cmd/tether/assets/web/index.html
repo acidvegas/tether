@@ -126,7 +126,8 @@
 		<button data-key="kbd" aria-label="Type into terminal">⌨</button>
 	</nav>
 	<div id="car-panel" class="car-panel">
-		<textarea id="car-text" class="car-text" rows="2" placeholder="Tap the mic and talk" aria-label="Message"></textarea>
+		<div id="car-view" class="car-view" role="button" tabindex="0" aria-label="Edit with the keyboard"></div>
+		<textarea id="car-text" class="car-text" rows="2" aria-label="Message" hidden></textarea>
 		<p id="car-hint" class="car-hint"></p>
 		<div class="car-row">
 			<button type="button" id="car-clear" class="car-side" aria-label="Clear" title="Clear"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>

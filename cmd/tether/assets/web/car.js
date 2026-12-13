@@ -152,6 +152,25 @@ function micState(busy) {
 function setCarText(text) {
 	$('car-text').value = text;
 	carHint();
+	renderCarView();
+}
+
+// What was heard, the last few words large and the rest above them smaller, kept scrolled to the end.
+// A tap switches to the plain text box to edit with the keyboard.
+const CAR_RECENT = 12; // words shown large
+function renderCarView() {
+	const box = $('car-view');
+	const words = $('car-text').value.trim().split(/\s+/).filter(Boolean);
+	const cut = Math.max(0, words.length - CAR_RECENT);
+	if (!words.length) box.replaceChildren(el('span', 'car-empty', 'Tap the mic and talk'));
+	else box.replaceChildren(...(cut ? [el('span', 'car-old', words.slice(0, cut).join(' '))] : []), el('span', 'car-new', words.slice(cut).join(' ')));
+	box.scrollTop = box.scrollHeight;
+}
+
+function growCarText() {
+	const t = $('car-text');
+	t.style.height = 'auto';
+	t.style.height = `${t.scrollHeight}px`;
 }
 
 const joinWords = (a, b) => [a, b].filter(Boolean).join(' ');
@@ -277,7 +296,23 @@ $('car-clear').onclick = () => { sendAfter = false; if (listening) listening.sto
 $('car-send').onclick = () => {
 	if (listening) { sendAfter = true; listening.stop(); } else carSend();
 };
-$('car-text').oninput = carHint;
+$('car-text').oninput = () => { carHint(); growCarText(); };
+$('car-view').onclick = () => {
+	if (listening) listening.stop();
+	$('car-view').hidden = true;
+	const t = $('car-text');
+	t.hidden = false;
+	growCarText();
+	t.focus();
+	t.setSelectionRange(t.value.length, t.value.length);
+	t.scrollTop = t.scrollHeight;
+};
+$('car-text').onblur = () => {
+	$('car-text').hidden = true;
+	$('car-view').hidden = false;
+	renderCarView();
+};
+renderCarView();
 
 $('car-item').onclick = () => {
 	if (!view) return;
