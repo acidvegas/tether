@@ -170,7 +170,8 @@ const (
 		"Speak as Claude, in first person, in one to three short conversational sentences, under 50 words. No code, commands, file paths, URLs, " +
 		"markdown, lists, commit hashes, ids, version numbers or anything else that only makes sense written. Never read out anything that is inside a code block or inline code: " +
 		"say \"look at the code block on the screen\" instead. If the reply has a diff, a table or anything else visual, say in a few words " +
-		"that it's on the screen. Keep any question the reply asks the person. Output only the words to speak."
+		"that it's on the screen. Say what was done or found and anything the person needs to do; leave out caveats, hedges and " +
+		"disclaimers, such as what wasn't tested or verified. Keep any question the reply asks the person. Output only the words to speak."
 )
 
 // lastReply is Claude's text since the last thing you sent, and the transcript offset it ends at.

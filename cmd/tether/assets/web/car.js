@@ -155,15 +155,24 @@ function setCarText(text) {
 	renderCarView();
 }
 
-// What was heard, the last few words large and the rest above them smaller, kept scrolled to the end.
-// A tap switches to the plain text box to edit with the keyboard.
-const CAR_RECENT = 12; // words shown large
+// What was heard: the last two lines large, earlier ones above them smaller, kept scrolled to the end.
+// Only whole lines move to the small text, so words don't jump between sizes as they come in. A tap
+// switches to the plain text box to edit with the keyboard.
+let carSplit = 0; // words before this are in the small text
 function renderCarView() {
 	const box = $('car-view');
 	const words = $('car-text').value.trim().split(/\s+/).filter(Boolean);
-	const cut = Math.max(0, words.length - CAR_RECENT);
-	if (!words.length) box.replaceChildren(el('span', 'car-empty', 'Tap the mic and talk'));
-	else box.replaceChildren(...(cut ? [el('span', 'car-old', words.slice(0, cut).join(' '))] : []), el('span', 'car-new', words.slice(cut).join(' ')));
+	if (carSplit > words.length) carSplit = 0;
+	if (!words.length) { box.replaceChildren(el('span', 'car-empty', 'Tap the mic and talk')); return; }
+	const fill = () => {
+		const now = el('span', 'car-new');
+		now.append(...words.slice(carSplit).map((w) => el('span', null, `${w} `)));
+		box.replaceChildren(...(carSplit ? [el('span', 'car-old', words.slice(0, carSplit).join(' '))] : []), now);
+		return now;
+	};
+	const tops = [...fill().children].map((x) => x.offsetTop);
+	const lines = [...new Set(tops)];
+	if (lines.length > 2) { carSplit += tops.indexOf(lines[lines.length - 2]); fill(); }
 	box.scrollTop = box.scrollHeight;
 }
 
