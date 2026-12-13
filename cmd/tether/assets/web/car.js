@@ -237,8 +237,9 @@ function wheelButtons() {
 	if (!('mediaSession' in navigator)) return;
 	const act = (fn) => () => { if (wheelActive()) fn(); };
 	navigator.mediaSession.setActionHandler('nexttrack', act(() => {
-		if (listening) { sendAfter = true; listening.stop(); return; }
+		if (listening) { sendAfter = true; listening.stop(); return; } // if the car does send it while the mic is open
 		setCarText('');
+		autoSend = true;
 		listen();
 	}));
 	navigator.mediaSession.setActionHandler('previoustrack', act(() => $('car-again').click()));
@@ -390,8 +391,26 @@ function audioMode(type) {
 	if (navigator.audioSession) navigator.audioSession.type = type;
 }
 
+// A mic opened from the steering wheel sends on its own once you stop talking: while the mic is open
+// the car is in call mode and sends no music buttons, so a second press can't reach tether.
+const QUIET_SEND = 2000; // this long after your last word
+const NO_WORDS = 10000; // and gives up, sending nothing, if you say nothing this long
+let autoSend = false;
+let quietTimer = 0;
+function quietSoon(words) {
+	if (!autoSend) return;
+	clearTimeout(quietTimer);
+	quietTimer = setTimeout(() => {
+		if (!listening) return;
+		sendAfter = words;
+		listening.stop();
+	}, words ? QUIET_SEND : NO_WORDS);
+}
+
 function heard() {
 	listening = null;
+	autoSend = false;
+	clearTimeout(quietTimer);
 	audioMode('playback');
 	micState();
 	carHint();
@@ -404,7 +423,7 @@ function listen() {
 	audioMode('play-and-record');
 	if (browserSTT) listenBrowser();
 	else if (serverSTT) listenServer();
-	else toast('This browser can\'t listen here. Tap the text and use the keyboard\'s mic.');
+	else { autoSend = false; toast('This browser can\'t listen here. Tap the text and use the keyboard\'s mic.'); }
 }
 
 function listenBrowser() {
@@ -417,6 +436,7 @@ function listenBrowser() {
 	rec.onresult = (e) => {
 		got = true;
 		setCarText(joinWords(before, [...e.results].map((r) => r[0].transcript).join('').trim()));
+		quietSoon(true);
 	};
 	rec.onerror = (e) => { if (e.error !== 'no-speech' && e.error !== 'aborted') failed = e.error; };
 	rec.onend = () => {
@@ -436,6 +456,7 @@ function listenBrowser() {
 	}
 	listening = { stop: () => rec.stop() };
 	micState();
+	quietSoon(false);
 }
 
 async function listenServer() {
@@ -470,6 +491,31 @@ async function listenServer() {
 	};
 	rec.start();
 	mine.stop = () => rec.stop();
+	if (autoSend) quietByLevel(stream, rec);
+}
+
+// For server transcription there are no words until the end, so quiet is told from the mic's level:
+// the first moment sets the room's noise, and talking is clearly louder than that.
+function quietByLevel(stream, rec) {
+	const ctx = new AudioContext();
+	const an = ctx.createAnalyser();
+	ctx.createMediaStreamSource(stream).connect(an);
+	const buf = new Float32Array(an.fftSize);
+	const started = Date.now();
+	let floor = 0, spoke = 0, last = 0;
+	const tick = setInterval(() => {
+		if (rec.state !== 'recording') { clearInterval(tick); ctx.close(); return; }
+		an.getFloatTimeDomainData(buf);
+		const rms = Math.sqrt(buf.reduce((a, x) => a + x * x, 0) / buf.length);
+		const t = Date.now() - started;
+		if (t < 300) { floor = Math.max(floor, rms); return; }
+		if (rms > Math.max(floor * 3, 0.01)) { spoke = spoke || t; last = t; }
+		if ((spoke && t - last > QUIET_SEND) || (!spoke && t > NO_WORDS)) {
+			clearInterval(tick);
+			sendAfter = !!spoke;
+			rec.stop();
+		}
+	}, 100);
 }
 
 // What Claude is waiting on, if anything: a permission prompt, or a single question's options
