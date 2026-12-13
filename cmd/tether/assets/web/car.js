@@ -75,8 +75,10 @@ function sayParts(parts) {
 
 const DONE_CUES = ["Alright, that's done.", "Okay, Claude's finished.", "That one's finished."]; // a voice rushes a one-word line
 
+let speechNow = null; // the item being said
 async function speakNext() {
 	const item = speechQueue.shift();
+	speechNow = item || null;
 	if (!item) { speaking = false; return; }
 	speaking = true;
 	const gen = speechGen;
@@ -105,7 +107,7 @@ async function speakNext() {
 		try { text = (await (await fetch(`/api/say?${new URLSearchParams({ text })}`, { signal: AbortSignal.timeout(3000) })).json()).text || text; } catch {} // as written if the server can't
 		if (gen !== speechGen) return;
 		const sentences = (text.match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [text]).map((x) => x.trim()).filter(Boolean);
-		speechQueue.unshift(...sentences.map((x) => ({ text: x })));
+		speechQueue.unshift(...sentences.map((x) => ({ text: x, narr: item.narr })));
 		speaking = false;
 		speakNext();
 		return;
@@ -117,6 +119,35 @@ async function speakNext() {
 	if (voice) { u.voice = voice; u.lang = voice.lang; }
 	u.onend = u.onerror = next(SENTENCE_GAP);
 	speechSynthesis.speak(u);
+}
+
+// Narrate while working (Settings, per device): the first sentence of Claude's newest thinking or
+// mid-turn note, at most one every NARRATE_GAP and only when nothing else is being said, so it never
+// falls behind. A prompt, a question or the end of the turn cuts it off.
+const narrateOn = () => localStorage.getItem('tether.car.narrate') === '1';
+const NARRATE_GAP = 15000;
+
+function narrate(car, events) {
+	const e = events.findLast((x) => x.k === 'thinking' || x.k === 'text');
+	if (e) car.narration = e.text;
+	if (!car.narration || speaking || listening || speechQueue.length || Date.now() - (car.narratedAt || 0) < NARRATE_GAP) return;
+	const said = speakable(car.narration).match(/^.*?[.!?](?=\s|$)|^.+/s)?.[0].split(/\s+/).slice(0, 30).join(' ');
+	car.narration = '';
+	if (!said || said.split(' ').length < 3) return;
+	car.narratedAt = Date.now();
+	speechQueue.push(useServerVoice() ? { text: said, server: true, narr: true } : { text: said, phone: true, narr: true });
+	speakNext();
+}
+
+// Drops narration that's queued or playing, so what comes next is heard at once.
+function cutNarration() {
+	speechQueue = speechQueue.filter((x) => !x.narr);
+	if (speechNow?.narr) {
+		const rest = speechQueue;
+		stopSpeaking();
+		speechQueue = rest;
+		if (rest.length && !listening) speakNext();
+	}
 }
 
 function stopSpeaking() {
@@ -142,6 +173,7 @@ function renderVoices(tries = 0) {
 	$('voice-row').hidden = opts.length < 2;
 	note.hidden = opts.length > 1;
 	note.textContent = 'This browser offers tether no voices to choose from, so car mode uses its default voice.';
+	$('narrate-on').checked = narrateOn();
 	$('voice-rate').value = voiceRate();
 	$('voice-rate-val').textContent = `${voiceRate().toFixed(2)}×`;
 	const name = useServerVoice() ? serverVoice : (cur && voices.find((x) => x.voiceURI === cur)?.name) || 'Default';
@@ -150,6 +182,7 @@ function renderVoices(tries = 0) {
 if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => { if ($('settings-dialog').open) renderVoices(); };
 $('voice-pick').onchange = (e) => { e.target.value ? localStorage.setItem('tether.voice', e.target.value) : localStorage.removeItem('tether.voice'); renderVoices(8); };
 $('voice-rate').oninput = (e) => { localStorage.setItem('tether.voice.rate', e.target.value); renderVoices(8); };
+$('narrate-on').onchange = (e) => (e.target.checked ? localStorage.setItem('tether.car.narrate', '1') : localStorage.removeItem('tether.car.narrate'));
 $('voice-test').onclick = () => { stopSpeaking(); unlockSpeech(); speak('Claude finished. I fixed the bug and the tests pass. The diff is on the screen if you want a look.'); };
 
 const CAR_SVG = (slash) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11l1.6-4.1A2 2 0 0 1 8.5 5.5h7a2 2 0 0 1 1.9 1.4L19 11M6 17v2M18 17v2"/><rect x="3" y="11" width="18" height="6" rx="2"/><circle cx="7" cy="14" r="1"/><circle cx="17" cy="14" r="1"/>${slash ? '<path d="M3 3l18 18"/>' : ''}</svg>`;
@@ -470,6 +503,7 @@ async function carUpdate(v, data, wasLive) {
 	for (const e of data.events) {
 		if (e.k !== 'ask' || !e.questions?.length) continue;
 		const q = e.questions[0];
+		cutNarration();
 		car.last = { text: `Claude asks: ${q.question} ${q.options.map((o) => o.label).join(', or ')}?${e.questions.length > 1 ? ` And ${e.questions.length - 1} more on the screen.` : ''}` };
 		speak(car.last.text);
 	}
@@ -477,11 +511,14 @@ async function carUpdate(v, data, wasLive) {
 	if (data.state === 'waiting' && data.prompt && !openAsk) {
 		const running = [...c.tools].reverse().find(([, t]) => (t.item || t.card).classList.contains('running'));
 		const key = JSON.stringify([data.prompt.question, data.prompt.options.map((o) => o.label), running?.[0] || '']);
-		if (key !== car.prompt) { car.prompt = key; car.last = { text: promptSpeech(v, data.prompt) }; speak(car.last.text); }
+		if (key !== car.prompt) { cutNarration(); car.prompt = key; car.last = { text: promptSpeech(v, data.prompt) }; speak(car.last.text); }
 	} else car.prompt = '';
 	const was = car.state;
 	car.state = data.state;
+	if (data.state === 'working' && narrateOn()) narrate(car, data.events);
 	if (data.state === 'idle' && (was === 'working' || data.events.some((e) => e.k === 'text'))) { // a short turn can finish between two polls
+		cutNarration();
+		car.narration = '';
 		if (was === 'working') speak(DONE_CUES[Math.floor(Math.random() * DONE_CUES.length)]); // right away, while the summary is made
 		try {
 			const r = await api(`/api/speech?${new URLSearchParams({ name: v.name })}`);
