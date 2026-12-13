@@ -27,7 +27,7 @@
 
 Every interactive Claude Code session runs inside its own tmux session, and a small web UI lists them so you can follow, answer and steer them from any browser, including your phone. Claude keeps running in tmux the whole time, so you can pick the same session back up from a terminal.
 
-**Website and full docs: [acid.vegas/tether](https://acid.vegas/tether/)**
+**Website and full docs: [acidvegas.github.io/tether](https://acidvegas.github.io/tether/)**
 
 ## Features
 
@@ -50,8 +50,8 @@ install -m755 tether ~/.local/bin/tether
 
 ## Setup
 
-1. Add the [zsh wrapper](https://acid.vegas/tether/docs.html#wrapper) to your `.zshrc` so `claude` starts inside tether.
-2. Add `tether hook` to your [Claude Code hooks](https://acid.vegas/tether/docs.html#hooks).
+1. Add the [zsh wrapper](https://acidvegas.github.io/tether/docs.html#wrapper) to your `.zshrc` so `claude` starts inside tether.
+2. Add `tether hook` to your [Claude Code hooks](https://acidvegas.github.io/tether/docs.html#hooks).
 3. Start the web UI as a service:
 
 ```sh
@@ -59,11 +59,11 @@ cp contrib/tether.service ~/.config/systemd/user/
 systemctl --user enable --now tether
 ```
 
-*(On macOS use `contrib/tether.plist`, see the [docs](https://acid.vegas/tether/docs.html#service).)*
+*(On macOS use `contrib/tether.plist`, see the [docs](https://acidvegas.github.io/tether/docs.html#service).)*
 
 4. Put an HTTPS reverse proxy in front of `~/.local/state/tether/tether.sock`. [Tailscale Serve](https://tailscale.com/kb/1312/serve) is recommended, since it keeps tether off the public internet. Anyone who can reach tether can type into Claude, so set a PIN with `tether pin` if others can reach the proxy.
 
-Everything else *(car mode voices, phone alerts, commands, files, security)* is in the [docs](https://acid.vegas/tether/docs.html).
+Everything else *(car mode voices, phone alerts, commands, files, security)* is in the [docs](https://acidvegas.github.io/tether/docs.html).
 
 ## Tests
 
