@@ -78,14 +78,18 @@ func toolCall(path, id string) (name string, input json.RawMessage, err error) {
 	}
 }
 
-// explainTool asks Haiku what a tool call does, from the cache when the same call was explained before.
+// explainTool asks Haiku what a tool call does.
 func explainTool(ctx context.Context, name string, input json.RawMessage, cwd string) (string, error) {
 	in := string(input)
 	if len(in) > explainInputMax {
 		in = in[:explainInputMax] + " …(cut)"
 	}
-	msg := fmt.Sprintf("Tool: %s\nWorking directory: %s\nInput: %s", name, cwd, in)
-	key := sha256.Sum256([]byte(msg))
+	return haiku(ctx, explainPrompt, fmt.Sprintf("Tool: %s\nWorking directory: %s\nInput: %s", name, cwd, in))
+}
+
+// haiku asks Claude Haiku for a short answer, from the cache when it was asked the same before.
+func haiku(ctx context.Context, system, msg string) (string, error) {
+	key := sha256.Sum256([]byte(system + "\x00" + msg))
 	explainCache.Lock()
 	text, ok := explainCache.m[key]
 	explainCache.Unlock()
@@ -99,7 +103,7 @@ func explainTool(ctx context.Context, name string, input json.RawMessage, cwd st
 	ctx, cancel := context.WithTimeout(ctx, explainTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, claude, "-p", "--model", "haiku", "--no-session-persistence", "--setting-sources", "",
-		"--strict-mcp-config", "--tools", "", "--system-prompt", explainPrompt, msg)
+		"--strict-mcp-config", "--tools", "", "--system-prompt", system, msg)
 	cmd.Dir = os.TempDir() // no project CLAUDE.md
 	cmd.Env = cleanEnv()
 	var stderr bytes.Buffer
@@ -156,4 +160,64 @@ func (s *server) handleExplain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]string{"text": text})
+}
+
+// Car mode: Claude's reply at the end of a turn, turned into a line or two the phone speaks aloud.
+
+const (
+	speechInputMax = 12000
+	speechPrompt   = "You turn Claude Code's reply into what a voice assistant says aloud to a developer who is driving and can't read the screen. " +
+		"Speak as Claude, in first person, in one to three short conversational sentences, under 50 words. No code, commands, file paths, URLs, " +
+		"markdown, lists or numbers that only make sense written. If the reply has code, a diff, a table or anything else visual, say in a few words " +
+		"that it's on the screen. Keep any question the reply asks the person. Output only the words to speak."
+)
+
+// lastReply is Claude's text since the last thing you sent, and the transcript offset it ends at.
+func lastReply(path string) (string, int64, error) {
+	events, end, err := readChat(path, -1)
+	if err != nil {
+		return "", 0, err
+	}
+	var parts []string
+	for _, e := range events {
+		switch e.K {
+		case "user":
+			parts = nil
+		case "text":
+			parts = append(parts, e.Text)
+		}
+	}
+	return strings.TrimSpace(strings.Join(parts, "\n\n")), end, nil
+}
+
+func (s *server) handleSpeech(w http.ResponseWriter, r *http.Request) {
+	l, ok := s.liveSessionNamed(r.URL.Query().Get("name"))
+	if !ok {
+		httpError(w, errors.New("unknown session"), http.StatusNotFound)
+		return
+	}
+	path, ok := sessionTranscript(l.Name)
+	if !ok {
+		httpError(w, errors.New("no transcript"), http.StatusNotFound)
+		return
+	}
+	text, end, err := lastReply(path)
+	if err != nil {
+		httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	key := fmt.Sprintf("%s:%d", l.SessionID, end)
+	if text == "" {
+		writeJSON(w, map[string]string{"key": key, "text": ""})
+		return
+	}
+	if len(text) > speechInputMax {
+		text = "…" + text[len(text)-speechInputMax:] // the end of a long reply is what it concludes
+	}
+	say, err := haiku(r.Context(), speechPrompt, text)
+	if err != nil {
+		httpError(w, err, http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, map[string]string{"key": key, "text": say})
 }

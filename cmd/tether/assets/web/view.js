@@ -551,7 +551,7 @@ $('chat').addEventListener('scroll', () => {
 }, { passive: true });
 $('jump').onclick = () => { const box = $('chat'); box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); };
 $('mode-item').onclick = () => { if (view) setMode(view, view.mode === 'chat' ? 'term' : 'chat'); };
-$('menu-btn').onclick = (e) => { e.stopPropagation(); $('menu').hidden = !$('menu').hidden; };
+$('menu-btn').onclick = (e) => { e.stopPropagation(); carMenu(); $('menu').hidden = !$('menu').hidden; };
 $('menu').addEventListener('click', () => { $('menu').hidden = true; });
 document.addEventListener('click', (e) => { if (!$('menu').hidden && !e.target.closest('#menu')) $('menu').hidden = true; });
 // Desktop (real keyboard): Enter sends, Shift-Enter adds a line. Phones: the return key adds a line

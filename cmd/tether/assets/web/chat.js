@@ -199,6 +199,7 @@ async function pollChat(v, now) {
 		else if (!empty) log.append(el('div', 'chat-empty', data.transcript ? 'No messages yet' : 'Waiting for the session to start…'));
 		else empty.textContent = data.transcript ? 'No messages yet' : 'Waiting for the session to start…';
 		chatStatus(v, data.state, data.activity, data.prompt);
+		carUpdate(v, data, c.live); // before c.live is set below: nothing from the first load is spoken
 		markSeen(v.name);
 		const s = live.find((x) => x.name === v.name);
 		if (s && data.title) s.title = data.title; // a /rename shows without waiting for the session list

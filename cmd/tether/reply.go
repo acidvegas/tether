@@ -138,7 +138,7 @@ func pushActions(cfg map[string]string, name string) []map[string]any {
 		if p, ok := panePrompt(name); ok && waiting && !p.trust {
 			var yes, always, no []map[string]any
 			for i, o := range p.Options {
-				l := strings.ToLower(o.Label)
+				l := strings.ReplaceAll(strings.ToLower(o.Label), "’", "'") // Claude Code writes "don’t"
 				switch {
 				case strings.Contains(l, "don't ask again") && always == nil:
 					always = append(always, button("Always", signReply(key, "p", name, id, i+1, o.Label)))
