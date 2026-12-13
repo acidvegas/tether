@@ -93,8 +93,6 @@ async function renderNotify() {
 	$('push-on').disabled = !push.ready;
 	$('push-note').textContent = push.ready ? 'ntfy pushes when a session needs you' : 'Not set up: see ntfy.env in the README';
 	$('notify-on').checked = notifyOn();
-	const on = [push.ready && push.on && 'Phone', notifyOn() && 'Browser'].filter(Boolean);
-	$('notify-val').textContent = on.length ? on.join(', ') : 'Off';
 }
 
 $('push-on').onchange = async () => {

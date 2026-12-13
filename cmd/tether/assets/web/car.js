@@ -96,21 +96,21 @@ function stopSpeaking() {
 // Settings: the server voice, the voices the browser offers, and the speed. Some browsers fill the
 // list in late, so it is asked for again a few times.
 function renderVoices(tries = 0) {
-	const pick = $('voice-pick'), note = $('voice-note');
+	const note = $('voice-note');
 	const voices = 'speechSynthesis' in window ? speechSynthesis.getVoices().filter((x) => /^en/i.test(x.lang)).sort((a, b) => a.name.localeCompare(b.name)) : [];
 	if (!voices.length && tries < 8 && 'speechSynthesis' in window) setTimeout(() => renderVoices(tries + 1), 250);
 	const cur = localStorage.getItem('tether.voice') || '';
 	const opts = [new Option('Default voice', '')];
 	if (serverVoice) opts.push(new Option(`${serverVoice} (server)`, 'server', false, cur === 'server'));
 	opts.push(...voices.map((x) => new Option(`${x.name}${/premium/i.test(x.voiceURI) ? ' (Premium)' : /enhanced/i.test(x.voiceURI) ? ' (Enhanced)' : ''} · ${x.lang}`, x.voiceURI, false, x.voiceURI === cur)));
-	pick.replaceChildren(...opts);
-	pick.hidden = opts.length < 2;
+	$('voice-pick').replaceChildren(...opts);
+	$('voice-row').hidden = opts.length < 2;
 	note.hidden = opts.length > 1;
 	note.textContent = 'This browser offers tether no voices to choose from, so car mode uses its default voice.';
 	$('voice-rate').value = voiceRate();
 	$('voice-rate-val').textContent = `${voiceRate().toFixed(2)}×`;
 	const name = useServerVoice() ? serverVoice : voices.find((x) => x.voiceURI === cur)?.name || 'Default';
-	$('voice-val').textContent = `${name} · ${voiceRate().toFixed(2)}×`;
+	$('voice-val').textContent = name;
 }
 if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => { if ($('settings-dialog').open) renderVoices(); };
 $('voice-pick').onchange = (e) => { e.target.value ? localStorage.setItem('tether.voice', e.target.value) : localStorage.removeItem('tether.voice'); renderVoices(8); };

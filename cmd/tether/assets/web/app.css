@@ -156,29 +156,47 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .settings-btn { display: grid; place-items: center; width: 36px; height: 36px; margin-right: -8px; padding: 0; border: none; background: none; color: var(--text-2); cursor: pointer; border-radius: 50%; }
 .limits[hidden] + .settings-btn { margin-left: auto; }
 .settings-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.set-list { display: flex; flex-direction: column; border-radius: 14px; overflow: hidden; background: var(--surface-2); margin-top: 4px; }
-.set-group summary:focus { outline: none; }
-.set-group + .set-group { border-top: 1px solid var(--line-2); }
-.set-group summary { display: flex; align-items: center; gap: 10px; padding: 14px 14px; cursor: pointer; list-style: none; touch-action: manipulation; }
-.set-group summary::-webkit-details-marker { display: none; }
-.set-title { font-weight: 600; }
-.set-val { margin-left: auto; color: var(--text-3); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.set-chev { width: 18px; height: 18px; flex: none; fill: none; stroke: var(--text-3); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.15s; }
-.set-group[open] .set-chev { transform: rotate(90deg); }
-.set-body { padding: 2px 14px 16px; }
-.set-body > .dialog-sub:first-child { margin-top: 0; }
-@media (pointer: coarse) { #notify-row { display: none; } } /* in-page notifications only fire with the app on screen */
-.theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-.theme-opt { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; border: 2px solid transparent; font: 500 13px/1.2 var(--ui); text-align: left; cursor: pointer; touch-action: manipulation; }
-.theme-opt.on { border-color: var(--accent-hi); }
-.set-toggles { display: flex; flex-direction: column; gap: 14px; }
-.set-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
-.set-toggle small { display: block; margin-top: 3px; font-size: 13px; color: var(--text-3); }
-.dialog .set-toggle input { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 44px; height: 26px; margin: 0; padding: 0; border: 0; border-radius: 999px; background: var(--line-2); cursor: pointer; transition: background 0.15s; }
-.dialog .set-toggle input::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
+/* settings: a page of grouped cards; full screen on phones */
+.dialog.settings-dialog { width: min(92vw, 560px); max-height: 85dvh; padding: 0 0 24px; background: var(--bg); }
+.set-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 16px 20px 12px; background: var(--bg); }
+.set-head .dialog-title { margin: 0; font-size: 22px; }
+.set-done { font: 600 17px/1 var(--ui); color: var(--accent-hi); background: none; border: none; padding: 8px; margin-right: -8px; cursor: pointer; touch-action: manipulation; }
+.set-done:focus:not(:focus-visible) { outline: none; }
+.set-sec { padding: 0 16px; margin-top: 18px; }
+.set-label { display: flex; justify-content: space-between; margin: 0 4px 8px; font-size: 13px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); }
+.set-label span { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.set-card { border-radius: 14px; background: var(--surface); overflow: hidden; }
+.set-card > [hidden] { display: none; }
+.set-card > :not([hidden]) ~ :not([hidden]) { border-top: 1px solid var(--line); }
+.set-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 54px; margin: 0; padding: 12px 16px; font: 400 16px/1.3 var(--ui); color: var(--text); }
+.set-name { flex: 1; min-width: 0; }
+.set-name small { display: block; margin-top: 3px; font-size: 13px; color: var(--text-3); }
+.set-value { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.set-chev { flex: none; width: 18px; height: 18px; margin-left: -6px; fill: none; stroke: var(--text-3); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.set-select { position: relative; cursor: pointer; }
+.dialog .set-select select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; } /* the phone's own picker over the whole row */
+.set-note { font-size: 14px; color: var(--text-2); }
+.set-rate .set-name { flex: none; }
+.dialog .set-rate input { flex: 1; min-width: 0; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+.set-action { border: none; background: none; text-align: left; font-weight: 600; color: var(--accent-hi); cursor: pointer; touch-action: manipulation; }
+.set-toggle { cursor: pointer; }
+.dialog .set-toggle input { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 50px; height: 30px; margin: 0; padding: 0; border: 0; border-radius: 999px; background: var(--line-2); cursor: pointer; transition: background 0.15s; }
+.dialog .set-toggle input::after { content: ''; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); transition: transform 0.15s; }
 .dialog .set-toggle input:checked { background: var(--accent); }
-.dialog .set-toggle input:checked::after { transform: translateX(18px); }
+.dialog .set-toggle input:checked::after { transform: translateX(20px); }
 .dialog .set-toggle input:disabled { opacity: 0.4; cursor: default; }
+.theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
+.theme-opt { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 14px; border: 2px solid transparent; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); font: 500 13px/1.2 var(--ui); text-align: left; cursor: pointer; touch-action: manipulation; }
+.theme-opt.on { border-color: var(--accent-hi); box-shadow: none; }
+@media (max-width: 899px) {
+	.dialog.settings-dialog { width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0; border-radius: 0; padding-bottom: calc(24px + env(safe-area-inset-bottom)); animation: set-in 0.2s ease-out; }
+	.set-head { padding-top: calc(12px + env(safe-area-inset-top)); }
+	/* themes scroll sideways instead of filling the page */
+	.theme-grid { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 132px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding: 0 16px; margin: 0 -16px; padding: 2px 16px 6px; scrollbar-width: none; }
+	.theme-grid::-webkit-scrollbar { display: none; }
+	.theme-opt { scroll-snap-align: start; }
+}
+@keyframes set-in { from { transform: translateY(28px); opacity: 0; } }
 .theme-chat { display: flex; flex-direction: column; gap: 4px; }
 .theme-chat i { display: block; height: 10px; border-radius: 5px; }
 .theme-chat .in { width: 70%; }
@@ -637,10 +655,6 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .dialog input { width: 100%; font: 400 16px/1.3 var(--ui); color: var(--text); background: var(--bg); border: 1px solid var(--line-2); border-radius: 12px; padding: 11px 12px; }
 .dialog input:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .dialog select { width: 100%; font: 400 16px/1.3 var(--ui); color: var(--text); background: var(--bg); border: 1px solid var(--line-2); border-radius: 12px; padding: 11px 12px; }
-.voice-form { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
-.voice-form select[hidden], .voice-form p[hidden] { display: none; }
-.voice-rate { display: flex; align-items: center; gap: 10px; width: 100%; color: var(--text-2); }
-.dialog .voice-rate input { flex: 1; padding: 0; border: 0; background: none; accent-color: var(--accent); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 
 /* new session sheet */

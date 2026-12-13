@@ -387,6 +387,7 @@ function renderThemes() {
 		return b;
 	}));
 	$('theme-val').textContent = THEMES[cur]?.name || cur;
+	$('theme-grid').querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' }); // on phones the row scrolls sideways
 }
 $('settings-btn').onclick = () => { renderThemes(); renderNotify(); renderVoices(); $('settings-dialog').showModal(); };
 

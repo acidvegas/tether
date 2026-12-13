@@ -152,32 +152,30 @@
 
 <dialog id="settings-dialog" class="dialog settings-dialog">
 	<form method="dialog">
-		<p class="dialog-title">Settings</p>
-		<div class="set-list">
-			<details class="set-group" name="settings">
-				<summary><span class="set-title">Theme</span><span class="set-val" id="theme-val"></span><svg class="set-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></summary>
-				<div class="set-body"><div id="theme-grid" class="theme-grid"></div></div>
-			</details>
-			<details class="set-group" name="settings">
-				<summary><span class="set-title">Notifications</span><span class="set-val" id="notify-val"></span><svg class="set-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></summary>
-				<div class="set-body set-toggles">
-					<label class="set-toggle"><span>Phone alerts<small id="push-note"></small></span><input type="checkbox" id="push-on"></label>
-					<label class="set-toggle" id="notify-row"><span>Browser notifications<small>On this device, while tether is open</small></span><input type="checkbox" id="notify-on"></label>
-				</div>
-			</details>
-			<details class="set-group" name="settings">
-				<summary><span class="set-title">Car mode voice</span><span class="set-val" id="voice-val"></span><svg class="set-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></summary>
-				<div class="set-body voice-form">
-					<select id="voice-pick" aria-label="Voice"></select>
-					<p id="voice-note" class="dialog-sub" hidden></p>
-					<label class="voice-rate">Speed <input id="voice-rate" type="range" min="0.6" max="1.3" step="0.05"> <span id="voice-rate-val"></span></label>
-					<button type="button" class="btn ghost" id="voice-test">Test</button>
-				</div>
-			</details>
-		</div>
-		<div class="dialog-actions">
-			<button value="close" class="btn ghost">Done</button>
-		</div>
+		<header class="set-head">
+			<p class="dialog-title">Settings</p>
+			<button value="close" class="set-done">Done</button>
+		</header>
+		<section class="set-sec">
+			<p class="set-label">Theme<span id="theme-val"></span></p>
+			<div id="theme-grid" class="theme-grid"></div>
+		</section>
+		<section class="set-sec">
+			<p class="set-label">Notifications</p>
+			<div class="set-card">
+				<label class="set-row set-toggle"><span class="set-name">Phone alerts<small id="push-note"></small></span><input type="checkbox" id="push-on"></label>
+				<label class="set-row set-toggle" id="notify-row"><span class="set-name">Browser notifications<small>On this device, while tether is open</small></span><input type="checkbox" id="notify-on"></label>
+			</div>
+		</section>
+		<section class="set-sec">
+			<p class="set-label">Car mode</p>
+			<div class="set-card">
+				<label class="set-row set-select" id="voice-row"><span class="set-name">Voice</span><span class="set-value" id="voice-val"></span><svg class="set-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg><select id="voice-pick" aria-label="Voice"></select></label>
+				<p id="voice-note" class="set-row set-note" hidden></p>
+				<label class="set-row set-rate"><span class="set-name">Speed</span><input id="voice-rate" type="range" min="0.6" max="1.3" step="0.05"><span class="set-value" id="voice-rate-val"></span></label>
+				<button type="button" class="set-row set-action" id="voice-test">Play a sample</button>
+			</div>
+		</section>
 	</form>
 </dialog>
 
