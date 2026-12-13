@@ -81,8 +81,16 @@ async function speakNext() {
 	speechNow = item || null;
 	if (!item) { speaking = false; return; }
 	speaking = true;
+	if (item.narr && !speechQueue.some((x) => x.narr)) narrStarted = Date.now(); // the line itself, not the skip before it
 	const gen = speechGen;
 	const next = (gap) => () => { if (gen === speechGen) setTimeout(() => gen === speechGen && speakNext(), gap); };
+	if (item.clip) { // a server voice clip kept in memory (see keepClips)
+		carAudio.src = item.clip;
+		carAudio.playbackRate = voiceRate() / 0.95;
+		carAudio.onended = carAudio.onerror = next(SERVER_GAP);
+		carAudio.play().catch(next(0));
+		return;
+	}
 	if (item.server) {
 		try {
 			const url = `/api/voice?${new URLSearchParams({ text: item.text })}`;
@@ -126,16 +134,28 @@ async function speakNext() {
 // falls behind. A prompt, a question or the end of the turn cuts it off.
 const narrateOn = () => localStorage.getItem('tether.car.narrate') === '1';
 const NARRATE_GAP = 15000;
+const NARRATE_MIN_PLAY = 3000; // a line plays this long before newer thinking can skip past it
+const SKIP_LINE = 'Yada yada yada.'; // said when narration skips ahead, so it isn't a bare cut-off
+let narrStarted = 0; // when the narration playing now began
 
+// When newer thinking comes in while a narration line still plays, it skips ahead: SKIP_LINE, then
+// the newest line, instead of waiting for the old one to finish.
 function narrate(car, events) {
 	const e = events.findLast((x) => x.k === 'thinking' || x.k === 'text');
 	if (e) car.narration = e.text;
-	if (!car.narration || speaking || listening || speechQueue.length || Date.now() - (car.narratedAt || 0) < NARRATE_GAP) return;
+	if (!car.narration || listening) return;
+	const busy = speaking || speechQueue.length > 0;
+	const skip = busy && !!e && speechNow?.narr && speechQueue.every((x) => x.narr) && Date.now() - narrStarted >= NARRATE_MIN_PLAY;
+	if (busy ? !skip : Date.now() - (car.narratedAt || 0) < NARRATE_GAP) return;
 	const said = speakable(car.narration).match(/^.*?[.!?](?=\s|$)|^.+/s)?.[0].split(/\s+/).slice(0, 30).join(' ');
 	car.narration = '';
 	if (!said || said.split(' ').length < 3) return;
 	car.narratedAt = Date.now();
-	speechQueue.push(useServerVoice() ? { text: said, server: true, narr: true } : { text: said, phone: true, narr: true });
+	const item = useServerVoice() ? { text: said, server: true, narr: true } : { text: said, phone: true, narr: true };
+	if (skip) {
+		stopSpeaking();
+		speechQueue = [{ ...lineItem(SKIP_LINE), narr: true }, item];
+	} else speechQueue.push(item);
 	speakNext();
 }
 
@@ -500,7 +520,7 @@ async function carUpdate(v, data, wasLive) {
 	const c = v.chat;
 	if (!carOn(v.name) || !wasLive) { c.car = { state: data.state, prompt: '' }; return; }
 	const car = c.car || (c.car = { state: data.state, prompt: '' });
-	keepChoppyClip();
+	keepClips();
 	const here = carHere();
 	for (const e of data.events) {
 		if (e.k !== 'ask' || !e.questions?.length) continue;
@@ -525,40 +545,61 @@ async function carUpdate(v, data, wasLive) {
 	}
 }
 
-// Said when the connection drops in car mode. A server voice can't be reached then, so its clip is
-// fetched while there's signal and kept in memory; the phone's own voices work offline.
+// Lines car mode may need at once or with no signal: in a server voice they're fetched while there's
+// signal and kept in memory, since the server can't be reached when the signal drops. The phone's
+// own voices work offline.
 const CHOPPY_LINE = 'Our signal is a little choppy. Give me a minute.';
-let choppyClip = null; // { voice, url }, or { voice } while it's fetched
-async function keepChoppyClip() {
-	if (!useServerVoice() || choppyClip?.voice === serverVoice) return;
+const BACK_LINE = "And we're back online.";
+const clips = { voice: null, urls: new Map(), loading: new Set() };
+function keepClips() {
+	if (!useServerVoice()) return;
+	if (clips.voice !== serverVoice) { clips.voice = serverVoice; clips.urls.clear(); }
 	const voice = serverVoice;
-	choppyClip = { voice };
-	try {
-		const res = await fetch(`/api/voice?${new URLSearchParams({ text: CHOPPY_LINE })}`, { signal: AbortSignal.timeout(20000) });
-		if (!res.ok) throw new Error(`HTTP ${res.status}`);
-		choppyClip = { voice, url: URL.createObjectURL(await res.blob()) };
-	} catch { choppyClip = null; } // tried again on the next poll
+	for (const line of [CHOPPY_LINE, BACK_LINE, ...(narrateOn() ? [SKIP_LINE] : [])]) {
+		if (clips.urls.has(line) || clips.loading.has(line)) continue;
+		clips.loading.add(line);
+		fetch(`/api/voice?${new URLSearchParams({ text: line })}`, { signal: AbortSignal.timeout(20000) })
+			.then((res) => (res.ok ? res.blob() : Promise.reject(new Error(`HTTP ${res.status}`))))
+			.then((blob) => { if (clips.voice === voice) clips.urls.set(line, URL.createObjectURL(blob)); })
+			.catch(() => {}) // tried again on the next poll
+			.finally(() => clips.loading.delete(line));
+	}
 }
 
-// Called with every connection check. Says CHOPPY_LINE once per outage, after it has lasted a few
-// seconds, so a quick blip or tether restarting says nothing.
+// A queue item for line: its kept clip in the server voice, or the line for a voice to say.
+const lineItem = (line) => (useServerVoice() && clips.urls.has(line) ? { clip: clips.urls.get(line) } : useServerVoice() ? { text: line, server: true } : { text: line, phone: true });
+
+// Called with every connection check. A drop is announced after it has lasted a few seconds, so a
+// blip or tether restarting says nothing, and its return is announced too. Once a drop has been
+// announced, drops in the next CHOPPY_QUIET say nothing, so spotty signal doesn't repeat the pair.
+const CHOPPY_QUIET = 120000;
 let choppyTimer = 0;
 let choppySaid = false;
+let choppyAt = 0;
 function carConnection(ok) {
-	if (ok) { clearTimeout(choppyTimer); choppyTimer = 0; choppySaid = false; return; }
+	if (ok) {
+		clearTimeout(choppyTimer);
+		choppyTimer = 0;
+		if (choppySaid) { choppySaid = false; carLine(BACK_LINE); }
+		return;
+	}
 	if (choppyTimer || choppySaid) return;
 	choppyTimer = setTimeout(() => {
 		choppyTimer = 0;
-		const v = view;
-		if (!v || !carOn(v.name) || !carHere()) return;
+		if (Date.now() - choppyAt < CHOPPY_QUIET || !carLine(CHOPPY_LINE)) return;
 		choppySaid = true;
-		stopSpeaking();
-		if (useServerVoice() && choppyClip?.url) {
-			carAudio.src = choppyClip.url;
-			carAudio.playbackRate = voiceRate() / 0.95;
-			carAudio.play().catch(() => {});
-		} else speak(CHOPPY_LINE);
+		choppyAt = Date.now();
 	}, 5000);
+}
+
+// Says line now in the open session's car mode, cutting off anything else. False when it can't.
+function carLine(line) {
+	const v = view;
+	if (!v || !carOn(v.name) || !carHere()) return false;
+	stopSpeaking();
+	speechQueue = [lineItem(line)];
+	speakNext();
+	return true;
 }
 
 // Only the tab you're using speaks: on a phone that's tether on screen, on a desktop the focused window.
