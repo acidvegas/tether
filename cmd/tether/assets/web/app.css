@@ -622,6 +622,10 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .dialog-sub { margin: 0 0 14px; font-size: 14px; color: var(--text-2); overflow-wrap: anywhere; }
 .dialog input { width: 100%; font: 400 16px/1.3 var(--ui); color: var(--text); background: var(--bg); border: 1px solid var(--line-2); border-radius: 12px; padding: 11px 12px; }
 .dialog input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+.dialog select { width: 100%; font: 400 16px/1.3 var(--ui); color: var(--text); background: var(--bg); border: 1px solid var(--line-2); border-radius: 12px; padding: 11px 12px; }
+.voice-form { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.voice-rate { display: flex; align-items: center; gap: 10px; width: 100%; color: var(--text-2); }
+.dialog .voice-rate input { flex: 1; padding: 0; border: 0; background: none; accent-color: var(--accent); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 
 /* new session sheet */

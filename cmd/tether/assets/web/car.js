@@ -23,12 +23,57 @@ function speakable(text) {
 		.trim();
 }
 
+// The voice and speed picked in Settings, per device.
+const voiceRate = () => +(localStorage.getItem('tether.voice.rate') || 0.95);
+const voiceFor = () => {
+	const uri = localStorage.getItem('tether.voice');
+	return uri ? speechSynthesis.getVoices().find((x) => x.voiceURI === uri) : null;
+};
+
+// Sentences are spoken one at a time with a short breath between them; one long utterance runs them together.
+const SENTENCE_GAP = 400;
+let speechQueue = [];
+let speaking = false;
+
 function speak(text) {
 	if (!text || !('speechSynthesis' in window)) return;
-	const u = new SpeechSynthesisUtterance(speakable(text));
-	u.rate = 1.05;
+	const said = speakable(text);
+	speechQueue.push(...(said.match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [said]).map((x) => x.trim()).filter(Boolean));
+	if (!speaking) speakNext();
+}
+
+function speakNext() {
+	const line = speechQueue.shift();
+	if (!line) { speaking = false; return; }
+	speaking = true;
+	const u = new SpeechSynthesisUtterance(line);
+	u.rate = voiceRate();
+	const voice = voiceFor();
+	if (voice) { u.voice = voice; u.lang = voice.lang; }
+	u.onend = u.onerror = () => setTimeout(speakNext, SENTENCE_GAP);
 	speechSynthesis.speak(u);
 }
+
+function stopSpeaking() {
+	speechQueue = [];
+	speaking = false;
+	speechSynthesis?.cancel();
+}
+
+// Settings: the phone's English voices, and the speed. The list fills in late on some browsers.
+function renderVoices() {
+	const pick = $('voice-pick');
+	if (!('speechSynthesis' in window)) { pick.closest('.voice-form').replaceChildren('This browser can\'t speak.'); return; }
+	const voices = speechSynthesis.getVoices().filter((x) => /^en/i.test(x.lang)).sort((a, b) => a.name.localeCompare(b.name));
+	const cur = localStorage.getItem('tether.voice') || '';
+	pick.replaceChildren(new Option('Default voice', ''), ...voices.map((x) => new Option(`${x.name} (${x.lang})`, x.voiceURI, false, x.voiceURI === cur)));
+	$('voice-rate').value = voiceRate();
+	$('voice-rate-val').textContent = `${voiceRate().toFixed(2)}×`;
+}
+if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => { if ($('settings-dialog').open) renderVoices(); };
+$('voice-pick').onchange = (e) => { e.target.value ? localStorage.setItem('tether.voice', e.target.value) : localStorage.removeItem('tether.voice'); };
+$('voice-rate').oninput = (e) => { localStorage.setItem('tether.voice.rate', e.target.value); $('voice-rate-val').textContent = `${(+e.target.value).toFixed(2)}×`; };
+$('voice-test').onclick = () => { stopSpeaking(); speak('Claude finished. I fixed the bug and the tests pass. The diff is on the screen if you want a look.'); };
 
 const CAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 16V12l2-5h10l2 5v4M3 16h18v2H3zM7.5 16v2.5M16.5 16v2.5M5 12h14"/></svg>';
 
@@ -44,7 +89,7 @@ $('car-item').onclick = () => {
 	const key = `tether.car.${view.name}`;
 	if (carOn(view.name)) {
 		localStorage.removeItem(key);
-		speechSynthesis?.cancel();
+		stopSpeaking();
 		toast('Car mode off');
 	} else {
 		localStorage.setItem(key, '1');

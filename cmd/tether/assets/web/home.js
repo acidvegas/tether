@@ -387,7 +387,7 @@ function renderThemes() {
 		return b;
 	}));
 }
-$('settings-btn').onclick = () => { renderThemes(); renderPIN(); $('settings-dialog').showModal(); };
+$('settings-btn').onclick = () => { renderThemes(); renderPIN(); renderVoices(); $('settings-dialog').showModal(); };
 
 // PIN lock: off until a PIN is set here; with one set, the current PIN is needed to change it,
 // turn it off or sign other devices out. Forgotten: `tether pin --clear` on the machine.
