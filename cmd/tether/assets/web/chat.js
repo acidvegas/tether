@@ -157,6 +157,7 @@ async function pollChat(v, now) {
 	c.busy = true;
 	try {
 		const q = new URLSearchParams({ name: v.name, offset: c.offset, transcript: c.transcript || '', idle: ((Date.now() - lastInput) / 1000).toFixed(1) });
+		if (carOn(v.name)) q.set('car', '1'); // the server starts the spoken summary as soon as a turn ends
 		const res = await fetch(`/api/chat?${q}`).catch((err) => { connection(false); $('chat-log').classList.remove('loading'); showOutbox(v); throw err; });
 		if (res.status === 404) { $('chat-log').classList.remove('loading'); ended(v); return; }
 		if (!res.ok) { connection(false); $('chat-log').classList.remove('loading'); showOutbox(v); return; } // a proxy or server error: keep what's on screen

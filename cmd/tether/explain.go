@@ -97,11 +97,17 @@ func haiku(ctx context.Context, system, msg string) (string, error) {
 	if ok {
 		return text, nil
 	}
+	return haikuRuns.do(ctx, key, func() (string, error) { return haikuRun(key, system, msg) })
+}
+
+var haikuRuns flights[string]
+
+func haikuRun(key [32]byte, system, msg string) (string, error) {
 	claude, err := claudePath()
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(ctx, explainTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), explainTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, claude, "-p", "--model", "haiku", "--no-session-persistence", "--setting-sources", "",
 		"--strict-mcp-config", "--tools", "", "--system-prompt", system, msg)
@@ -119,7 +125,7 @@ func haiku(ctx context.Context, system, msg string) (string, error) {
 		}
 		return "", err
 	}
-	text = strings.TrimSpace(string(out))
+	text := strings.TrimSpace(string(out))
 	if text == "" {
 		return "", errors.New("no answer from Haiku")
 	}
@@ -213,34 +219,68 @@ func lastReply(path string) (string, int64, error) {
 	return strings.TrimSpace(strings.Join(parts, "\n\n")), end, nil
 }
 
+// speechFor is what car mode says for a session's last reply: Haiku's retelling, also cut after its
+// first sentence (see splitSpeech). key names the reply, so the page says each one once.
+func speechFor(ctx context.Context, l liveSession) (key, say string, parts []string, err error) {
+	path, ok := sessionTranscript(l.Name)
+	if !ok {
+		return "", "", nil, errors.New("no transcript")
+	}
+	text, end, err := lastReply(path)
+	if err != nil {
+		return "", "", nil, err
+	}
+	key = fmt.Sprintf("%s:%d", l.SessionID, end)
+	if text == "" {
+		return key, "", nil, nil
+	}
+	if len(text) > speechInputMax {
+		text = "…" + text[len(text)-speechInputMax:] // the end of a long reply is what it concludes
+	}
+	say, err = haiku(ctx, speechPrompt+speechStyle(), "<reply>\n"+text+"\n</reply>")
+	if err != nil {
+		return "", "", nil, err
+	}
+	return key, say, splitSpeech(say), nil
+}
+
+// prepareSpeech starts the retelling and its server voice clips the moment a turn ends in a session
+// in car mode, so they're made or on the way by the time the page asks.
+func (s *server) prepareSpeech(name string) {
+	l, ok := s.liveSessionNamed(name)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	_, _, parts, err := speechFor(ctx, l)
+	cfg := ttsConfig()
+	if err != nil || cfg == nil {
+		return
+	}
+	for _, p := range parts {
+		if _, err := ttsSay(ctx, cfg, sayNumbers(p)); err != nil {
+			return
+		}
+	}
+}
+
+// carRecently reports whether a page in car mode fetched this session's chat in the last 10 minutes.
+func (s *server) carRecently(name string) bool {
+	at, ok := s.car.Load(name)
+	return ok && time.Since(at.(time.Time)) < 10*time.Minute
+}
+
 func (s *server) handleSpeech(w http.ResponseWriter, r *http.Request) {
 	l, ok := s.liveSessionNamed(r.URL.Query().Get("name"))
 	if !ok {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
 		return
 	}
-	path, ok := sessionTranscript(l.Name)
-	if !ok {
-		httpError(w, errors.New("no transcript"), http.StatusNotFound)
-		return
-	}
-	text, end, err := lastReply(path)
-	if err != nil {
-		httpError(w, err, http.StatusInternalServerError)
-		return
-	}
-	key := fmt.Sprintf("%s:%d", l.SessionID, end)
-	if text == "" {
-		writeJSON(w, map[string]string{"key": key, "text": ""})
-		return
-	}
-	if len(text) > speechInputMax {
-		text = "…" + text[len(text)-speechInputMax:] // the end of a long reply is what it concludes
-	}
-	say, err := haiku(r.Context(), speechPrompt+speechStyle(), "<reply>\n"+text+"\n</reply>")
+	key, say, parts, err := speechFor(r.Context(), l)
 	if err != nil {
 		httpError(w, err, http.StatusBadGateway)
 		return
 	}
-	writeJSON(w, map[string]string{"key": key, "text": say})
+	writeJSON(w, map[string]any{"key": key, "text": say, "parts": parts})
 }

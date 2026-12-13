@@ -1290,3 +1290,23 @@ func TestTTS(t *testing.T) {
 		t.Fatal("unknown provider accepted")
 	}
 }
+
+func TestSayNumbers(t *testing.T) {
+	for in, want := range map[string]string{
+		"100% — December 13th, 5:30 PM.":            "one hundred percent — December thirteenth, five thirty PM.",
+		"about 2–4s, 3.7s for two, 2.5s for one":    "about two to four seconds, three point seven seconds for two, two point five seconds for one",
+		"1-2s sooner, 1s later":                     "one to two seconds sooner, one second later",
+		"moved 3.5 GB across 1,204 files in 2h 14m": "moved three point five gigabytes across one thousand two hundred four files in two hours fourteen minutes",
+		"back in the 1990s and 2000s":               "back in the nineteen nineties and two thousands",
+		"at 11:05 am, 7:00 and 21st, 22nd, 3rd":     "at eleven oh five AM, seven o'clock and twenty-first, twenty-second, third",
+		"v1.7.0 is 3x faster, 250ms, 0042":          "version one point seven point zero is three times faster, two hundred fifty milliseconds, zero zero four two",
+		"2026-12-13":                                "two thousand twenty-six-twelve-thirteen",
+	} {
+		if got := sayNumbers(in); got != want {
+			t.Errorf("%q:\n got %q\nwant %q", in, got, want)
+		}
+	}
+	if got := splitSpeech("Done, dude. The tests pass. Ship it?"); len(got) != 2 || got[0] != "Done, dude." || got[1] != "The tests pass. Ship it?" {
+		t.Errorf("split: %q", got)
+	}
+}

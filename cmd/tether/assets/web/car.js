@@ -63,6 +63,14 @@ function speak(text) {
 	if (!speaking && !listening) speakNext(); // never over the open mic: it would hear itself
 }
 
+// Summary parts for the server voice, as the server cut them: it may already be making their clips.
+function sayParts(parts) {
+	speechQueue.push(...parts.map((text) => ({ text, server: true })));
+	if (!speaking && !listening) speakNext();
+}
+
+const DONE_CUES = ['Done.', 'All done.', 'Finished.'];
+
 async function speakNext() {
 	const item = speechQueue.shift();
 	if (!item) { speaking = false; return; }
@@ -354,8 +362,8 @@ function commandKind(cmd) {
 }
 
 // Lines said often, made in the server voice ahead of time so the first time is as quick as a repeat.
-const COMMON_LINES = ['Car mode on.', ...new Set([...Object.values(CMD_WORDS), 'a git command', 'a go command', 'a docker command', 'a systemctl command', 'a make command', 'the command on the screen'])]
-	.map((k, i) => (i ? `Claude wants to run ${k}. Approve or deny?` : k));
+const COMMON_LINES = ['Car mode on.', ...DONE_CUES, ...[...new Set([...Object.values(CMD_WORDS), 'a git command', 'a go command', 'a docker command', 'a systemctl command', 'a make command', 'the command on the screen'])]
+	.map((k) => `Claude wants to run ${k}. Approve or deny?`)];
 async function warmVoice() {
 	for (const line of COMMON_LINES) {
 		try { await fetch(`/api/voice?${new URLSearchParams({ text: speakable(line) })}`); } catch { return; }
@@ -397,9 +405,15 @@ async function carUpdate(v, data, wasLive) {
 	const was = car.state;
 	car.state = data.state;
 	if (data.state === 'idle' && (was === 'working' || data.events.some((e) => e.k === 'text'))) { // a short turn can finish between two polls
+		if (was === 'working') speak(DONE_CUES[Math.floor(Math.random() * DONE_CUES.length)]); // right away, while the summary is made
 		try {
 			const r = await api(`/api/speech?${new URLSearchParams({ name: v.name })}`);
-			if (r.key !== car.spoken && carOn(v.name)) { car.spoken = r.key; speak(r.text); }
+			if (r.key !== car.spoken && carOn(v.name)) {
+				car.spoken = r.key;
+				// a server voice plays the first sentence while it makes the rest
+				if (useServerVoice() && r.parts?.length) sayParts(r.parts);
+				else speak(r.text);
+			}
 		} catch (x) { speak('I could not summarize that reply.'); }
 	}
 }

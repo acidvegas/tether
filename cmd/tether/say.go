@@ -1,0 +1,230 @@
+// tether - Developed by acidvegas in Go (https://github.com/acidvegas)
+// cmd/tether/say.go
+
+package main
+
+import (
+	"context"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// flights runs one call per key at a time: a second caller for the same key waits for the run
+// already going instead of starting another. The run outlives a caller that gives up, so the
+// page asking and the server preparing ahead can share one Haiku call or one voice clip.
+type flights[V any] struct {
+	mu sync.Mutex
+	m  map[[32]byte]*flight[V]
+}
+
+type flight[V any] struct {
+	done chan struct{}
+	v    V
+	err  error
+}
+
+func (f *flights[V]) do(ctx context.Context, key [32]byte, fn func() (V, error)) (V, error) {
+	f.mu.Lock()
+	if f.m == nil {
+		f.m = map[[32]byte]*flight[V]{}
+	}
+	c, ok := f.m[key]
+	if !ok {
+		c = &flight[V]{done: make(chan struct{})}
+		f.m[key] = c
+		go func() {
+			c.v, c.err = fn()
+			f.mu.Lock()
+			delete(f.m, key)
+			f.mu.Unlock()
+			close(c.done)
+		}()
+	}
+	f.mu.Unlock()
+	select {
+	case <-c.done:
+		return c.v, c.err
+	case <-ctx.Done():
+		var zero V
+		return zero, ctx.Err()
+	}
+}
+
+// splitSpeech cuts a summary after its first sentence, so a server voice can start on it while
+// it makes the rest.
+func splitSpeech(say string) []string {
+	if m := firstSentenceRe.FindStringIndex(say); m != nil && strings.TrimSpace(say[m[1]:]) != "" {
+		return []string{strings.TrimSpace(say[:m[1]]), strings.TrimSpace(say[m[1]:])}
+	}
+	return []string{say}
+}
+
+var firstSentenceRe = regexp.MustCompile(`[.!?]["')\]]*\s`)
+
+// sayNumbers writes numbers as the words to say, since some voice models misread digits: "3.7s"
+// is "three point seven seconds", "1–2s" "one to two seconds", "5:30 PM" "five thirty PM", "13th"
+// "thirteenth", "1990s" "nineteen nineties", "100%" "one hundred percent".
+func sayNumbers(s string) string {
+	s = thousandsRe.ReplaceAllStringFunc(s, func(m string) string { return strings.ReplaceAll(m, ",", "") })
+	s = timeRe.ReplaceAllStringFunc(s, func(m string) string {
+		g := timeRe.FindStringSubmatch(m)
+		h, _ := strconv.Atoi(g[1])
+		min, _ := strconv.Atoi(g[2])
+		out := numWords(int64(h))
+		switch {
+		case min == 0 && g[3] == "":
+			out += " o'clock"
+		case min == 0:
+		case min < 10:
+			out += " oh " + numWords(int64(min))
+		default:
+			out += " " + numWords(int64(min))
+		}
+		if g[3] != "" {
+			out += " " + strings.ToUpper(g[3]) + "M"
+		}
+		return out
+	})
+	s = decadeRe.ReplaceAllStringFunc(s, func(m string) string {
+		n, _ := strconv.Atoi(m[:len(m)-1])
+		w := yearWords(n)
+		if strings.HasSuffix(w, "y") {
+			return w[:len(w)-1] + "ies"
+		}
+		return w + "s"
+	})
+	s = rangeRe.ReplaceAllString(s, "$1 to $2$3")
+	s = unitRe.ReplaceAllStringFunc(s, func(m string) string {
+		g := unitRe.FindStringSubmatch(m)
+		u := g[2] + g[3]
+		w := units[u]
+		if w == "" {
+			w = units[strings.ToUpper(u)]
+		}
+		if g[1] == "1" && strings.HasSuffix(w, "s") && u != "%" {
+			w = w[:len(w)-1]
+		}
+		return g[1] + " " + w
+	})
+	s = ordinalRe.ReplaceAllStringFunc(s, func(m string) string {
+		n, err := strconv.ParseInt(m[:len(m)-2], 10, 64)
+		if err != nil || n > 1e12 {
+			return m
+		}
+		return ordinal(numWords(n))
+	})
+	s = dottedRe.ReplaceAllStringFunc(s, func(m string) string {
+		parts := strings.Split(strings.TrimPrefix(m, "v"), ".")
+		out := intWords(parts[0])
+		if m[0] == 'v' {
+			out = "version " + out
+		}
+		for _, p := range parts[1:] {
+			out += " point"
+			for _, d := range p {
+				out += " " + ones[d-'0']
+			}
+		}
+		return out
+	})
+	return intRe.ReplaceAllStringFunc(s, intWords)
+}
+
+var (
+	thousandsRe = regexp.MustCompile(`\b\d{1,3}(?:,\d{3})+\b`)
+	timeRe      = regexp.MustCompile(`\b(\d{1,2}):(\d{2})(?:\s*([AaPp])(?:\.[Mm]\.|[Mm]\b))?`)
+	decadeRe    = regexp.MustCompile(`\b(?:1[1-9]|20)\d0s\b`)
+	rangeRe     = regexp.MustCompile(`\b(\d+(?:\.\d+)?)\s*(?:–|—|-(?:\s*)?)\s*(\d+(?:\.\d+)?)(\s?(?:%|ms|sec|min|hrs|hr|[KMGT]B|s|m|h|d|x)\b|%)`)
+	unitRe      = regexp.MustCompile(`\b(\d+(?:\.\d+)?)(?:\s?(%|[KMGTkmgt][Bb]\b)|(ms|sec|min|hrs|hr|s|m|h|d|x|k)\b)`)
+	ordinalRe   = regexp.MustCompile(`\b\d+(?:st|nd|rd|th)\b`)
+	dottedRe    = regexp.MustCompile(`\bv?\d+(?:\.\d+)+\b`)
+	intRe       = regexp.MustCompile(`\b\d+\b`)
+)
+
+var units = map[string]string{
+	"%": "percent", "ms": "milliseconds", "sec": "seconds", "s": "seconds", "min": "minutes", "m": "minutes",
+	"hrs": "hours", "hr": "hours", "h": "hours", "d": "days", "x": "times", "k": "thousand",
+	"KB": "kilobytes", "MB": "megabytes", "GB": "gigabytes", "TB": "terabytes",
+}
+
+var (
+	ones = []string{"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+		"eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"}
+	tens = []string{"", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"}
+)
+
+// numWords says 0 to 999 billion.
+func numWords(n int64) string {
+	switch {
+	case n < 20:
+		return ones[n]
+	case n < 100:
+		if n%10 == 0 {
+			return tens[n/10]
+		}
+		return tens[n/10] + "-" + ones[n%10]
+	case n < 1000:
+		if n%100 == 0 {
+			return ones[n/100] + " hundred"
+		}
+		return ones[n/100] + " hundred " + numWords(n%100)
+	}
+	for _, u := range []struct {
+		v int64
+		w string
+	}{{1e9, "billion"}, {1e6, "million"}, {1e3, "thousand"}} {
+		if n >= u.v {
+			if n%u.v == 0 {
+				return numWords(n/u.v) + " " + u.w
+			}
+			return numWords(n/u.v) + " " + u.w + " " + numWords(n%u.v)
+		}
+	}
+	return ""
+}
+
+// intWords says a run of digits: a number, or digit by digit when it's long or starts with a zero.
+func intWords(d string) string {
+	if len(d) > 1 && d[0] == '0' || len(d) > 12 {
+		w := make([]string, len(d))
+		for i, c := range d {
+			w[i] = ones[c-'0']
+		}
+		return strings.Join(w, " ")
+	}
+	n, _ := strconv.ParseInt(d, 10, 64)
+	return numWords(n)
+}
+
+// yearWords says a year the way people do: 1990 "nineteen ninety", 2005 "two thousand five".
+func yearWords(n int) string {
+	if n >= 2000 && n < 2010 || n%1000 == 0 {
+		return numWords(int64(n))
+	}
+	hi, lo := n/100, n%100
+	switch {
+	case lo == 0:
+		return numWords(int64(hi)) + " hundred"
+	case lo < 10:
+		return numWords(int64(hi)) + " oh " + ones[lo]
+	}
+	return numWords(int64(hi)) + " " + numWords(int64(lo))
+}
+
+// ordinal turns the last word of a number into its ordinal: "twenty-one" "twenty-first".
+func ordinal(w string) string {
+	i := strings.LastIndexAny(w, " -") + 1
+	last := w[i:]
+	irregular := map[string]string{"one": "first", "two": "second", "three": "third", "five": "fifth", "eight": "eighth", "nine": "ninth", "twelve": "twelfth"}
+	switch {
+	case irregular[last] != "":
+		last = irregular[last]
+	case strings.HasSuffix(last, "y"):
+		last = last[:len(last)-1] + "ieth"
+	default:
+		last += "th"
+	}
+	return w[:i] + last
+}

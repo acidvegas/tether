@@ -64,7 +64,8 @@ type server struct {
 	liveList []liveSession
 	liveIDs  map[string]bool
 
-	pin pinLock // the optional PIN lock, see auth.go
+	pin pinLock  // the optional PIN lock, see auth.go
+	car sync.Map // session name: when a page in car mode last fetched its chat
 }
 
 func serve(listen string, skipPermissions bool, newRoot string) error {
@@ -564,6 +565,9 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 		markSeen(l.Name, at)
 		markClient(r.UserAgent(), at)
 	}
+	if r.URL.Query().Get("car") == "1" {
+		s.car.Store(l.Name, time.Now())
+	}
 	path, ok := sessionTranscript(l.Name)
 	if !ok {
 		resp := map[string]any{"events": []ChatEvent{}, "offset": -1, "transcript": "", "state": l.State}
@@ -972,9 +976,10 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		return sig
 	}
-	lastLive, lastChat := liveSig(), ""
+	lastLive, lastChat, lastState := liveSig(), "", ""
 	if name != "" {
 		lastChat = chatSig()
+		lastState = readStates()[name].State
 	}
 	tick, ping := time.NewTicker(500*time.Millisecond), time.NewTicker(pingEvery)
 	defer tick.Stop()
@@ -1000,6 +1005,12 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if name != "" {
+				if st := readStates()[name].State; st != lastState { // a turn ended: car mode's speech gets a head start
+					if st == "idle" && lastState == "working" && s.carRecently(name) {
+						go s.prepareSpeech(name)
+					}
+					lastState = st
+				}
 				if sig := chatSig(); sig != lastChat {
 					lastChat = sig
 					if !send("chat") {

@@ -164,7 +164,13 @@ func ttsSay(ctx context.Context, cfg map[string]string, text string) ([]byte, er
 		ttsRemember(key, audio)
 		return audio, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, ttsTimeout)
+	return ttsRuns.do(ctx, key, func() ([]byte, error) { return ttsRun(key, cfg, text) })
+}
+
+var ttsRuns flights[[]byte]
+
+func ttsRun(key [32]byte, cfg map[string]string, text string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), ttsTimeout)
 	defer cancel()
 	req, err := ttsRequest(ctx, cfg, text)
 	if err != nil {
@@ -175,7 +181,7 @@ func ttsSay(ctx context.Context, cfg map[string]string, text string) ([]byte, er
 		return nil, err
 	}
 	defer resp.Body.Close()
-	audio, err = io.ReadAll(io.LimitReader(resp.Body, 20<<20))
+	audio, err := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +229,7 @@ func (s *server) handleVoice(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("bad text"), http.StatusBadRequest)
 		return
 	}
-	audio, err := ttsSay(r.Context(), cfg, text)
+	audio, err := ttsSay(r.Context(), cfg, sayNumbers(text))
 	if err != nil {
 		httpError(w, err, http.StatusBadGateway)
 		return
