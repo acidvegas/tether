@@ -8,9 +8,24 @@
 
 const carOn = (name) => localStorage.getItem(`tether.car.${name}`) === '1';
 
+// What can be said out loud: code is pointed at, never read, and hashes and ids are dropped.
+function speakable(text) {
+	return text
+		.replace(/```[\s\S]*?(```|$)/g, ' Look at the code block on the screen. ')
+		.replace(/`([^`\n]+)`/g, (m, c) => /^[A-Za-z][\w.-]{0,24}$/.test(c) ? c : 'the code on screen') // a plain word like `main` is just said
+		.replace(/\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi, '')
+		.replace(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b/gi, '') // commit hashes, uuids' parts
+		.replace(/\b(toolu|msg|req)_\w+/g, '')
+		.replace(/[*_#>|]/g, '')
+		.replace(/\(\s*(see\s*)?\)/gi, '')
+		.replace(/\s+([.,?!])/g, '$1')
+		.replace(/\s{2,}/g, ' ')
+		.trim();
+}
+
 function speak(text) {
 	if (!text || !('speechSynthesis' in window)) return;
-	const u = new SpeechSynthesisUtterance(text.replace(/[`*_#>]/g, ''));
+	const u = new SpeechSynthesisUtterance(speakable(text));
 	u.rate = 1.05;
 	speechSynthesis.speak(u);
 }
@@ -47,7 +62,9 @@ function promptSpeech(v, prompt) {
 	const name = head?.querySelector('.tool-name')?.textContent || '';
 	const sum = (head?.querySelector('.tool-sum')?.textContent || '').replace(/^ · /, '');
 	if (!tool) return `${prompt.question} ${prompt.options.map((o) => o.label).join(', or ')}?`;
-	const what = name === 'Bash' ? `run a command: ${sum}` : name ? `use ${name}${sum ? `: ${sum}` : ''}` : sum;
+	const cmd = (tool.code || '').replace(/\s+/g, ' ').trim();
+	const isCmd = !sum || (cmd && cmd.startsWith(sum.replace(/…$/, '').slice(0, 30))); // no description: the summary is the command itself
+	const what = name === 'Bash' ? (isCmd ? 'run the command on the screen' : `run a command: ${sum}`) : name ? `use ${name}${sum && !isCmd ? `: ${sum}` : ''}` : sum;
 	return `Claude wants to ${what}. Approve or deny?`;
 }
 
