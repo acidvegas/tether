@@ -155,9 +155,10 @@ function setCarText(text) {
 	renderCarView();
 }
 
-// What was heard: the last two lines large, earlier ones above them smaller, kept scrolled to the end.
+// What was heard: the last four lines large, earlier ones above them smaller, kept scrolled to the end.
 // Only whole lines move to the small text, so words don't jump between sizes as they come in. A tap
 // switches to the plain text box to edit with the keyboard.
+const CAR_BIG = 4; // lines kept large
 let carSplit = 0; // words before this are in the small text
 function renderCarView() {
 	const box = $('car-view');
@@ -172,7 +173,7 @@ function renderCarView() {
 	};
 	const tops = [...fill().children].map((x) => x.offsetTop);
 	const lines = [...new Set(tops)];
-	if (lines.length > 2) { carSplit += tops.indexOf(lines[lines.length - 2]); fill(); }
+	if (lines.length > CAR_BIG) { carSplit += tops.indexOf(lines[lines.length - CAR_BIG]); fill(); }
 	box.scrollTop = box.scrollHeight;
 }
 
