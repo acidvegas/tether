@@ -153,18 +153,19 @@ func ttsSay(ctx context.Context, cfg map[string]string, text string) ([]byte, er
 	return audio, nil
 }
 
-// handleVoiceInfo tells Settings whether a server voice is set up, and its name.
+// handleVoiceInfo tells the page whether a server voice is set up, and its name, and whether
+// server transcription is.
 func (s *server) handleVoiceInfo(w http.ResponseWriter, r *http.Request) {
 	cfg := ttsConfig()
 	if cfg == nil {
-		writeJSON(w, map[string]any{"server": false})
+		writeJSON(w, map[string]any{"server": false, "stt": sttConfig() != nil})
 		return
 	}
 	name := cfg["TTS_NAME"]
 	if name == "" {
 		name = cfg["TTS_VOICE"]
 	}
-	writeJSON(w, map[string]any{"server": true, "name": name})
+	writeJSON(w, map[string]any{"server": true, "name": name, "stt": sttConfig() != nil})
 }
 
 // handleVoice speaks text in the server voice. The player asks for byte ranges, so ServeContent answers.

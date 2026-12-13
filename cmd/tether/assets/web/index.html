@@ -125,6 +125,15 @@
 		<button data-key="4">4</button>
 		<button data-key="kbd" aria-label="Type into terminal">⌨</button>
 	</nav>
+	<div id="car-panel" class="car-panel">
+		<textarea id="car-text" class="car-text" rows="2" placeholder="Tap the mic and talk" aria-label="Message"></textarea>
+		<p id="car-hint" class="car-hint"></p>
+		<div class="car-row">
+			<button type="button" id="car-clear" class="car-side" aria-label="Clear" title="Clear"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+			<button type="button" id="car-mic" class="car-mic" aria-label="Talk" title="Talk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+			<button type="button" id="car-send" class="car-side send" aria-label="Send" title="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg></button>
+		</div>
+	</div>
 	<form id="compose" class="compose" autocomplete="off">
 		<input id="compose-file" type="file" multiple hidden>
 		<button type="button" id="compose-attach-btn" class="round-btn attach" aria-label="Attach photo or file" title="Attach photo or file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg></button>

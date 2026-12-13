@@ -31,7 +31,8 @@ const voiceFor = () => {
 	return uri ? speechSynthesis.getVoices().find((x) => x.voiceURI === uri) : null;
 };
 let serverVoice = null; // its name, when the server has one
-api('/api/voice/info').then((r) => { serverVoice = r.server ? r.name : null; }).catch(() => {});
+let serverSTT = false; // the server can transcribe (stt.env, see README)
+api('/api/voice/info').then((r) => { serverVoice = r.server ? r.name : null; serverSTT = !!r.stt; }).catch(() => {});
 const useServerVoice = () => serverVoice && localStorage.getItem('tether.voice') === 'server';
 
 // Phone voices say one sentence at a time with a short breath between them; one long utterance runs
@@ -59,7 +60,7 @@ function speak(text) {
 	if (!said) return;
 	if (useServerVoice()) speechQueue.push({ text: said, server: true });
 	else speechQueue.push(...(said.match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [said]).map((x) => x.trim()).filter(Boolean).map((x) => ({ text: x })));
-	if (!speaking) speakNext();
+	if (!speaking && !listening) speakNext(); // never over the open mic: it would hear itself
 }
 
 async function speakNext() {
@@ -126,6 +127,158 @@ function carMenu() {
 	$('car-item').title = label;
 }
 
+// The panel in place of the compose bar: a big mic, what was heard in large text (tap it to edit
+// with the keyboard), clear and send. The browser's own recognition is used first; when it fails
+// and the server can transcribe, recordings go there instead for the rest of the visit.
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const MIC = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+const MIC_STOP = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>';
+let browserSTT = !!Recognition;
+let listening = null; // { stop } while the mic is on
+let sendAfter = false; // Send was tapped while listening: send once the words are in
+
+function carPanel() {
+	const on = !!view && carOn(view.name);
+	$('view').classList.toggle('car', on);
+	if (!on && listening) listening.stop();
+}
+
+function micState(busy) {
+	$('car-mic').className = `car-mic${listening ? ' on' : ''}${busy ? ' busy' : ''}`;
+	$('car-mic').innerHTML = listening ? MIC_STOP : MIC;
+	$('car-mic').disabled = !!busy;
+}
+
+function setCarText(text) {
+	$('car-text').value = text;
+	carHint();
+}
+
+const joinWords = (a, b) => [a, b].filter(Boolean).join(' ');
+
+// After listening: speak what waited, show the answer it would pick, or send if asked to.
+function heard() {
+	listening = null;
+	micState();
+	carHint();
+	if (sendAfter) { sendAfter = false; carSend(); }
+	if (speechQueue.length && !speaking) speakNext();
+}
+
+function listen() {
+	stopSpeaking();
+	if (browserSTT) listenBrowser();
+	else if (serverSTT) listenServer();
+	else toast('This browser can\'t listen here. Tap the text and use the keyboard\'s mic.');
+}
+
+function listenBrowser() {
+	const rec = new Recognition();
+	rec.continuous = true;
+	rec.interimResults = true;
+	rec.lang = navigator.language || 'en-US';
+	const before = $('car-text').value.trim(), started = Date.now();
+	let got = false, failed = '';
+	rec.onresult = (e) => {
+		got = true;
+		setCarText(joinWords(before, [...e.results].map((r) => r[0].transcript).join('').trim()));
+	};
+	rec.onerror = (e) => { if (e.error !== 'no-speech' && e.error !== 'aborted') failed = e.error; };
+	rec.onend = () => {
+		// iOS sometimes listens and never returns words, mostly after audio played
+		if ((failed || (!got && Date.now() - started > 2500)) && serverSTT) {
+			browserSTT = false;
+			sendAfter = false;
+			toast('Didn\'t catch that. Switched to server transcription: tap the mic and say it again.');
+		} else if (failed) toast(/not-allowed|service/.test(failed) ? 'The microphone or speech recognition is blocked' : `Speech recognition failed: ${failed}`);
+		heard();
+	};
+	try { rec.start(); } catch (x) { toast(x.message); return; }
+	listening = { stop: () => rec.stop() };
+	micState();
+}
+
+async function listenServer() {
+	let stream;
+	try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { toast('The microphone is blocked'); return; }
+	const type = ['audio/mp4', 'audio/webm', 'audio/ogg'].find((t) => MediaRecorder.isTypeSupported(t));
+	const rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+	const parts = [];
+	rec.ondataavailable = (e) => parts.push(e.data);
+	rec.onstop = async () => {
+		stream.getTracks().forEach((t) => t.stop());
+		listening = null;
+		micState(true);
+		const ext = /mp4/.test(rec.mimeType) ? 'mp4' : /ogg/.test(rec.mimeType) ? 'ogg' : 'webm';
+		try {
+			const res = await fetch(`/api/transcribe?ext=${ext}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob(parts, { type: rec.mimeType }) });
+			const data = await res.json().catch(() => ({}));
+			if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+			setCarText(joinWords($('car-text').value.trim(), data.text));
+		} catch (x) { sendAfter = false; toast(x.message); }
+		heard();
+	};
+	rec.start();
+	listening = { stop: () => rec.stop() };
+	micState();
+}
+
+// What Claude is waiting on, if anything: a permission prompt, or a single question's options
+// and its Submit.
+function openOptions() {
+	const prompt = document.querySelector('.chat-status.has-prompt .ask-opts');
+	if (prompt) return { opts: [...prompt.querySelectorAll('.ask-opt')] };
+	const ask = view?.chat && [...view.chat.asks.values()].find((a) => !a.classList.contains('done') && !a.querySelector('.ask-tab'));
+	if (!ask) return null;
+	return { opts: [...ask.querySelectorAll('.ask-opt')], submit: [...ask.querySelectorAll('.ask-foot .btn')].find((b) => b.textContent === 'Submit') };
+}
+
+// The option a short spoken answer means: "two", "option one", "approve", "always", "deny", or a label.
+const ORDINAL = { one: 1, first: 1, two: 2, second: 2, three: 3, third: 3, four: 4, fourth: 4, 1: 1, 2: 2, 3: 3, 4: 4 };
+function pickOption(said, opts) {
+	const s = said.toLowerCase().replace(/[’]/g, "'").replace(/[^\w\s']/g, ' ').replace(/\s+/g, ' ').trim();
+	if (!s || s.split(' ').length > 5) return null; // longer is a message, not a pick
+	const labels = opts.map((b) => b.firstChild.textContent.toLowerCase().replace(/[’]/g, "'").replace(/[^\w\s']/g, ' ').replace(/\s+/g, ' ').trim());
+	const find = (re) => opts[labels.findIndex((l) => re.test(l))] || null;
+	const n = s.match(/^(?:option |number |choice )?(one|two|three|four|first|second|third|fourth|[1-4])(?: option| one)?$/);
+	if (n) return opts[ORDINAL[n[1]] - 1] || null;
+	const exact = labels.indexOf(s);
+	if (exact >= 0) return opts[exact];
+	if (/^(always|yes always|always allow|don't ask again)\b/.test(s)) return find(/don't ask again/);
+	if (/^(yes|yeah|yep|approve|approved|allow|ok|okay|sure|do it|go ahead)\b/.test(s)) return find(/^yes\b/);
+	if (/^(no|nope|deny|denied|don't|stop|reject)\b/.test(s)) return find(/^no\b/);
+	return opts[labels.findIndex((l) => l.length > 2 && s.includes(l))] || null;
+}
+
+function carHint() {
+	const o = openOptions();
+	const b = o && pickOption($('car-text').value, o.opts);
+	$('car-hint').textContent = b ? `Will answer: ${b.firstChild.textContent}` : '';
+	$('car-send').disabled = !$('car-text').value.trim();
+	return b ? { b, submit: o.submit } : null;
+}
+
+function carSend() {
+	const text = $('car-text').value.trim();
+	if (!text || !view) return;
+	const pick = carHint();
+	setCarText('');
+	if (pick) {
+		pick.b.click();
+		pick.submit?.click();
+		return;
+	}
+	$('compose-input').value = text;
+	$('compose').requestSubmit();
+}
+
+$('car-mic').onclick = () => (listening ? listening.stop() : listen());
+$('car-clear').onclick = () => { sendAfter = false; if (listening) listening.stop(); setCarText(''); };
+$('car-send').onclick = () => {
+	if (listening) { sendAfter = true; listening.stop(); } else carSend();
+};
+$('car-text').oninput = carHint;
+
 $('car-item').onclick = () => {
 	if (!view) return;
 	const key = `tether.car.${view.name}`;
@@ -141,6 +294,7 @@ $('car-item').onclick = () => {
 	}
 	$('menu').hidden = true;
 	carMenu();
+	carPanel();
 };
 
 // The words for a prompt on screen: what Claude wants to do, then the choice.
@@ -159,6 +313,8 @@ function promptSpeech(v, prompt) {
 // Called after every chat poll with what it returned. Speaks only what is new since car mode was
 // turned on and this view went live, never the history.
 async function carUpdate(v, data, wasLive) {
+	carPanel();
+	if (carOn(v.name)) carHint(); // the prompt it would answer may have come or gone
 	const c = v.chat;
 	if (!carOn(v.name) || !wasLive) { c.car = { state: data.state, prompt: '' }; return; }
 	const car = c.car || (c.car = { state: data.state, prompt: '' });

@@ -1223,6 +1223,31 @@ func TestReplySigning(t *testing.T) {
 	}
 }
 
+func TestTranscribe(t *testing.T) {
+	var gotPath, gotAuth, gotModel, gotFile, gotAudio string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotAuth, gotModel = r.URL.Path, r.Header.Get("Authorization"), r.FormValue("model")
+		if f, h, err := r.FormFile("file"); err == nil {
+			b, _ := io.ReadAll(f)
+			gotFile, gotAudio = h.Filename, string(b)
+		}
+		w.Write([]byte(`{"text":" hello there "}`))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	if sttConfig() != nil {
+		t.Fatal("no file should mean no transcription server")
+	}
+	os.MkdirAll(filepath.Join(dir, "tether"), 0o700)
+	os.WriteFile(filepath.Join(dir, "tether", "stt.env"), []byte("STT_URL="+srv.URL+"/v1\nSTT_KEY=k1\n"), 0o600)
+	text, err := transcribe(t.Context(), sttConfig(), []byte("AUDIO"), "mp4")
+	if err != nil || text != "hello there" || gotPath != "/v1/audio/transcriptions" || gotAuth != "Bearer k1" ||
+		gotModel != "whisper-1" || gotFile != "speech.mp4" || gotAudio != "AUDIO" {
+		t.Fatalf("%q %v path=%s auth=%s model=%s file=%s audio=%s", text, err, gotPath, gotAuth, gotModel, gotFile, gotAudio)
+	}
+}
+
 func TestTTS(t *testing.T) {
 	var gotPath, gotAuth, gotKey string
 	var gotBody map[string]string

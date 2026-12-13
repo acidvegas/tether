@@ -160,7 +160,8 @@ Detach from a session in a terminal with `Ctrl-b d`. Claude keeps running and st
   - The ⋮ menu has Open terminal, text size, Attach photo or file, sounds on/off, Rename *(runs Claude's `/rename`; while Claude works the new name shows at once and the rename is sent when the turn ends)* and End session *(with a confirm step)*; on desktop they are icon buttons in the header instead.
   - AskUserQuestion menus become tabbed cards with a type-your-own box on every question and a Cancel button; permission prompts *(with the command or file they ask about)*, plan approvals and the folder trust screen *(shown the first time Claude opens a folder)* become button cards read from the terminal. tether types the matching keys into Claude and checks the prompt really closed, and offers the terminal if it didn't.
   - A permission card has a **What does this do?** button: Claude Haiku explains the tool call in a sentence or two, given the tool, its input and the session's folder. It runs as a one-off `claude -p --model haiku` with no tools, hooks, MCP servers or saved session, so it uses your normal Claude login and a little of your plan. Answers are cached in memory per call until tether restarts.
-  - **Car mode** *(chat menu, per session and per device)*: the phone speaks for the open session with its built-in voices. When a turn ends, Claude Haiku turns the reply into a line or two worth hearing, conversational and without code, and says when something is on the screen to look at. Permission prompts are read out as "Claude wants to run a command: …, approve or deny?", and Claude's questions with their options. Each sentence is spoken on its own with a short pause; pick the voice and speed under Settings → Car mode voice. The voices are the English ones the phone offers web pages *(on iPhone that leaves out downloaded Enhanced and Premium voices)*, plus a [server voice](#server-voice) when one is set up. History is never read out. Safari only speaks while tether is open on screen, so keep the phone unlocked; the first tap after opening tether is what lets it speak later.
+  - **Car mode** *(chat menu, per session and per device)*: the phone speaks for the open session with its built-in voices. When a turn ends, Claude Haiku turns the reply into a line or two worth hearing, conversational and without code, and says when something is on the screen to look at. Permission prompts are read out as "Claude wants to run a command: …, approve or deny?", and Claude's questions with their options. Each sentence is spoken on its own with a short pause; pick the voice and speed under Settings → Car mode. The voices are the English ones the phone offers web pages *(on iPhone that leaves out downloaded Enhanced and Premium voices)*, plus a [server voice](#server-voice) when one is set up. History is never read out. Safari only speaks while tether is open on screen, so keep the phone unlocked; the first tap after opening tether is what lets it speak later.
+  - **Car mode mic**: in car mode the compose bar becomes a big mic button with what you say shown in large text. Tap the mic, talk, tap it again to stop, then tap send. Tap the text to fix it with the keyboard, or ✕ to clear it. While a permission prompt or a single question is open, a short answer picks an option instead *("yes", "always", "deny", "option two" or an option's name)*, shown as "Will answer: …" before you send. Speech is recognized by the browser *(Safari uses Siri's)*. On iPhone that sometimes stops returning words in a Home Screen app after audio played; when it does and a [transcription server](#server-transcription) is set up, tether switches to it for the rest of the visit.
   - Images in the conversation *(pasted screenshots, images Claude read)* are shown inline.
   - The compose box sends messages *(one bracketed paste plus Enter)*. On desktop Enter sends and Shift-Enter adds a line; on phones the return key adds a line and the send button sends. While Claude works, a line at the bottom shows its status and elapsed time *(e.g. "Committing crimes… (5s)")*, with an × that stops it *(Esc)*. A message sent while Claude works shows at once as "Queued" until Claude takes it in; pasted text in it folds to "Pasted N lines" *(tap to open)* until then. Holding the send button sends now instead *(Claude Code's `Ctrl+X Ctrl+S`)*: the message goes in right away along with anything queued, rather than waiting for the turn to end. Half-typed messages are kept per session.
   - Attach photo or file *(⋮ menu, or the paperclip left of the compose box on desktop)*: each is saved to `~/.local/state/tether/uploads/<session>/` *(50 MB limit, removed after 7 days or when the session ends; an expired image shows as a grey "expired" tile)* and its path is added to the message for Claude to read. Images show as thumbnails in the compose box with an × to remove them until you send.
@@ -202,7 +203,19 @@ TTS_VOICE=af_heart                  # the voice name, or the ElevenLabs voice ID
 TTS_NAME=Heart                      # optional: the name shown in Settings
 ```
 
-It then shows up in Settings → Car mode voice as "*name* (server)". tether asks the endpoint for MP3 and plays it on the phone, so the key never leaves the server; each text is cached in memory until tether restarts. If the server voice fails, the phone's voice says it instead. The file is read on every request, so changes need no restart.
+It then shows up in Settings → Car mode → Voice as "*name* (server)". tether asks the endpoint for MP3 and plays it on the phone, so the key never leaves the server; each text is cached in memory until tether restarts. If the server voice fails, the phone's voice says it instead. The file is read on every request, so changes need no restart.
+
+## Server transcription
+
+The car mode mic falls back to a transcription server when the browser's own recognition fails: any OpenAI-compatible endpoint * *(OpenAI, or a local Whisper server such as [LocalAI](https://localai.io))*. Configure it in `~/.config/tether/stt.env` *(mode 600)*:
+
+```sh
+STT_URL=http://127.0.0.1:8000/v1    # default: https://api.openai.com/v1
+STT_KEY=sk-...                      # optional for a local server
+STT_MODEL=whisper-1                 # default: whisper-1
+```
+
+The phone records what you say and tether sends it on *(10 MB at most)*, so the key never leaves the server. The words appear once you stop talking. The file is read on every request, so changes need no restart.
 
 ## Tests
 
@@ -242,6 +255,7 @@ End-to-end test in WebKit with an iPhone profile: starts a throwaway session, dr
 | `~/.local/state/tether/context/`    | context window use per session, recorded by `tether limits`              |
 | `~/.config/tether/ntfy.env`         | ntfy server, topic, token and tap link for push alerts                   |
 | `~/.config/tether/tts.env`          | optional server voice for car mode                                       |
+| `~/.config/tether/stt.env`          | optional transcription server for car mode's mic                         |
 | `~/.config/tether/pin`              | the PIN's salted hash, written by `tether pin`                           |
 | `~/.local/state/tether/push-off`    | there while phone alerts are turned off in Settings                      |
 

@@ -125,6 +125,7 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	mux.HandleFunc("POST /api/answer", s.handleAnswer)
 	mux.HandleFunc("POST /api/key", s.handleKey)
 	mux.HandleFunc("POST /api/prompt", s.handlePrompt)
+	mux.HandleFunc("POST /api/transcribe", s.handleTranscribe)
 	mux.HandleFunc("GET /api/push", s.handlePushState)
 	mux.HandleFunc("POST /api/push", s.handlePush)
 	mux.HandleFunc("POST /api/explain", s.handleExplain)
@@ -196,7 +197,7 @@ func (s *server) guard(next http.Handler) http.Handler {
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			ct := r.Header.Get("Content-Type")
-			upload := r.URL.Path == "/api/upload" && ct == "application/octet-stream"
+			upload := (r.URL.Path == "/api/upload" || r.URL.Path == "/api/transcribe") && ct == "application/octet-stream"
 			if !sameOrigin(r) || (ct != "application/json" && !upload) {
 				if isAPI(r) {
 					http.Error(w, "forbidden", http.StatusForbidden)
