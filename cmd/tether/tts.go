@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,8 +30,38 @@ import (
 const (
 	ttsTimeout  = 60 * time.Second
 	ttsMaxText  = 2000
-	ttsCacheMax = 200
+	ttsCacheMax = 200 // in memory
+	ttsDiskMax  = 1000
 )
+
+// Every clip is also kept on disk, so a restart doesn't make the voice server say it again. The
+// least recently said are removed past ttsDiskMax.
+func ttsDiskPath(key [32]byte) string {
+	return filepath.Join(stateDir(), "voice", hex.EncodeToString(key[:16])+".mp3")
+}
+
+func ttsDiskSave(key [32]byte, audio []byte) {
+	writeAtomic(ttsDiskPath(key), audio)
+	dir := filepath.Dir(ttsDiskPath(key))
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) <= ttsDiskMax {
+		return
+	}
+	type clip struct {
+		name string
+		at   time.Time
+	}
+	var clips []clip
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil && strings.HasSuffix(e.Name(), ".mp3") {
+			clips = append(clips, clip{e.Name(), info.ModTime()})
+		}
+	}
+	slices.SortFunc(clips, func(a, b clip) int { return a.at.Compare(b.at) })
+	for _, c := range clips[:max(0, len(clips)-ttsDiskMax)] {
+		os.Remove(filepath.Join(dir, c.name))
+	}
+}
 
 func ttsConfigPath() string {
 	if d := os.Getenv("XDG_CONFIG_HOME"); d != "" {
@@ -126,6 +158,12 @@ func ttsSay(ctx context.Context, cfg map[string]string, text string) ([]byte, er
 	if ok {
 		return audio, nil
 	}
+	if audio, err := os.ReadFile(ttsDiskPath(key)); err == nil && len(audio) > 0 {
+		now := time.Now()
+		os.Chtimes(ttsDiskPath(key), now, now) // said again: kept longer
+		ttsRemember(key, audio)
+		return audio, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, ttsTimeout)
 	defer cancel()
 	req, err := ttsRequest(ctx, cfg, text)
@@ -144,13 +182,18 @@ func ttsSay(ctx context.Context, cfg map[string]string, text string) ([]byte, er
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("voice server: %s: %s", resp.Status, clip(strings.TrimSpace(string(audio)), 200))
 	}
+	ttsRemember(key, audio)
+	ttsDiskSave(key, audio)
+	return audio, nil
+}
+
+func ttsRemember(key [32]byte, audio []byte) {
 	ttsCache.Lock()
 	if len(ttsCache.m) >= ttsCacheMax {
 		clear(ttsCache.m)
 	}
 	ttsCache.m[key] = audio
 	ttsCache.Unlock()
-	return audio, nil
 }
 
 // handleVoiceInfo tells the page whether a server voice is set up, and its name, and whether

@@ -183,7 +183,8 @@ function growCarText() {
 	t.style.height = `${t.scrollHeight}px`;
 }
 
-const joinWords = (a, b) => [a, b].filter(Boolean).join(' ');
+// Talking again after a stop starts a new sentence.
+const joinWords = (a, b) => (!a || !b ? a || b : `${/[.!?,;:]$/.test(a) ? a : `${a}.`} ${b[0].toUpperCase()}${b.slice(1)}`);
 
 // After listening: speak what waited, show the answer it would pick, or send if asked to.
 function heard() {
@@ -335,12 +336,31 @@ $('car-item').onclick = () => {
 		localStorage.setItem(key, '1');
 		unlockSpeech();
 		speak('Car mode on.'); // speaking from a tap is what lets iPhones speak later without one
+		if (useServerVoice()) warmVoice();
 		if (view.chat) view.chat.car = { state: view.chat.state, prompt: '' };
 	}
 	$('menu').hidden = true;
 	carMenu();
 	carPanel();
 };
+
+// What kind of command, said as "a git command" or "a delete command", from its first program.
+const CMD_WORDS = { rm: 'a delete command', rmdir: 'a delete command', mv: 'a move command', cp: 'a copy command', curl: 'a web request', wget: 'a download', ssh: 'a command on another machine', scp: 'a file copy to another machine', rsync: 'a file sync', sudo: 'a command as root', kill: 'a command that stops a process', pkill: 'a command that stops a process', chmod: 'a permissions change', chown: 'an owner change', mkdir: 'a new folder', ls: 'a file listing', cat: 'a file read', grep: 'a search', rg: 'a search', find: 'a file search', sed: 'a text edit', python: 'a Python script', python3: 'a Python script', node: 'a Node script', bash: 'a shell script', sh: 'a shell script', npm: 'an npm command' };
+function commandKind(cmd) {
+	const first = (cmd.replace(/^(\s*(cd\s+\S+|export\s+\S+)\s*(&&|;)\s*)+/, '').replace(/^(\w+=\S*\s+)+/, '').trim().split(/[\s;|&]/)[0] || '').split('/').pop();
+	if (Object.hasOwn(CMD_WORDS, first)) return CMD_WORDS[first];
+	if (/^[a-z][a-z0-9-]{1,11}$/.test(first)) return `${/^[aeio]/.test(first) ? 'an' : 'a'} ${first} command`;
+	return 'the command on the screen';
+}
+
+// Lines said often, made in the server voice ahead of time so the first time is as quick as a repeat.
+const COMMON_LINES = ['Car mode on.', ...new Set([...Object.values(CMD_WORDS), 'a git command', 'a go command', 'a docker command', 'a systemctl command', 'a make command', 'the command on the screen'])]
+	.map((k, i) => (i ? `Claude wants to run ${k}. Approve or deny?` : k));
+async function warmVoice() {
+	for (const line of COMMON_LINES) {
+		try { await fetch(`/api/voice?${new URLSearchParams({ text: speakable(line) })}`); } catch { return; }
+	}
+}
 
 // The words for a prompt on screen: what Claude wants to do, then the choice.
 function promptSpeech(v, prompt) {
@@ -351,7 +371,7 @@ function promptSpeech(v, prompt) {
 	if (!tool) return `${prompt.question} ${prompt.options.map((o) => o.label).join(', or ')}?`;
 	const cmd = (tool.code || '').replace(/\s+/g, ' ').trim();
 	const isCmd = !sum || (cmd && cmd.startsWith(sum.replace(/…$/, '').slice(0, 30))); // no description: the summary is the command itself
-	const what = name === 'Bash' ? (isCmd ? 'run the command on the screen' : `run a command: ${sum}`) : name ? `use ${name}${sum && !isCmd ? `: ${sum}` : ''}` : sum;
+	const what = name === 'Bash' ? (isCmd ? `run ${commandKind(cmd)}` : `run a command: ${sum}`) : name ? `use ${name}${sum && !isCmd ? `: ${sum}` : ''}` : sum;
 	return `Claude wants to ${what}. Approve or deny?`;
 }
 

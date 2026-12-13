@@ -1259,6 +1259,7 @@ func TestTTS(t *testing.T) {
 	defer srv.Close()
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	if ttsConfig() != nil {
 		t.Fatal("no file should mean no server voice")
 	}
@@ -1270,6 +1271,12 @@ func TestTTS(t *testing.T) {
 	if err != nil || string(audio) != "MP3" || gotPath != "/v1/audio/speech" || gotAuth != "Bearer k1" ||
 		gotBody["voice"] != "alloy" || gotBody["input"] != "hello there" || gotBody["model"] != "tts-1" || gotBody["response_format"] != "mp3" {
 		t.Fatalf("openai: %q %v path=%s auth=%s body=%v", audio, err, gotPath, gotAuth, gotBody)
+	}
+	// a restart keeps it: said again from disk, without the voice server
+	clear(ttsCache.m)
+	gotPath = ""
+	if audio, err := ttsSay(t.Context(), ttsConfig(), "hello there"); err != nil || string(audio) != "MP3" || gotPath != "" {
+		t.Fatalf("from disk: %q %v path=%s", audio, err, gotPath)
 	}
 
 	write("TTS_PROVIDER=elevenlabs\nTTS_URL=" + srv.URL + "/v1\nTTS_KEY=k2\nTTS_VOICE=abc123\n")
