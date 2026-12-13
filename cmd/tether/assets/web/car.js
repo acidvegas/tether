@@ -218,6 +218,7 @@ function wheelNote() {
 		`now playing: ${navigator.mediaSession.playbackState}`,
 		wheelActive() ? 'car mode on' : 'open a session in car mode',
 		listening ? `mic: ${browserSTT ? 'phone' : 'server'}${autoSend ? `, auto-send (${micNote})` : ''}` : 'mic off',
+		`last button: ${lastButton}`,
 	].join(' · ');
 	wheelNoteTimer = setTimeout(wheelNote, 1000);
 }
@@ -236,20 +237,26 @@ function carScreen(line) {
 // be quiet, and drop what was being said into the mic.
 function wheelButtons() {
 	if (!('mediaSession' in navigator)) return;
-	const act = (fn) => () => { if (wheelActive()) fn(); };
+	const act = (fn, name) => () => {
+		lastButton = `${name} at ${new Date().toLocaleTimeString([], { minute: '2-digit', second: '2-digit' })}`;
+		if (wheelActive()) fn();
+	};
 	navigator.mediaSession.setActionHandler('nexttrack', act(() => {
 		if (listening) { sendAfter = true; listening.stop(); return; } // if the car does send it while the mic is open
 		setCarText('');
 		autoSend = true;
 		listen();
-	}));
-	navigator.mediaSession.setActionHandler('previoustrack', act(() => $('car-again').click()));
-	const quiet = act(() => {
+	}, 'next'));
+	navigator.mediaSession.setActionHandler('previoustrack', act(() => $('car-again').click(), 'previous'));
+	const quiet = () => {
 		if (listening) { sendAfter = false; listening.stop(); setCarText(''); }
 		stopSpeaking();
-	});
-	navigator.mediaSession.setActionHandler('play', quiet);
-	navigator.mediaSession.setActionHandler('pause', quiet);
+	};
+	navigator.mediaSession.setActionHandler('play', act(quiet, 'play'));
+	navigator.mediaSession.setActionHandler('pause', act(quiet, 'pause'));
+	for (const a of ['seekforward', 'seekbackward', 'stop']) { // logged only, to see what a car really sends
+		try { navigator.mediaSession.setActionHandler(a, act(() => {}, a)); } catch { /* not offered here */ }
+	}
 }
 
 function stopSpeaking() {
@@ -398,7 +405,8 @@ const QUIET_SEND = 2000; // this long after your last word
 const NO_WORDS = 10000; // and gives up, sending nothing, if you say nothing this long
 let autoSend = false;
 let quietTimer = 0;
-let micNote = ''; // what the quiet check sees, for the status line under the car buttons
+let micNote = '';
+let lastButton = 'none'; // the last car button tether got, for the status line // what the quiet check sees, for the status line under the car buttons
 function quietSoon(words) {
 	if (!autoSend) return;
 	micNote = words ? `words at ${new Date().toLocaleTimeString([], { minute: '2-digit', second: '2-digit' })}` : 'waiting for words';
