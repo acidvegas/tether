@@ -52,16 +52,32 @@ func (f *flights[V]) do(ctx context.Context, key [32]byte, fn func() (V, error))
 	}
 }
 
-// splitSpeech cuts a summary after its first sentence, so a server voice can start on it while
-// it makes the rest.
+// splitSpeech cuts a summary into sentences, so a server voice can play one while it makes the next:
+// a clip takes about 2s plus a little per word to make, less than a sentence takes to say. A
+// sentence under speechMinWords joins the next, since a tiny clip costs the same 2s.
 func splitSpeech(say string) []string {
-	if m := firstSentenceRe.FindStringIndex(say); m != nil && strings.TrimSpace(say[m[1]:]) != "" {
-		return []string{strings.TrimSpace(say[:m[1]]), strings.TrimSpace(say[m[1]:])}
+	var parts []string
+	cur := ""
+	for _, s := range sentenceRe.FindAllString(say, -1) {
+		cur += s
+		if len(strings.Fields(cur)) >= speechMinWords {
+			parts = append(parts, strings.TrimSpace(cur))
+			cur = ""
+		}
 	}
-	return []string{say}
+	if t := strings.TrimSpace(cur); t != "" {
+		if len(parts) > 0 && len(strings.Fields(t)) < speechMinWords {
+			parts[len(parts)-1] += " " + t
+		} else {
+			parts = append(parts, t)
+		}
+	}
+	return parts
 }
 
-var firstSentenceRe = regexp.MustCompile(`[.!?]["')\]]*\s`)
+const speechMinWords = 5
+
+var sentenceRe = regexp.MustCompile(`[^.!?]+(?:[.!?]+["')\]]*\s*|$)`)
 
 // sayNumbers writes numbers as the words to say, since some voice models misread digits: "3.7s"
 // is "three point seven seconds", "1–2s" "one to two seconds", "5:30 PM" "five thirty PM", "13th"

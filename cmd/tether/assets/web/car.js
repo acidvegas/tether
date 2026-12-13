@@ -38,6 +38,7 @@ const useServerVoice = () => serverVoice && localStorage.getItem('tether.voice')
 // Phone voices say one sentence at a time with a short breath between them; one long utterance runs
 // them together. A server voice gets the whole text, since its model paces itself.
 const SENTENCE_GAP = 400;
+const SERVER_GAP = 120; // a server clip already ends in a little silence
 let speechQueue = [];
 let speaking = false;
 
@@ -82,7 +83,7 @@ async function speakNext() {
 			if (!res.ok) throw new Error(`HTTP ${res.status}`);
 			carAudio.src = url;
 			carAudio.playbackRate = voiceRate() / 0.95;
-			carAudio.onended = carAudio.onerror = () => setTimeout(speakNext, SENTENCE_GAP);
+			carAudio.onended = carAudio.onerror = () => setTimeout(speakNext, SERVER_GAP);
 			await carAudio.play();
 			return;
 		} catch { /* the server voice failed: the phone's voice says it instead */ }

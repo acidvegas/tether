@@ -253,9 +253,16 @@ func (s *server) prepareSpeech(name string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	_, _, parts, err := speechFor(ctx, l)
+	if _, _, parts, err := speechFor(ctx, l); err == nil {
+		speakAhead(ctx, parts)
+	}
+}
+
+// speakAhead makes the server voice clips for parts, one after another in the order they're
+// said, so each is ready or on the way when the page asks for it.
+func speakAhead(ctx context.Context, parts []string) {
 	cfg := ttsConfig()
-	if err != nil || cfg == nil {
+	if cfg == nil {
 		return
 	}
 	for _, p := range parts {
@@ -282,5 +289,10 @@ func (s *server) handleSpeech(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err, http.StatusBadGateway)
 		return
 	}
+	go func() { // when the turn-end trigger didn't already start them
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		speakAhead(ctx, parts)
+	}()
 	writeJSON(w, map[string]any{"key": key, "text": say, "parts": parts})
 }

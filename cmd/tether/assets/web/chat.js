@@ -152,7 +152,7 @@ async function pollChat(v, now) {
 	const c = v.chat;
 	if (!c || v !== view || v.mode !== 'chat' || v.ended) return;
 	clearTimeout(c.timer);
-	if (!now && document.hidden) { c.timer = setTimeout(() => pollChat(v), 2000); return; }
+	if (!now && document.hidden && !carOn(v.name)) { c.timer = setTimeout(() => pollChat(v), 2000); return; } // car mode speaks from a background tab too
 	if (c.busy) { c.again = true; return; } // a nudge mid-fetch: fetch again once this one is done
 	c.busy = true;
 	try {

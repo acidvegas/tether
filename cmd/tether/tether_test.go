@@ -1310,7 +1310,14 @@ func TestSayNumbers(t *testing.T) {
 			t.Errorf("%q:\n got %q\nwant %q", in, got, want)
 		}
 	}
-	if got := splitSpeech("Done, dude. The tests pass. Ship it?"); len(got) != 2 || got[0] != "Done, dude." || got[1] != "The tests pass. Ship it?" {
-		t.Errorf("split: %q", got)
+	for in, want := range map[string]string{
+		"Done, dude. The tests pass. Ship it?":                                                 "Done, dude. The tests pass. Ship it?",
+		"Alright bro, a linked list is a chain of nodes. Each points to the next one in line.": "Alright bro, a linked list is a chain of nodes.|Each points to the next one in line.",
+		"Yep. All good here, the build is green and pushed.":                                   "Yep. All good here, the build is green and pushed.",
+		"No punctuation at the end":                                                            "No punctuation at the end",
+	} {
+		if got := strings.Join(splitSpeech(in), "|"); got != want {
+			t.Errorf("split %q:\n got %q\nwant %q", in, got, want)
+		}
 	}
 }
