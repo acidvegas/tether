@@ -191,7 +191,7 @@ function wheelHold() {
 	if (speaking) return;
 	if (!carAudio.loop || carAudio.paused) { // after a reload this waits for the first tap, like all car mode sound
 		carAudio.loop = true;
-		carAudio.src = SILENT_AUDIO;
+		carAudio.src = '/silence.mp3'; // 30s: phones don't treat a clip of a fraction of a second as media
 		carAudio.onended = carAudio.onerror = null;
 		carAudio.play().catch(() => {});
 	}
