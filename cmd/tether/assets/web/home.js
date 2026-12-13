@@ -386,6 +386,7 @@ function renderThemes() {
 		};
 		return b;
 	}));
+	$('theme-val').textContent = THEMES[cur]?.name || cur;
 }
 $('settings-btn').onclick = () => { renderThemes(); renderPIN(); renderVoices(); $('settings-dialog').showModal(); };
 
@@ -394,6 +395,7 @@ $('settings-btn').onclick = () => { renderThemes(); renderPIN(); renderVoices();
 async function renderPIN() {
 	let on = false;
 	try { ({ on } = await api('/api/pin')); } catch { /* shown as off */ }
+	$('pin-val').textContent = on ? 'On' : 'Off';
 	$('pin-state').textContent = on ? 'On: every device needs the PIN, then stays signed in for 30 days of use.' : 'Off. Set a PIN to require it on every device.';
 	$('pin-current').hidden = !on;
 	$('pin-off').hidden = !on;

@@ -154,25 +154,36 @@
 <dialog id="settings-dialog" class="dialog settings-dialog">
 	<form method="dialog">
 		<p class="dialog-title">Settings</p>
-		<p class="settings-sec">Theme</p>
-		<div id="theme-grid" class="theme-grid"></div>
-		<p class="settings-sec">PIN lock</p>
-		<p id="pin-state" class="dialog-sub"></p>
-		<div id="pin-form" class="pin-form">
-			<input id="pin-current" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="12" placeholder="Current PIN" autocomplete="current-password">
-			<input id="pin-new" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="12" placeholder="New PIN (4-12 digits)" autocomplete="new-password">
-			<p id="pin-err" class="pin-err" role="alert"></p>
-			<div class="pin-actions">
-				<button type="button" class="btn primary" id="pin-save">Set PIN</button>
-				<button type="button" class="btn ghost" id="pin-off">Turn off</button>
-				<button type="button" class="btn ghost" id="pin-out">Sign out other devices</button>
-			</div>
-		</div>
-		<p class="settings-sec">Car mode voice</p>
-		<div class="voice-form">
-			<select id="voice-pick" aria-label="Voice"></select>
-			<label class="voice-rate">Speed <input id="voice-rate" type="range" min="0.6" max="1.3" step="0.05"> <span id="voice-rate-val"></span></label>
-			<button type="button" class="btn ghost" id="voice-test">Test</button>
+		<div class="set-list">
+			<details class="set-group" name="settings">
+				<summary><span class="set-title">Theme</span><span class="set-val" id="theme-val"></span><svg class="set-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></summary>
+				<div class="set-body"><div id="theme-grid" class="theme-grid"></div></div>
+			</details>
+			<details class="set-group" name="settings">
+				<summary><span class="set-title">PIN lock</span><span class="set-val" id="pin-val"></span><svg class="set-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></summary>
+				<div class="set-body">
+					<p id="pin-state" class="dialog-sub"></p>
+					<div id="pin-form" class="pin-form">
+						<input id="pin-current" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="12" placeholder="Current PIN" autocomplete="current-password">
+						<input id="pin-new" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="12" placeholder="New PIN (4-12 digits)" autocomplete="new-password">
+						<p id="pin-err" class="pin-err" role="alert"></p>
+						<div class="pin-actions">
+							<button type="button" class="btn primary" id="pin-save">Set PIN</button>
+							<button type="button" class="btn ghost" id="pin-off">Turn off</button>
+							<button type="button" class="btn ghost" id="pin-out">Sign out other devices</button>
+						</div>
+					</div>
+				</div>
+			</details>
+			<details class="set-group" name="settings">
+				<summary><span class="set-title">Car mode voice</span><span class="set-val" id="voice-val"></span><svg class="set-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></summary>
+				<div class="set-body voice-form">
+					<select id="voice-pick" aria-label="Voice"></select>
+					<p id="voice-note" class="dialog-sub" hidden></p>
+					<label class="voice-rate">Speed <input id="voice-rate" type="range" min="0.6" max="1.3" step="0.05"> <span id="voice-rate-val"></span></label>
+					<button type="button" class="btn ghost" id="voice-test">Test</button>
+				</div>
+			</details>
 		</div>
 		<div class="dialog-actions">
 			<button value="close" class="btn ghost">Done</button>

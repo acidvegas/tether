@@ -60,19 +60,24 @@ function stopSpeaking() {
 	speechSynthesis?.cancel();
 }
 
-// Settings: the phone's English voices, and the speed. The list fills in late on some browsers.
-function renderVoices() {
-	const pick = $('voice-pick');
-	if (!('speechSynthesis' in window)) { pick.closest('.voice-form').replaceChildren('This browser can\'t speak.'); return; }
-	const voices = speechSynthesis.getVoices().filter((x) => /^en/i.test(x.lang)).sort((a, b) => a.name.localeCompare(b.name));
+// Settings: the voices the browser offers, and the speed. Some browsers fill the list in late, so it
+// is asked for again a few times; with none on offer the picker is hidden and the default voice speaks.
+function renderVoices(tries = 0) {
+	const pick = $('voice-pick'), note = $('voice-note');
+	const voices = 'speechSynthesis' in window ? speechSynthesis.getVoices().filter((x) => /^en/i.test(x.lang)).sort((a, b) => a.name.localeCompare(b.name)) : [];
+	if (!voices.length && tries < 8 && 'speechSynthesis' in window) setTimeout(() => renderVoices(tries + 1), 250);
 	const cur = localStorage.getItem('tether.voice') || '';
 	pick.replaceChildren(new Option('Default voice', ''), ...voices.map((x) => new Option(`${x.name} (${x.lang})`, x.voiceURI, false, x.voiceURI === cur)));
+	pick.hidden = !voices.length;
+	note.hidden = !!voices.length;
+	note.textContent = 'This browser offers tether no voices to choose from, so car mode uses its default voice.';
 	$('voice-rate').value = voiceRate();
 	$('voice-rate-val').textContent = `${voiceRate().toFixed(2)}×`;
+	$('voice-val').textContent = `${(voices.find((x) => x.voiceURI === cur)?.name || 'Default')} · ${voiceRate().toFixed(2)}×`;
 }
 if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => { if ($('settings-dialog').open) renderVoices(); };
-$('voice-pick').onchange = (e) => { e.target.value ? localStorage.setItem('tether.voice', e.target.value) : localStorage.removeItem('tether.voice'); };
-$('voice-rate').oninput = (e) => { localStorage.setItem('tether.voice.rate', e.target.value); $('voice-rate-val').textContent = `${(+e.target.value).toFixed(2)}×`; };
+$('voice-pick').onchange = (e) => { e.target.value ? localStorage.setItem('tether.voice', e.target.value) : localStorage.removeItem('tether.voice'); renderVoices(8); };
+$('voice-rate').oninput = (e) => { localStorage.setItem('tether.voice.rate', e.target.value); renderVoices(8); };
 $('voice-test').onclick = () => { stopSpeaking(); speak('Claude finished. I fixed the bug and the tests pass. The diff is on the screen if you want a look.'); };
 
 const CAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 16V12l2-5h10l2 5v4M3 16h18v2H3zM7.5 16v2.5M16.5 16v2.5M5 12h14"/></svg>';
