@@ -171,7 +171,8 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 			<li>Permission prompts are read as "Claude wants to run a git command. Approve or deny?", and questions with their options.</li>
 			<li>The compose bar becomes a big mic button. Say "yes", "always", "deny", "option two" or an option's name to answer a prompt. <b>Say again</b> repeats the last thing it read out.</li>
 			<li><b>Narrate while working</b> (Settings → Car mode, off by default) says the first sentence of what Claude is thinking or noting as it works, at most one line every 15 seconds. A prompt, a question or the end of the turn cuts it off.</li>
-			<li>It keeps listening for the end of a turn while tether is in a background tab. Safari only speaks while tether is on screen.</li>
+			<li>Only the tab you are using speaks: tether on screen on a phone, the focused window on a desktop. Coming back to a tab says only the latest thing you missed, the open prompt or question, or else the last reply's summary.</li>
+			<li>Answering a card, answering by voice or sending a message stops what it was saying. On a card of several questions, each next question is read out as you answer.</li>
 			<li>Numbers, symbols, abbreviations and tech words are said the way people say them: "Python3" is "Python three", "PR #42" "P R number forty-two", "e.g." "for example", tmux "tee mux".</li>
 		</ul>
 		<p>For a speaking style, write it in plain words in <code>~/.config/tether/voice-style.md</code>, like "talk like a laid-back friend". Edits apply at once.</p>

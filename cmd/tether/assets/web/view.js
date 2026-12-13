@@ -377,6 +377,7 @@ $('compose').onsubmit = async (e) => {
 	if (!view) return;
 	const input = $('compose-input');
 	const imgs = composeImages.get(view.name) || [];
+	stopSpeaking(); // you sent something: what car mode was saying is moot
 	const typed = input.value;
 	const text = imgs.length ? `${typed.trimEnd()} ${imgs.map((i) => i.path).join(' ')}`.trim() : typed;
 	input.value = '';

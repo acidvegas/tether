@@ -500,33 +500,83 @@ async function carUpdate(v, data, wasLive) {
 	const c = v.chat;
 	if (!carOn(v.name) || !wasLive) { c.car = { state: data.state, prompt: '' }; return; }
 	const car = c.car || (c.car = { state: data.state, prompt: '' });
+	const here = carHere();
 	for (const e of data.events) {
 		if (e.k !== 'ask' || !e.questions?.length) continue;
-		const q = e.questions[0];
-		cutNarration();
-		car.last = { text: `Claude asks: ${q.question} ${q.options.map((o) => o.label).join(', or ')}?${e.questions.length > 1 ? ` And ${e.questions.length - 1} more on the screen.` : ''}` };
-		speak(car.last.text);
+		carSay(car, { text: questionSpeech(e.questions[0], 0, e.questions.length) }, here);
 	}
 	const openAsk = [...c.asks.values()].some((a) => !a.classList.contains('done')); // read out above, from the transcript
 	if (data.state === 'waiting' && data.prompt && !openAsk) {
 		const running = [...c.tools].reverse().find(([, t]) => (t.item || t.card).classList.contains('running'));
 		const key = JSON.stringify([data.prompt.question, data.prompt.options.map((o) => o.label), running?.[0] || '']);
-		if (key !== car.prompt) { cutNarration(); car.prompt = key; car.last = { text: promptSpeech(v, data.prompt) }; speak(car.last.text); }
+		if (key !== car.prompt) { car.prompt = key; carSay(car, { text: promptSpeech(v, data.prompt) }, here); }
 	} else car.prompt = '';
+	if (data.state !== 'waiting') car.pending = null; // answered, here or elsewhere
 	const was = car.state;
 	car.state = data.state;
-	if (data.state === 'working' && narrateOn()) narrate(car, data.events);
+	if (data.state === 'working' && narrateOn() && here) narrate(car, data.events);
 	if (data.state === 'idle' && (was === 'working' || data.events.some((e) => e.k === 'text'))) { // a short turn can finish between two polls
 		cutNarration();
 		car.narration = '';
+		if (!here) { car.summaryDue = true; return; } // said when you come back to this tab
 		if (was === 'working') speak(DONE_CUES[Math.floor(Math.random() * DONE_CUES.length)]); // right away, while the summary is made
-		try {
-			const r = await api(`/api/speech?${new URLSearchParams({ name: v.name })}`);
-			if (r.key !== car.spoken && carOn(v.name) && v === view) { // still in this session
-				car.spoken = r.key;
-				car.last = r;
-				sayAgain(r);
-			}
-		} catch (x) { if (carOn(v.name) && v === view) speak('I could not summarize that reply.'); }
+		await saySummary(v, car);
 	}
+}
+
+// Only the tab you're using speaks: on a phone that's tether on screen, on a desktop the focused window.
+const carHere = () => document.visibilityState === 'visible' && (matchMedia('(pointer: coarse)').matches || document.hasFocus());
+
+// What one question of a card sounds like: "Question 2 of 4: ...", or "Claude asks: ..." for one.
+const questionSpeech = (q, i, n) => `${n > 1 ? `Question ${i + 1} of ${n}:` : 'Claude asks:'} ${q.question} ${q.options.map((o) => o.label).join(', or ')}?`;
+
+// Says a prompt or question now, or keeps it for when you come back to this tab.
+function carSay(car, item, here) {
+	car.last = item;
+	if (!here) { car.pending = item; return; }
+	cutNarration();
+	speak(item.text);
+}
+
+async function saySummary(v, car) {
+	car.summaryDue = false;
+	try {
+		const r = await api(`/api/speech?${new URLSearchParams({ name: v.name })}`);
+		if (r.key !== car.spoken && carOn(v.name) && v === view) { // still in this session
+			car.spoken = r.key;
+			car.last = r;
+			sayAgain(r);
+		}
+	} catch (x) { if (carOn(v.name) && v === view) speak('I could not summarize that reply.'); }
+}
+
+// Back to this tab: say only the latest thing missed, the open prompt or question, else the summary
+// of a reply that came in meanwhile. Narration and cues from while you were away are dropped.
+function carCatchUp() {
+	const v = view;
+	const car = v?.chat?.car;
+	if (!car || !carOn(v.name) || !carHere() || speaking) return;
+	car.narration = '';
+	if (car.state === 'waiting' && car.pending) {
+		const item = car.pending;
+		car.pending = null;
+		car.summaryDue = false;
+		speak(item.text);
+	} else if (car.summaryDue && car.state === 'idle') saySummary(v, car);
+}
+
+// Leaving this tab stops its speech, so only the tab you're on talks.
+function carAway() {
+	if (!carHere()) stopSpeaking();
+}
+window.addEventListener('focus', carCatchUp);
+window.addEventListener('blur', () => setTimeout(carAway, 0)); // hasFocus is settled after the event
+document.addEventListener('visibilitychange', () => (document.visibilityState === 'visible' ? carCatchUp() : carAway()));
+
+// A step through a card of several questions: you answered one or picked a tab, so read that one
+// (or the review) instead of what was being said.
+function carAskStep(v, qs, i) {
+	stopSpeaking();
+	if (!carOn(v.name) || v !== view || !carHere() || !v.chat.car) return;
+	carSay(v.chat.car, { text: i < qs.length ? questionSpeech(qs[i], i, qs.length) : 'That is all of them. Check your answers, then submit.' }, true);
 }

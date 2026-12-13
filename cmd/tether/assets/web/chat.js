@@ -766,6 +766,7 @@ function askCard(v, e) {
 	const cancelButton = () => {
 		const b = el('button', 'btn ghost', 'Cancel');
 		b.onclick = async () => {
+			stopSpeaking(); // answered: what car mode was saying is moot
 			b.disabled = true;
 			err.textContent = '';
 			try {
@@ -781,6 +782,7 @@ function askCard(v, e) {
 
 	const submit = async (btn) => {
 		const answers = qs.map((q, i) => ({ choices: [...picks[i]].sort((a, b) => a - b), text: texts[i] }));
+		stopSpeaking();
 		btn.disabled = true;
 		err.textContent = '';
 		try {
@@ -799,6 +801,7 @@ function askCard(v, e) {
 	};
 
 	const show = (i) => {
+		if (i !== active) carAskStep(v, qs, i); // moved on to another question: read it out in car mode
 		active = i;
 		tabs.replaceChildren();
 		qs.forEach((q, k) => {
@@ -837,6 +840,7 @@ function askCard(v, e) {
 			b.type = 'button';
 			if (o.description && o.description !== o.label) b.append(el('small', null, o.description));
 			b.onclick = () => {
+				stopSpeaking();
 				if (q.multiSelect) {
 					picks[i].has(j + 1) ? picks[i].delete(j + 1) : picks[i].add(j + 1);
 					refresh();
@@ -944,6 +948,7 @@ function chatStatus(v, state, activity, prompt) {
 			const b = el('button', 'ask-opt', o.label);
 			b.type = 'button';
 			b.onclick = async () => {
+				stopSpeaking();
 				opts.querySelectorAll('button').forEach((x) => { x.disabled = true; });
 				err.replaceChildren();
 				try {
@@ -987,7 +992,7 @@ function chatStatus(v, state, activity, prompt) {
 		stop.title = 'Stop Claude (Esc)';
 		stop.setAttribute('aria-label', 'Stop Claude');
 		stop.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
-		stop.onclick = () => api('/api/key', { name: v.name, key: 'escape' }).catch((e) => toast(e.message));
+		stop.onclick = () => stopSpeaking() || api('/api/key', { name: v.name, key: 'escape' }).catch((e) => toast(e.message));
 		const t = el('span', 'status-text');
 		showActivity(t, activity);
 		s.append(t, stop);
