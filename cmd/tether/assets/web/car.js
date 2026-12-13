@@ -189,6 +189,7 @@ function wheelHold() {
 		return;
 	}
 	if (speaking) return;
+	if (!listening) audioMode('playback');
 	if (!carAudio.loop || carAudio.paused) { // after a reload this waits for the first tap, like all car mode sound
 		carAudio.loop = true;
 		carAudio.src = '/silence.mp3'; // 30s: phones don't treat a clip of a fraction of a second as media
@@ -360,8 +361,16 @@ function growCarText() {
 const joinWords = (a, b) => (!a || !b ? a || b : `${/[.!?,;:]$/.test(a) ? a : `${a}.`} ${b[0].toUpperCase()}${b.slice(1)}`);
 
 // After listening: speak what waited, show the answer it would pick, or send if asked to.
+// iPhones keep a page that used the mic in phone-call audio, which a car shows as a call and which
+// takes the car's music buttons away. Safari 17's Audio Session API switches it: call audio only
+// while the mic is open, music otherwise.
+function audioMode(type) {
+	if (navigator.audioSession) navigator.audioSession.type = type;
+}
+
 function heard() {
 	listening = null;
+	audioMode('playback');
 	micState();
 	carHint();
 	if (sendAfter) { sendAfter = false; carSend(); }
@@ -370,6 +379,7 @@ function heard() {
 
 function listen() {
 	stopSpeaking();
+	audioMode('play-and-record');
 	if (browserSTT) listenBrowser();
 	else if (serverSTT) listenServer();
 	else toast('This browser can\'t listen here. Tap the text and use the keyboard\'s mic.');
