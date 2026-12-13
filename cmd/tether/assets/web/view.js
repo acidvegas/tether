@@ -181,6 +181,7 @@ function closeView() {
 	const v = view;
 	if (!v) return;
 	view = null;
+	carLeave();
 	letSleep();
 	clearTimeout(v.retryTimer);
 	stopChat(v);
@@ -568,6 +569,7 @@ $('compose-input').addEventListener('keydown', (e) => {
 // WebKit pulls its scroll position up to fit, leaving the backlog shifted until the next poll.
 function growCompose() {
 	const t = $('compose-input');
+	if (!t.offsetParent) return; // hidden (car mode): it would measure as 0 and stay squashed
 	const bar = $('compose');
 	bar.style.minHeight = `${bar.offsetHeight}px`;
 	t.style.height = 'auto';

@@ -83,7 +83,7 @@ function connection(ok) {
 async function api(path, body) {
 	const opts = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
 	const res = await fetch(path, opts);
-	if (res.status === 401 && path !== '/api/pin') { location.reload(); throw new Error('sign in'); } // signed out: the reload shows the PIN page
+	if (res.status === 401) { location.reload(); throw new Error('sign in'); } // signed out: the reload shows the PIN page
 	const data = await res.json().catch(() => ({}));
 	if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 	return data;

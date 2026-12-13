@@ -37,18 +37,31 @@ func replyKey() ([]byte, error) {
 	if k, err := os.ReadFile(replyKeyPath()); err == nil && len(k) == 32 {
 		return k, nil
 	}
+	// written whole under a temp name and linked into place, so a crash never leaves a short key and
+	// a key made by another process meanwhile is kept
 	k := make([]byte, 32)
 	rand.Read(k)
-	os.MkdirAll(stateDir(), 0o700)
-	f, err := os.OpenFile(replyKeyPath(), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil { // made by another process meanwhile
-		if k, err := os.ReadFile(replyKeyPath()); err == nil && len(k) == 32 {
-			return k, nil
-		}
-		return nil, errors.New("no reply key")
+	if err := os.MkdirAll(stateDir(), 0o700); err != nil {
+		return nil, err
 	}
-	defer f.Close()
-	if _, err := f.Write(k); err != nil {
+	tmp, err := os.CreateTemp(stateDir(), ".tmp-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(k)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		if err = os.Link(tmp.Name(), replyKeyPath()); os.IsExist(err) {
+			if k, rerr := os.ReadFile(replyKeyPath()); rerr == nil && len(k) == 32 {
+				return k, nil
+			}
+			err = os.Rename(tmp.Name(), replyKeyPath()) // a short key from an older crash
+		}
+	}
+	if err != nil {
 		return nil, err
 	}
 	return k, nil
@@ -177,19 +190,25 @@ func publish(cfg map[string]string, msg map[string]any) {
 // watchReplies follows the reply topic for as long as the server runs, reconnecting after errors.
 func (s *server) watchReplies(ctx context.Context) {
 	since := "10m" // taps made while tether restarted; stale ones fail the checks anyway
-	used := map[string]bool{}
-	var mu sync.Mutex
+	started := time.Now()
+	used := map[string]time.Time{} // replies already acted on, kept long enough to outlast the 10m replay
+	var mu sync.Mutex              // one reply at a time, so two taps can't both pass the still-waiting check
 	for ctx.Err() == nil {
 		cfg := pushConfig()
 		if cfg != nil && cfg["NTFY_REPLY_TOPIC"] != "" {
-			since = s.readReplies(ctx, cfg, since, func(body string) {
+			since = s.readReplies(ctx, cfg, since, func(body string, sent time.Time) {
 				mu.Lock()
-				dup := used[body]
-				used[body] = true
-				mu.Unlock()
-				if !dup {
-					s.actOnReply(cfg, body)
+				defer mu.Unlock()
+				if _, dup := used[body]; dup {
+					return
 				}
+				for b, at := range used {
+					if time.Since(at) > 15*time.Minute {
+						delete(used, b)
+					}
+				}
+				used[body] = time.Now()
+				s.actOnReply(cfg, body, sent.Before(started))
 			})
 		}
 		select {
@@ -200,7 +219,7 @@ func (s *server) watchReplies(ctx context.Context) {
 }
 
 // readReplies streams the reply topic until the connection drops, and returns the id to resume from.
-func (s *server) readReplies(ctx context.Context, cfg map[string]string, since string, handle func(string)) string {
+func (s *server) readReplies(ctx context.Context, cfg map[string]string, since string, handle func(string, time.Time)) string {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	u := strings.TrimRight(cfg["NTFY_URL"], "/") + "/" + cfg["NTFY_REPLY_TOPIC"] + "/json?since=" + url.QueryEscape(since)
@@ -228,6 +247,7 @@ func (s *server) readReplies(ctx context.Context, cfg map[string]string, since s
 		idle.Reset(2 * time.Minute)
 		var ev struct {
 			ID      string `json:"id"`
+			Time    int64  `json:"time"`
 			Event   string `json:"event"`
 			Message string `json:"message"`
 		}
@@ -236,15 +256,16 @@ func (s *server) readReplies(ctx context.Context, cfg map[string]string, since s
 		}
 		if ev.Event == "message" {
 			since = ev.ID
-			go handle(ev.Message)
+			go handle(ev.Message, time.Unix(ev.Time, 0))
 		}
 	}
 	return since
 }
 
 // actOnReply checks a reply and answers the prompt it names, then sends a quiet alert saying
-// whether it went through, since the phone gives no sign of its own.
-func (s *server) actOnReply(cfg map[string]string, body string) {
+// whether it went through, since the phone gives no sign of its own. A replayed tap from before
+// tether started that is no longer waiting is dropped quietly.
+func (s *server) actOnReply(cfg map[string]string, body string, replayed bool) {
 	key, err := replyKey()
 	if err != nil {
 		return
@@ -254,6 +275,9 @@ func (s *server) actOnReply(cfg map[string]string, body string) {
 		return // junk or forged: say nothing
 	}
 	label, err := s.answerReply(r)
+	if replayed && errors.Is(err, errStale) {
+		return
+	}
 	msg := map[string]any{"priority": 2, "tags": []string{"robot"}}
 	if err != nil {
 		msg["title"], msg["message"] = r.name+": not sent", err.Error()

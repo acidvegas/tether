@@ -582,6 +582,9 @@ func sessionUsage(path string) Usage {
 	defer usageCache.Unlock()
 	st := usageCache.m[path]
 	if st == nil {
+		if len(usageCache.m) >= transcriptCacheMax { // sessions long gone: totals are read again if needed
+			clear(usageCache.m)
+		}
 		st = &usageState{}
 		usageCache.m[path] = st
 	}
@@ -635,6 +638,9 @@ func sessionUsage(path string) Usage {
 	return st.total
 }
 
+// transcriptCacheMax bounds the per-transcript caches, which otherwise grow with every session seen.
+const transcriptCacheMax = 500
+
 // askCache holds pendingAsk's answer per transcript until the file changes: a waiting session is
 // polled every 2s, and reading a long transcript each time is most of that request's work.
 var askCache = struct {
@@ -663,6 +669,9 @@ func pendingAsk(path string) (ChatEvent, bool) {
 	}
 	ask, ok := readPendingAsk(path)
 	askCache.Lock()
+	if len(askCache.m) >= transcriptCacheMax {
+		clear(askCache.m)
+	}
 	askCache.m[path] = askCached{info.Size(), info.ModTime(), ask, ok}
 	askCache.Unlock()
 	return ask, ok

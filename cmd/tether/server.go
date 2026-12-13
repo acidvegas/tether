@@ -208,9 +208,9 @@ func (s *server) guard(next http.Handler) http.Handler {
 				return
 			}
 		}
-		// GETs that cost money (a voice server, a Haiku call) only for tether's own pages, so another
-		// site, even a sibling on the same domain, can't run them up with an <audio> or <img> pointed here
-		if sfs := r.Header.Get("Sec-Fetch-Site"); (r.URL.Path == "/api/voice" || r.URL.Path == "/api/speech") && sfs != "" && sfs != "same-origin" && sfs != "none" {
+		// The API only for tether's own pages, so another site, even a sibling on the same domain, can't
+		// run up a voice server or Haiku, or mark car mode or the active device, with an <img> pointed here
+		if sfs := r.Header.Get("Sec-Fetch-Site"); isAPI(r) && sfs != "" && sfs != "same-origin" && sfs != "none" {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}

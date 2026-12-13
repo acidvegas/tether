@@ -191,42 +191,51 @@ func ttsRun(key [32]byte, cfg map[string]string, text string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("voice server: %s: %s", resp.Status, clip(strings.TrimSpace(string(audio)), 200))
 	}
-	audio = louder(audio)
+	audio, ok := louder(audio)
 	ttsRemember(key, audio)
-	ttsDiskSave(key, audio)
+	if ok { // a clip left quiet by an ffmpeg failure isn't kept on disk, so it's made again later
+		ttsDiskSave(key, audio)
+	}
 	return audio, nil
 }
 
 // louder brings a clip up to about the loudness of other audio on a phone, when ffmpeg is installed:
 // voice models often come out quiet (around -20 LUFS). It measures the clip, raises it to
-// ttsLoudness and limits the peaks so they don't clip; on any failure the clip stays as it was.
-func louder(audio []byte) []byte {
+// ttsLoudness and limits the peaks so they don't clip. ok is false when ffmpeg timed out or failed
+// on a clip it could read, and the clip is returned as it was.
+func louder(audio []byte) (out []byte, ok bool) {
 	ff, err := exec.LookPath("ffmpeg")
 	if err != nil {
-		return audio
+		return audio, true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	measure := exec.CommandContext(ctx, ff, "-hide_banner", "-nostats", "-i", "pipe:0", "-af", "ebur128", "-f", "null", "-")
 	measure.Stdin = bytes.NewReader(audio)
-	out, _ := measure.CombinedOutput()
-	m := loudnessRe.FindAllSubmatch(out, -1)
-	if len(m) == 0 {
-		return audio
+	report, _ := measure.CombinedOutput()
+	if ctx.Err() != nil {
+		return audio, false
+	}
+	m := loudnessRe.FindAllSubmatch(report, -1)
+	if len(m) == 0 { // not audio ffmpeg can read: it won't be any different next time
+		return audio, true
 	}
 	now, err := strconv.ParseFloat(string(m[len(m)-1][1]), 64)
+	if err != nil {
+		return audio, false
+	}
 	gain := ttsLoudness - now
-	if err != nil || gain < 1 || gain > 20 {
-		return audio
+	if gain < 1 || gain > 20 { // loud enough already, or silence
+		return audio, true
 	}
 	raise := exec.CommandContext(ctx, ff, "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
 		"-af", fmt.Sprintf("volume=%.1fdB,alimiter=limit=0.89:attack=1:release=40:level=false", gain),
 		"-c:a", "libmp3lame", "-b:a", "128k", "-f", "mp3", "pipe:1")
 	raise.Stdin = bytes.NewReader(audio)
-	if louder, err := raise.Output(); err == nil && len(louder) > 0 {
-		return louder
+	if out, err := raise.Output(); err == nil && len(out) > 0 {
+		return out, true
 	}
-	return audio
+	return audio, false
 }
 
 // The level clips are raised to; the limiter takes about 2 LU back, so they land near -15 LUFS.

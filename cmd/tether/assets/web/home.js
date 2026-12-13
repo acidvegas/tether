@@ -181,6 +181,7 @@ async function refresh() {
 	let data;
 	try {
 		const res = await fetch('/api/sessions', sessions.etag ? { headers: { 'If-None-Match': sessions.etag } } : {});
+		if (res.status === 401) { location.reload(); return; } // signed out: the reload shows the PIN page
 		if (res.status !== 304) {
 			if (!res.ok) throw new Error(`HTTP ${res.status}`);
 			sessions = { etag: res.headers.get('ETag'), data: await res.json() };

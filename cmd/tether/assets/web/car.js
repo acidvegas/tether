@@ -28,7 +28,7 @@ function speakable(text) {
 const voiceRate = () => +(localStorage.getItem('tether.voice.rate') || 0.95);
 const voiceFor = () => {
 	const uri = localStorage.getItem('tether.voice');
-	return uri ? speechSynthesis.getVoices().find((x) => x.voiceURI === uri) : null;
+	return uri ? window.speechSynthesis?.getVoices().find((x) => x.voiceURI === uri) : null;
 };
 let serverVoice = null; // its name, when the server has one
 let serverSTT = false; // the server can transcribe (stt.env, see README)
@@ -41,6 +41,7 @@ const SENTENCE_GAP = 400;
 const SERVER_GAP = 120; // a server clip already ends in a little silence
 let speechQueue = [];
 let speaking = false;
+let speechGen = 0; // bumped by stopSpeaking, so a clip or timer from before a stop never plays
 
 // Server voice audio plays in one audio element, which a tap unlocks for later (see below).
 const carAudio = new Audio();
@@ -76,31 +77,41 @@ async function speakNext() {
 	const item = speechQueue.shift();
 	if (!item) { speaking = false; return; }
 	speaking = true;
+	const gen = speechGen;
+	const next = (gap) => () => { if (gen === speechGen) setTimeout(() => gen === speechGen && speakNext(), gap); };
 	if (item.server) {
 		try {
 			const url = `/api/voice?${new URLSearchParams({ text: item.text })}`;
-			const res = await fetch(url); // made first, so the player's own requests hit the server's cache
+			const res = await fetch(url, { signal: AbortSignal.timeout(20000) }); // made first, so the player's own requests hit the server's cache
+			if (gen !== speechGen) return; // stopped while the clip was made
 			if (!res.ok) throw new Error(`HTTP ${res.status}`);
 			carAudio.src = url;
 			carAudio.playbackRate = voiceRate() / 0.95;
-			carAudio.onended = carAudio.onerror = () => setTimeout(speakNext, SERVER_GAP);
+			carAudio.onended = carAudio.onerror = next(SERVER_GAP);
 			await carAudio.play();
 			return;
-		} catch { /* the server voice failed: the phone's voice says it instead */ }
+		} catch {
+			// the server voice failed: the phone's voice says it instead
+			carAudio.onended = carAudio.onerror = null;
+			if (gen !== speechGen) return;
+		}
 	}
+	if (!window.speechSynthesis) { next(0)(); return; }
 	const u = new SpeechSynthesisUtterance(item.text);
 	u.rate = voiceRate();
 	const voice = voiceFor();
 	if (voice) { u.voice = voice; u.lang = voice.lang; }
-	u.onend = u.onerror = () => setTimeout(speakNext, SENTENCE_GAP);
+	u.onend = u.onerror = next(SENTENCE_GAP);
 	speechSynthesis.speak(u);
 }
 
 function stopSpeaking() {
+	speechGen++;
 	speechQueue = [];
 	speaking = false;
 	carAudio.pause();
-	speechSynthesis?.cancel();
+	carAudio.onended = carAudio.onerror = null;
+	window.speechSynthesis?.cancel();
 }
 
 // Settings: the server voice, the voices the browser offers, and the speed. Some browsers fill the
@@ -151,12 +162,26 @@ function carPanel() {
 	$('view').classList.toggle('car', on);
 	carMenu(); // the desktop toolbar shows it without opening the menu
 	if (!on && listening) listening.stop();
+	if (!on) growCompose(); // back from hidden: size it to its text
 }
 
 function micState(busy) {
-	$('car-mic').className = `car-mic${listening ? ' on' : ''}${busy ? ' busy' : ''}`;
-	$('car-mic').innerHTML = listening ? MIC_STOP : MIC;
-	$('car-mic').disabled = !!busy;
+	const mic = $('car-mic');
+	mic.className = `car-mic${listening ? ' on' : ''}${busy ? ' busy' : ''}`;
+	mic.innerHTML = listening ? MIC_STOP : MIC;
+	mic.disabled = !!busy;
+	mic.title = listening ? 'Stop' : 'Talk';
+	mic.setAttribute('aria-label', mic.title);
+}
+
+// Leaving a session: stop talking and listening, and drop what was heard, so none of it carries
+// over to the next session.
+function carLeave() {
+	stopSpeaking();
+	sendAfter = false;
+	if (listening) listening.stop();
+	setCarText('');
+	$('view').classList.remove('car');
 }
 
 function setCarText(text) {
@@ -244,8 +269,18 @@ function listenBrowser() {
 }
 
 async function listenServer() {
+	// listening while the mic permission is asked for, so a second tap or car mode going off stops it
+	let cancelled = false;
+	const v = view;
+	const mine = { stop: () => { cancelled = true; heard(); } };
+	listening = mine;
+	micState();
 	let stream;
-	try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { toast('The microphone is blocked'); return; }
+	try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch {
+		if (!cancelled) { toast('The microphone is blocked'); heard(); }
+		return;
+	}
+	if (cancelled) { stream.getTracks().forEach((t) => t.stop()); return; }
 	const type = ['audio/mp4', 'audio/webm', 'audio/ogg'].find((t) => MediaRecorder.isTypeSupported(t));
 	const rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
 	const parts = [];
@@ -256,16 +291,15 @@ async function listenServer() {
 		micState(true);
 		const ext = /mp4/.test(rec.mimeType) ? 'mp4' : /ogg/.test(rec.mimeType) ? 'ogg' : 'webm';
 		try {
-			const res = await fetch(`/api/transcribe?ext=${ext}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob(parts, { type: rec.mimeType }) });
+			const res = await fetch(`/api/transcribe?ext=${ext}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob(parts, { type: rec.mimeType }), signal: AbortSignal.timeout(60000) });
 			const data = await res.json().catch(() => ({}));
 			if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-			setCarText(joinWords($('car-text').value.trim(), data.text));
+			if (view === v) setCarText(joinWords($('car-text').value.trim(), data.text)); // not into another session
 		} catch (x) { sendAfter = false; toast(x.message); }
 		heard();
 	};
 	rec.start();
-	listening = { stop: () => rec.stop() };
-	micState();
+	mine.stop = () => rec.stop();
 }
 
 // What Claude is waiting on, if anything: a permission prompt, or a single question's options
@@ -323,6 +357,7 @@ $('car-send').onclick = () => {
 	if (listening) { sendAfter = true; listening.stop(); } else carSend();
 };
 $('car-text').oninput = () => { carHint(); growCarText(); };
+$('car-view').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('car-view').click(); } };
 $('car-view').onclick = () => {
 	if (listening) listening.stop();
 	$('car-view').hidden = true;
@@ -415,12 +450,12 @@ async function carUpdate(v, data, wasLive) {
 		if (was === 'working') speak(DONE_CUES[Math.floor(Math.random() * DONE_CUES.length)]); // right away, while the summary is made
 		try {
 			const r = await api(`/api/speech?${new URLSearchParams({ name: v.name })}`);
-			if (r.key !== car.spoken && carOn(v.name)) {
+			if (r.key !== car.spoken && carOn(v.name) && v === view) { // still in this session
 				car.spoken = r.key;
 				// a server voice plays the first sentence while it makes the rest
 				if (useServerVoice() && r.parts?.length) sayParts(r.parts);
 				else speak(r.text);
 			}
-		} catch (x) { speak('I could not summarize that reply.'); }
+		} catch (x) { if (carOn(v.name) && v === view) speak('I could not summarize that reply.'); }
 	}
 }

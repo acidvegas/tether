@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -72,36 +73,50 @@ type pinFile struct {
 // pinLock is the PIN file as last read, reloaded when it is replaced on disk, and the wrong-PIN count.
 type pinLock struct {
 	mu     sync.Mutex
+	try    sync.Mutex  // one PIN check at a time, so a burst of guesses can't outrun the lockout
 	info   os.FileInfo // the file pin was read from; tether pin writes a new file (see writeAtomic)
 	pin    *pinFile
 	fails  int
 	locked time.Time
 }
 
-// current returns the PIN file, or nil when no PIN is set.
+// brokenPIN stands in for a PIN file that is there but can't be read: nobody signs in until it is
+// fixed, rather than the lock silently turning off.
+var brokenPIN = &pinFile{Key: func() []byte { k := make([]byte, 32); rand.Read(k); return k }()}
+
+// current returns the PIN file, nil when no PIN is set, or brokenPIN when the file can't be read.
 func (l *pinLock) current() *pinFile {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	info, err := os.Stat(pinPath())
-	if err != nil {
+	if os.IsNotExist(err) {
 		l.pin, l.info = nil, nil
 		return nil
+	}
+	if err != nil {
+		l.pin, l.info = nil, nil
+		return brokenPIN
 	}
 	if l.pin != nil && os.SameFile(info, l.info) && info.ModTime().Equal(l.info.ModTime()) {
 		return l.pin
 	}
 	data, err := os.ReadFile(pinPath())
-	var p pinFile
-	if err != nil || json.Unmarshal(data, &p) != nil || len(p.Hash) == 0 || len(p.Key) == 0 {
-		l.pin = nil
-		return nil
+	p := new(pinFile)
+	if err != nil || json.Unmarshal(data, p) != nil || len(p.Hash) == 0 || len(p.Key) == 0 {
+		p = brokenPIN
 	}
-	l.pin, l.info = &p, info
+	l.pin, l.info = p, info
 	return l.pin
 }
 
 // check compares pin to the stored hash, counting wrong tries toward the lockout.
 func (l *pinLock) check(p *pinFile, pin string) error {
+	if p == brokenPIN {
+		log.Printf("sign-in refused: %s can't be read; run tether pin again", pinPath())
+		return errors.New("the PIN file can't be read: run tether pin on the machine")
+	}
+	l.try.Lock()
+	defer l.try.Unlock()
 	l.mu.Lock()
 	if time.Now().Before(l.locked) {
 		wait := time.Until(l.locked).Round(time.Minute)
@@ -138,20 +153,19 @@ func savePIN(pin string) error {
 		return err
 	}
 	data, _ := json.Marshal(p)
-	writeAtomic(pinPath(), data)
-	if _, err := os.Stat(pinPath()); err != nil {
-		return errors.New("could not save the PIN")
+	if err := writeAtomic(pinPath(), data); err != nil {
+		return fmt.Errorf("could not save the PIN: %w", err)
 	}
 	return nil
 }
 
 // newKey replaces the cookie signing key, which signs every device out.
-func newKey(p *pinFile) {
+func newKey(p *pinFile) error {
 	q := *p
 	q.Key = make([]byte, 32)
 	rand.Read(q.Key)
 	data, _ := json.Marshal(q)
-	writeAtomic(pinPath(), data)
+	return writeAtomic(pinPath(), data)
 }
 
 // cookieValue is the cookie's issue time and its signature.
@@ -287,7 +301,12 @@ func cmdPin(args []string) error {
 		if p == nil {
 			return errors.New("no PIN is set")
 		}
-		newKey(p)
+		if p == brokenPIN {
+			return fmt.Errorf("%s can't be read: run tether pin to set the PIN again", pinPath())
+		}
+		if err := newKey(p); err != nil {
+			return fmt.Errorf("could not sign devices out: %w", err)
+		}
 		fmt.Println("Every device is signed out")
 	default:
 		return errors.New("usage: tether pin [--clear | --signout]")

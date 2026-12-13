@@ -272,20 +272,26 @@ func writeState(name string, st HookState) {
 }
 
 // writeAtomic replaces path in one step, so a reader never sees a half-written file.
-func writeAtomic(path string, data []byte) {
+func writeAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
-	if os.MkdirAll(dir, 0o700) != nil {
-		return
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
 	}
 	tmp, err := os.CreateTemp(dir, ".tmp-*")
 	if err != nil {
-		return
+		return err
 	}
-	_, werr := tmp.Write(data)
-	cerr := tmp.Close()
-	if werr != nil || cerr != nil || os.Rename(tmp.Name(), path) != nil {
+	_, err = tmp.Write(data)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
 		os.Remove(tmp.Name())
 	}
+	return err
 }
 
 // Limit is one of the plan's usage windows: percent used and when it resets (unix seconds).

@@ -17,6 +17,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -491,6 +493,20 @@ func TestSameOrigin(t *testing.T) {
 	r.Header.Set("Origin", "http://100.1.2.3:8080")
 	if !sameOrigin(r) {
 		t.Error("same Origin rejected")
+	}
+}
+
+func TestCrossSiteAPI(t *testing.T) {
+	s := &server{unix: true}
+	h := s.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	for path, sfs := range map[string]string{"/api/chat?name=x&car=1": "cross-site", "/api/voice?text=hi": "same-site", "/api/sessions": "same-origin", "/": "cross-site"} {
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("Sec-Fetch-Site", sfs)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if want := sfs == "same-origin" || path == "/"; (w.Code == 200) != want {
+			t.Errorf("%s from %s: %d", path, sfs, w.Code)
+		}
 	}
 }
 
@@ -1151,6 +1167,30 @@ func TestPINLock(t *testing.T) {
 	if err := s.pin.check(p, "123456"); err != nil {
 		t.Fatalf("right PIN after the lockout: %v", err)
 	}
+	// a burst of guesses at once gets no more than the allowed tries before the lockout refuses the rest
+	s.pin.locked, s.pin.fails = time.Time{}, 0
+	var wg sync.WaitGroup
+	var tried atomic.Int32
+	for range 4 * pinTries {
+		wg.Go(func() {
+			if err := s.pin.check(p, "000000"); err != nil && err.Error() == "wrong PIN" {
+				tried.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if n := tried.Load(); n != pinTries || s.pin.locked.IsZero() {
+		t.Fatalf("a burst of %d guesses had %d checked, want %d", 4*pinTries, n, pinTries)
+	}
+	s.pin.locked = time.Time{}
+	// a PIN file that can't be read locks tether instead of opening it
+	os.WriteFile(pinPath(), []byte("not json"), 0o600)
+	if w := get("/api/sessions"); w.Code != http.StatusUnauthorized {
+		t.Fatalf("unreadable PIN file let a request in: %d", w.Code)
+	}
+	if err := s.pin.check(s.pin.current(), "123456"); err == nil {
+		t.Fatal("sign-in worked with an unreadable PIN file")
+	}
 	if err := cmdPin([]string{"--clear"}); err != nil || s.pin.current() != nil {
 		t.Fatal("pin --clear left a PIN")
 	}
@@ -1304,17 +1344,22 @@ func TestSayNumbers(t *testing.T) {
 		"back in the 1990s and 2000s":               "back in the nineteen nineties and two thousands",
 		"at 11:05 am, 7:00 and 21st, 22nd, 3rd":     "at eleven oh five AM, seven o'clock and twenty-first, twenty-second, third",
 		"v1.7.0 is 3x faster, 250ms, 0042":          "version one point seven point zero is three times faster, two hundred fifty milliseconds, zero zero four two",
-		"2026-12-13":                                "two thousand twenty-six-twelve-thirteen",
+		"2026-12-13":                                "December thirteenth, twenty twenty-six",
+		"open http://127.0.0.1:8080 at 10:30:45":    "open http://one hundred twenty-seven dot zero dot zero dot one:eight thousand eighty at ten:thirty:forty-five",
+		"3–5 min, 5 min, at 5pm or 9 a.m., 1x, -5":  "three to five minutes, five minutes, at five PM or nine AM, one times, minus five",
+		"12:5 and 25:00":                            "twelve:five and twenty-five:zero zero",
 	} {
 		if got := sayNumbers(in); got != want {
 			t.Errorf("%q:\n got %q\nwant %q", in, got, want)
 		}
 	}
 	for in, want := range map[string]string{
-		"Done, dude. The tests pass. Ship it?":                                                 "Done, dude. The tests pass. Ship it?",
-		"Alright bro, a linked list is a chain of nodes. Each points to the next one in line.": "Alright bro, a linked list is a chain of nodes.|Each points to the next one in line.",
-		"Yep. All good here, the build is green and pushed.":                                   "Yep. All good here, the build is green and pushed.",
-		"No punctuation at the end":                                                            "No punctuation at the end",
+		"Done, dude. The tests pass. Ship it?":                                                       "Done, dude. The tests pass. Ship it?",
+		"Alright bro, a linked list is a chain of nodes. Each points to the next one in line.":       "Alright bro, a linked list is a chain of nodes.|Each points to the next one in line.",
+		"Yep. All good here, the build is green and pushed.":                                         "Yep. All good here, the build is green and pushed.",
+		"No punctuation at the end":                                                                  "No punctuation at the end",
+		"I bumped it to version 1.2 and pushed it to the remote. Then the suite ran in 3.7 seconds.": "I bumped it to version 1.2 and pushed it to the remote.|Then the suite ran in 3.7 seconds.",
+		"...and that's it for the build today.":                                                      "...and that's it for the build today.",
 	} {
 		if got := strings.Join(splitSpeech(in), "|"); got != want {
 			t.Errorf("split %q:\n got %q\nwant %q", in, got, want)

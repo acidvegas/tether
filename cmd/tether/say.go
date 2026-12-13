@@ -77,20 +77,46 @@ func splitSpeech(say string) []string {
 
 const speechMinWords = 5
 
-var sentenceRe = regexp.MustCompile(`[^.!?]+(?:[.!?]+["')\]]*\s*|$)`)
+// a sentence ends at . ! or ? before a space or the end, so "1.2" and "..." stay inside it
+var sentenceRe = regexp.MustCompile(`(?s).+?(?:[.!?]+["')\]]*(?:\s+|$)|$)`)
 
 // sayNumbers writes numbers as the words to say, since some voice models misread digits: "3.7s"
 // is "three point seven seconds", "1–2s" "one to two seconds", "5:30 PM" "five thirty PM", "13th"
-// "thirteenth", "1990s" "nineteen nineties", "100%" "one hundred percent".
+// "thirteenth", "1990s" "nineteen nineties", "100%" "one hundred percent", "2026-12-13"
+// "December thirteenth, twenty twenty-six", "127.0.0.1" "one hundred twenty-seven dot zero dot zero dot one".
 func sayNumbers(s string) string {
 	s = thousandsRe.ReplaceAllStringFunc(s, func(m string) string { return strings.ReplaceAll(m, ",", "") })
+	s = dateRe.ReplaceAllStringFunc(s, func(m string) string {
+		y, _ := strconv.Atoi(m[:4])
+		mo, _ := strconv.Atoi(m[5:7])
+		d, _ := strconv.Atoi(m[8:])
+		if mo < 1 || mo > 12 || d < 1 || d > 31 {
+			return m
+		}
+		return months[mo-1] + " " + ordinal(numWords(int64(d))) + ", " + yearWords(y)
+	})
+	s = ipRe.ReplaceAllStringFunc(s, func(m string) string {
+		parts := strings.Split(m, ".")
+		for i, p := range parts {
+			parts[i] = intWords(p)
+		}
+		return strings.Join(parts, " dot ")
+	})
 	s = timeRe.ReplaceAllStringFunc(s, func(m string) string {
 		g := timeRe.FindStringSubmatch(m)
-		h, _ := strconv.Atoi(g[1])
-		min, _ := strconv.Atoi(g[2])
+		hm := clockRe.FindStringSubmatch(g[1]) // only a lone h:mm is a time, not 10:30:45 or a host:port
+		if hm == nil {
+			return m
+		}
+		h, _ := strconv.Atoi(hm[1])
+		min, _ := strconv.Atoi(hm[2])
+		if h > 24 || min > 59 {
+			return m
+		}
+		ampm := g[2]
 		out := numWords(int64(h))
 		switch {
-		case min == 0 && g[3] == "":
+		case min == 0 && ampm == "":
 			out += " o'clock"
 		case min == 0:
 		case min < 10:
@@ -98,8 +124,8 @@ func sayNumbers(s string) string {
 		default:
 			out += " " + numWords(int64(min))
 		}
-		if g[3] != "" {
-			out += " " + strings.ToUpper(g[3]) + "M"
+		if ampm != "" {
+			out += " " + strings.ToUpper(ampm) + "M"
 		}
 		return out
 	})
@@ -111,6 +137,12 @@ func sayNumbers(s string) string {
 		}
 		return w + "s"
 	})
+	s = ampmRe.ReplaceAllStringFunc(s, func(m string) string {
+		g := ampmRe.FindStringSubmatch(m)
+		h, _ := strconv.Atoi(g[1])
+		return numWords(int64(h)) + " " + strings.ToUpper(g[2]) + "M"
+	})
+	s = negRe.ReplaceAllString(s, "${1}minus $2")
 	s = rangeRe.ReplaceAllString(s, "$1 to $2$3")
 	s = unitRe.ReplaceAllStringFunc(s, func(m string) string {
 		g := unitRe.FindStringSubmatch(m)
@@ -119,7 +151,7 @@ func sayNumbers(s string) string {
 		if w == "" {
 			w = units[strings.ToUpper(u)]
 		}
-		if g[1] == "1" && strings.HasSuffix(w, "s") && u != "%" {
+		if g[1] == "1" && strings.HasSuffix(w, "s") && u != "%" && u != "x" { // "1x" is "one times"
 			w = w[:len(w)-1]
 		}
 		return g[1] + " " + w
@@ -150,10 +182,15 @@ func sayNumbers(s string) string {
 
 var (
 	thousandsRe = regexp.MustCompile(`\b\d{1,3}(?:,\d{3})+\b`)
-	timeRe      = regexp.MustCompile(`\b(\d{1,2}):(\d{2})(?:\s*([AaPp])(?:\.[Mm]\.|[Mm]\b))?`)
+	dateRe      = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}\b`)
+	ipRe        = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b`)
+	timeRe      = regexp.MustCompile(`\b((?:\d+[.:])*\d+:\d+(?:[.:]\d+)*)(?:\s*([AaPp])(?:\.[Mm]\.|[Mm]\b))?`)
+	clockRe     = regexp.MustCompile(`^(\d{1,2}):(\d{2})$`)
+	ampmRe      = regexp.MustCompile(`\b(\d{1,2})\s?([AaPp])(?:\.[Mm]\.|[Mm]\b)`)
+	negRe       = regexp.MustCompile(`(^|[\s(])-(\d)`)
 	decadeRe    = regexp.MustCompile(`\b(?:1[1-9]|20)\d0s\b`)
 	rangeRe     = regexp.MustCompile(`\b(\d+(?:\.\d+)?)\s*(?:–|—|-(?:\s*)?)\s*(\d+(?:\.\d+)?)(\s?(?:%|ms|sec|min|hrs|hr|[KMGT]B|s|m|h|d|x)\b|%)`)
-	unitRe      = regexp.MustCompile(`\b(\d+(?:\.\d+)?)(?:\s?(%|[KMGTkmgt][Bb]\b)|(ms|sec|min|hrs|hr|s|m|h|d|x|k)\b)`)
+	unitRe      = regexp.MustCompile(`\b(\d+(?:\.\d+)?)(?:\s?(%|[KMGTkmgt][Bb]\b|ms\b|sec\b|min\b|hrs\b|hr\b)|(s|m|h|d|x|k)\b)`)
 	ordinalRe   = regexp.MustCompile(`\b\d+(?:st|nd|rd|th)\b`)
 	dottedRe    = regexp.MustCompile(`\bv?\d+(?:\.\d+)+\b`)
 	intRe       = regexp.MustCompile(`\b\d+\b`)
@@ -164,6 +201,8 @@ var units = map[string]string{
 	"hrs": "hours", "hr": "hours", "h": "hours", "d": "days", "x": "times", "k": "thousand",
 	"KB": "kilobytes", "MB": "megabytes", "GB": "gigabytes", "TB": "terabytes",
 }
+
+var months = []string{"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}
 
 var (
 	ones = []string{"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
