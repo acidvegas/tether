@@ -174,7 +174,9 @@ const (
 		"markdown, lists, commit hashes, ids, version numbers or anything else that only makes sense written. Never read out anything that is inside a code block or inline code: " +
 		"say \"look at the code block on the screen\" instead. If the reply has a diff, a table or anything else visual, say in a few words " +
 		"that it's on the screen. Say what was done or found and anything the person needs to do; leave out caveats, hedges and " +
-		"disclaimers, such as what wasn't tested or verified. Keep any question the reply asks the person. Output only the words to speak."
+		"disclaimers, such as what wasn't tested or verified. Write numbers, dates, times and symbols as the words to say " +
+		"(\"a hundred percent\", \"December thirteenth\", \"five thirty PM\"), since some voices misread digits. " +
+		"Keep any question the reply asks the person. Output only the words to speak."
 )
 
 // speechStyle is how car mode's summaries should sound, from ~/.config/tether/voice-style.md, read
