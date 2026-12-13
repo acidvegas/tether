@@ -126,12 +126,13 @@ async def run(name: str, scratch: str):
 		await wait_state(page, name, 'working', 20)
 		await wait_state(page, name, 'idle')
 		await page.wait_for_timeout(3500)
-		grp = await page.evaluate("""() => { const g = [...document.querySelectorAll('.group')].pop();
+		# the shell command folds into the group; the written file shows as its own open card below it
+		grp = await page.evaluate("""() => { const g = [...document.querySelectorAll('.group')].pop(); const w = [...document.querySelectorAll('.edit-card')].pop();
 			return { summary: g?.querySelector('.group-label').textContent, open: g?.open, toolsClosed: [...(g?.querySelectorAll('.tool-item') || [])].every((t) => !t.open), think: g?.querySelectorAll('.think-line').length,
 			         more: g?.querySelectorAll('.pv-more').length, outHl: g?.querySelector('.tool-out pre code')?.querySelectorAll('span').length,
-			         fileHl: [...(g?.querySelectorAll('.tool-item') || [])].pop()?.querySelector('.pv pre code')?.querySelectorAll('span').length }; }""")
-		ok = bool(grp['summary']) and 'shell command' in grp['summary'] and 'wrote' in grp['summary'] and not grp['open'] and grp['toolsClosed'] and grp['more'] >= 2 and grp['outHl'] and grp['fileHl']
-		check('group: summary line, folded after reply, tool calls folded, previews, bash output + file highlighted', ok, grp)
+			         card: w?.querySelector('.tool-name')?.textContent, fileHl: w?.querySelector('pre code')?.querySelectorAll('span').length }; }""")
+		ok = bool(grp['summary']) and 'shell command' in grp['summary'] and not grp['open'] and grp['toolsClosed'] and grp['more'] >= 1 and grp['outHl'] and grp['card'] == 'Write' and grp['fileHl']
+		check('group: summary line, folded after reply, tool calls folded, bash output highlighted; written file as a highlighted card', ok, grp)
 
 		# tabbed question card with free text on a multi-select
 		await send(page, 'Use AskUserQuestion once with TWO questions: Q1 header "Color" question "Pick a color" single-select options Red, Blue. Q2 header "Pets" question "Pick pets" multiSelect true options Cat, Dog. Then reply with one line repeating my answers.')
