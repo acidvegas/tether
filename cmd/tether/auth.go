@@ -23,11 +23,14 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/term"
 )
 
-// The optional PIN lock. Off until a PIN is set in Settings; then every page, API call and socket
+// The optional PIN lock. Off until `tether pin` sets one; then every page, API call and socket
 // needs a sign-in cookie, which lasts 30 days from the last use on that device. Five wrong PINs
-// lock sign-in for 15 minutes. `tether pin --clear` on the machine removes the PIN.
+// lock sign-in for 15 minutes. `tether pin --clear` removes the PIN, `tether pin --signout` signs
+// every device out.
 const (
 	pinIter      = 600_000
 	authCookie   = "tether_auth"
@@ -41,7 +44,21 @@ const (
 
 var pinRe = regexp.MustCompile(fmt.Sprintf(`^[0-9]{%d,%d}$`, pinMinDigits, pinMaxDigits))
 
-func pinPath() string { return filepath.Join(stateDir(), "pin") }
+func pinPath() string {
+	if d := os.Getenv("XDG_CONFIG_HOME"); d != "" {
+		return filepath.Join(d, "tether", "pin")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".config", "tether", "pin")
+}
+
+// movePIN moves a PIN set by an older tether, which kept it in the state folder.
+func movePIN() {
+	if _, err := os.Stat(pinPath()); os.IsNotExist(err) {
+		os.MkdirAll(filepath.Dir(pinPath()), 0o700)
+		os.Rename(filepath.Join(stateDir(), "pin"), pinPath())
+	}
+}
 
 // pinFile is the PIN's salted hash and the key that signs sign-in cookies. A new key signs every
 // device out.
@@ -55,7 +72,7 @@ type pinFile struct {
 // pinLock is the PIN file as last read, reloaded when it is replaced on disk, and the wrong-PIN count.
 type pinLock struct {
 	mu     sync.Mutex
-	info   os.FileInfo // the file pin was read from; every save writes a new file (see writeAtomic)
+	info   os.FileInfo // the file pin was read from; tether pin writes a new file (see writeAtomic)
 	pin    *pinFile
 	fails  int
 	locked time.Time
@@ -70,7 +87,7 @@ func (l *pinLock) current() *pinFile {
 		l.pin, l.info = nil, nil
 		return nil
 	}
-	if l.pin != nil && os.SameFile(info, l.info) {
+	if l.pin != nil && os.SameFile(info, l.info) && info.ModTime().Equal(l.info.ModTime()) {
 		return l.pin
 	}
 	data, err := os.ReadFile(pinPath())
@@ -121,7 +138,6 @@ func savePIN(pin string) error {
 		return err
 	}
 	data, _ := json.Marshal(p)
-	os.MkdirAll(stateDir(), 0o700)
 	writeAtomic(pinPath(), data)
 	if _, err := os.Stat(pinPath()); err != nil {
 		return errors.New("could not save the PIN")
@@ -238,57 +254,55 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
-func (s *server) handlePINState(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]bool{"on": s.pin.current() != nil})
-}
-
-// handlePIN sets, changes or removes the PIN (new ""), or signs every other device out (out).
-// With a PIN set, the current one is needed for any of it.
-func (s *server) handlePIN(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Current string `json:"current"`
-		New     string `json:"new"`
-		Out     bool   `json:"out"`
-	}
-	if !readJSON(w, r, &req) {
-		return
-	}
-	p := s.pin.current()
-	if p != nil {
-		if err := s.pin.check(p, req.Current); err != nil {
-			httpError(w, err, http.StatusForbidden)
-			return
-		}
-	}
-	switch {
-	case req.Out && p != nil:
-		newKey(p)
-	case req.Out:
-		httpError(w, errors.New("no PIN is set"), http.StatusBadRequest)
-		return
-	case req.New != "" && !pinRe.MatchString(req.New):
-		httpError(w, fmt.Errorf("the PIN must be %d to %d digits", pinMinDigits, pinMaxDigits), http.StatusBadRequest)
-		return
-	default:
-		if err := savePIN(req.New); err != nil {
-			httpError(w, err, http.StatusInternalServerError)
-			return
-		}
-	}
-	if q := s.pin.current(); q != nil { // keep this device signed in under the new key
-		setAuthCookie(w, r, q.Key)
-	}
-	writeJSON(w, map[string]bool{"ok": true})
-}
-
-// cmdPin handles `tether pin --clear`, which removes the PIN.
+// cmdPin sets the PIN, asked for on the terminal, or with --clear removes it, or with --signout
+// signs every device out. A running tether picks up the change at once.
 func cmdPin(args []string) error {
-	if len(args) != 1 || args[0] != "--clear" {
-		return errors.New("usage: tether pin --clear")
+	switch {
+	case len(args) == 0:
+		pin, err := readPIN(fmt.Sprintf("New PIN (%d-%d digits): ", pinMinDigits, pinMaxDigits))
+		if err != nil {
+			return err
+		}
+		if !pinRe.MatchString(pin) {
+			return fmt.Errorf("the PIN must be %d to %d digits", pinMinDigits, pinMaxDigits)
+		}
+		again, err := readPIN("Again: ")
+		if err != nil {
+			return err
+		}
+		if again != pin {
+			return errors.New("the PINs don't match")
+		}
+		if err := savePIN(pin); err != nil {
+			return err
+		}
+		fmt.Println("PIN set: every device must enter it to use the web UI")
+	case len(args) == 1 && args[0] == "--clear":
+		if err := savePIN(""); err != nil {
+			return err
+		}
+		fmt.Println("PIN removed: the web UI no longer asks for one")
+	case len(args) == 1 && args[0] == "--signout":
+		p := new(pinLock).current()
+		if p == nil {
+			return errors.New("no PIN is set")
+		}
+		newKey(p)
+		fmt.Println("Every device is signed out")
+	default:
+		return errors.New("usage: tether pin [--clear | --signout]")
 	}
-	if err := savePIN(""); err != nil {
-		return err
-	}
-	fmt.Println("PIN removed: the web UI no longer asks for one")
 	return nil
+}
+
+// readPIN reads a line from the terminal without echoing it.
+func readPIN(prompt string) (string, error) {
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		return "", errors.New("tether pin asks for the PIN, so run it in a terminal")
+	}
+	fmt.Print(prompt)
+	b, err := term.ReadPassword(fd)
+	fmt.Println()
+	return strings.TrimSpace(string(b)), err
 }

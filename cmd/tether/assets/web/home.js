@@ -388,36 +388,7 @@ function renderThemes() {
 	}));
 	$('theme-val').textContent = THEMES[cur]?.name || cur;
 }
-$('settings-btn').onclick = () => { renderThemes(); renderPIN(); renderVoices(); $('settings-dialog').showModal(); };
-
-// PIN lock: off until a PIN is set here; with one set, the current PIN is needed to change it,
-// turn it off or sign other devices out. Forgotten: `tether pin --clear` on the machine.
-async function renderPIN() {
-	let on = false;
-	try { ({ on } = await api('/api/pin')); } catch { /* shown as off */ }
-	$('pin-val').textContent = on ? 'On' : 'Off';
-	$('pin-state').textContent = on ? 'On: every device needs the PIN, then stays signed in for 30 days of use.' : 'Off. Set a PIN to require it on every device.';
-	$('pin-current').hidden = !on;
-	$('pin-off').hidden = !on;
-	$('pin-out').hidden = !on;
-	$('pin-save').textContent = on ? 'Change PIN' : 'Set PIN';
-	$('pin-current').value = $('pin-new').value = '';
-	$('pin-err').textContent = '';
-}
-async function pinAction(body, done) {
-	$('pin-err').textContent = '';
-	try {
-		await api('/api/pin', { current: $('pin-current').value, ...body });
-		toast(done);
-		renderPIN();
-	} catch (e) {
-		$('pin-err').textContent = e.message;
-	}
-}
-$('pin-save').onclick = () => pinAction({ new: $('pin-new').value }, 'PIN saved');
-$('pin-off').onclick = () => pinAction({ new: '' }, 'PIN lock off');
-$('pin-out').onclick = () => pinAction({ out: true }, 'Other devices signed out');
-for (const id of ['pin-current', 'pin-new']) $(id).onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('pin-save').click(); } }; // not the sheet's form, which would close it
+$('settings-btn').onclick = () => { renderThemes(); renderNotify(); renderVoices(); $('settings-dialog').showModal(); };
 
 $('rename-cancel').onclick = () => $('rename-dialog').close();
 $('rename-form').onsubmit = async (e) => {

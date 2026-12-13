@@ -27,7 +27,7 @@ const usage = `usage: tether <command> [args]
                            serve the web UI
   hook                     record session state (called by Claude Code hooks)
   limits                   record plan and context usage from the status line JSON on stdin
-  pin --clear              remove the web UI's PIN lock
+  pin [--clear|--signout]  set the web UI's PIN, remove it, or sign every device out
 `
 
 func main() {

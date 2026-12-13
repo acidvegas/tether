@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,11 +45,40 @@ func pushConfig() map[string]string {
 	return cfg
 }
 
+// pushOffPath exists while phone alerts are turned off in Settings.
+func pushOffPath() string { return filepath.Join(stateDir(), "push-off") }
+
+func pushOff() bool {
+	_, err := os.Stat(pushOffPath())
+	return err == nil
+}
+
+// handlePushState says whether ntfy is set up and whether alerts are on.
+func (s *server) handlePushState(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]bool{"ready": pushConfig() != nil, "on": !pushOff()})
+}
+
+// handlePush turns phone alerts on or off for every session.
+func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		On bool `json:"on"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.On {
+		os.Remove(pushOffPath())
+	} else {
+		writeAtomic(pushOffPath(), nil)
+	}
+	writeJSON(w, map[string]bool{"on": !pushOff()})
+}
+
 // startPush sends the alert from a detached child, so the hook returns at once and a slow or
 // unreachable ntfy server never holds up Claude. With buttons, it carries answer buttons for the
 // prompt the session is waiting on.
 func startPush(name, title, body string, buttons bool) {
-	if pushConfig() == nil {
+	if pushConfig() == nil || pushOff() {
 		return
 	}
 	self, err := os.Executable()

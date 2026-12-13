@@ -1088,6 +1088,7 @@ func TestSearchTranscripts(t *testing.T) {
 
 func TestPINLock(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	s := &server{}
 	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("app")) })
 	h := s.auth(ok)
@@ -1148,6 +1149,19 @@ func TestPINLock(t *testing.T) {
 	}
 	if err := cmdPin([]string{"--clear"}); err != nil || s.pin.current() != nil {
 		t.Fatal("pin --clear left a PIN")
+	}
+}
+
+func TestPushToggle(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &server{}
+	for _, on := range []bool{false, true} {
+		r := httptest.NewRequest("POST", "/api/push", strings.NewReader(fmt.Sprintf(`{"on":%v}`, on)))
+		r.Header.Set("Content-Type", "application/json")
+		s.handlePush(httptest.NewRecorder(), r)
+		if pushOff() == on {
+			t.Fatalf("set on=%v, pushOff()=%v", on, pushOff())
+		}
 	}
 }
 

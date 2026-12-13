@@ -93,7 +93,6 @@
 			<button id="font-up" role="menuitem" title="Larger text"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19l5-13 5 13M5 14h6M17 8v6M14 11h6"/></svg><span class="label">Larger text</span></button>
 			<button id="font-down" role="menuitem" title="Smaller text"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19l5-13 5 13M5 14h6M14 11h6"/></svg><span class="label">Smaller text</span></button>
 			<button id="compose-attach" role="menuitem" title="Attach photo or file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg><span class="label">Attach photo or file</span></button>
-			<button id="notify-item" role="menuitem"></button>
 			<button id="sound-item" role="menuitem"></button>
 			<button id="car-item" role="menuitem"></button>
 			<button id="rename-btn" role="menuitem" title="Rename"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"/></svg><span class="label">Rename</span></button>
@@ -160,19 +159,10 @@
 				<div class="set-body"><div id="theme-grid" class="theme-grid"></div></div>
 			</details>
 			<details class="set-group" name="settings">
-				<summary><span class="set-title">PIN lock</span><span class="set-val" id="pin-val"></span><svg class="set-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></summary>
-				<div class="set-body">
-					<p id="pin-state" class="dialog-sub"></p>
-					<div id="pin-form" class="pin-form">
-						<input id="pin-current" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="12" placeholder="Current PIN" autocomplete="current-password">
-						<input id="pin-new" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="12" placeholder="New PIN (4-12 digits)" autocomplete="new-password">
-						<p id="pin-err" class="pin-err" role="alert"></p>
-						<div class="pin-actions">
-							<button type="button" class="btn primary" id="pin-save">Set PIN</button>
-							<button type="button" class="btn ghost" id="pin-off">Turn off</button>
-							<button type="button" class="btn ghost" id="pin-out">Sign out other devices</button>
-						</div>
-					</div>
+				<summary><span class="set-title">Notifications</span><span class="set-val" id="notify-val"></span><svg class="set-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></summary>
+				<div class="set-body set-toggles">
+					<label class="set-toggle"><span>Phone alerts<small id="push-note"></small></span><input type="checkbox" id="push-on"></label>
+					<label class="set-toggle" id="notify-row"><span>Browser notifications<small>On this device, while tether is open</small></span><input type="checkbox" id="notify-on"></label>
 				</div>
 			</details>
 			<details class="set-group" name="settings">

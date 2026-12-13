@@ -167,13 +167,18 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .set-group[open] .set-chev { transform: rotate(90deg); }
 .set-body { padding: 2px 14px 16px; }
 .set-body > .dialog-sub:first-child { margin-top: 0; }
+@media (pointer: coarse) { #notify-row { display: none; } } /* in-page notifications only fire with the app on screen */
 .theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .theme-opt { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; border: 2px solid transparent; font: 500 13px/1.2 var(--ui); text-align: left; cursor: pointer; touch-action: manipulation; }
 .theme-opt.on { border-color: var(--accent-hi); }
-.pin-form { display: flex; flex-direction: column; gap: 8px; }
-.pin-form input[hidden], .pin-actions button[hidden] { display: none; }
-.pin-err { min-height: 1.2em; margin: 0; font-size: 13px; color: var(--danger); }
-.pin-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.set-toggles { display: flex; flex-direction: column; gap: 14px; }
+.set-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
+.set-toggle small { display: block; margin-top: 3px; font-size: 13px; color: var(--text-3); }
+.dialog .set-toggle input { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 44px; height: 26px; margin: 0; padding: 0; border: 0; border-radius: 999px; background: var(--line-2); cursor: pointer; transition: background 0.15s; }
+.dialog .set-toggle input::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
+.dialog .set-toggle input:checked { background: var(--accent); }
+.dialog .set-toggle input:checked::after { transform: translateX(18px); }
+.dialog .set-toggle input:disabled { opacity: 0.4; cursor: default; }
 .theme-chat { display: flex; flex-direction: column; gap: 4px; }
 .theme-chat i { display: block; height: 10px; border-radius: 5px; }
 .theme-chat .in { width: 70%; }
@@ -338,7 +343,6 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .menu button { font: 500 15px/1 var(--ui); color: var(--text); background: none; border: none; text-align: left; padding: 12px; border-radius: 9px; cursor: pointer; }
 .menu button:active { background: var(--surface); }
 .menu button.danger { color: var(--danger); }
-@media (pointer: coarse) { #notify-item { display: none !important; } } /* in-page notifications only fire with the app on screen */
 .menu button:disabled { opacity: 0.4; }
 .menu button svg { display: none; }
 

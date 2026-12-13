@@ -84,36 +84,47 @@ function tones(notes) {
 	}
 }
 
-// Menu toggles
-const BELL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4l2-2zM10 20.5a2 2 0 0 0 4 0"/></svg>';
-const BELL_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4l2-2zM10 20.5a2 2 0 0 0 4 0M3 3l18 18"/></svg>';
+// Settings > Notifications: phone alerts (ntfy pushes for every session, kept on the server) and
+// this browser's notifications.
+async function renderNotify() {
+	let push = { ready: false, on: false };
+	try { push = await api('/api/push'); } catch { /* shown as not set up */ }
+	$('push-on').checked = push.ready && push.on;
+	$('push-on').disabled = !push.ready;
+	$('push-note').textContent = push.ready ? 'ntfy pushes when a session needs you' : 'Not set up: see ntfy.env in the README';
+	$('notify-on').checked = notifyOn();
+	const on = [push.ready && push.on && 'Phone', notifyOn() && 'Browser'].filter(Boolean);
+	$('notify-val').textContent = on.length ? on.join(', ') : 'Off';
+}
+
+$('push-on').onchange = async () => {
+	try { await api('/api/push', { on: $('push-on').checked }); } catch (e) { toast(e.message); }
+	renderNotify();
+};
+
+$('notify-on').onchange = async () => {
+	if (!$('notify-on').checked) {
+		localStorage.removeItem('tether.notify');
+	} else if (!('Notification' in window)) {
+		toast('This browser can\'t show notifications here');
+	} else if (await Notification.requestPermission() === 'granted') {
+		localStorage.setItem('tether.notify', '1');
+	} else {
+		toast('Notifications are blocked in the browser settings');
+	}
+	renderNotify();
+};
+
+// Menu toggle
 const SPEAKER = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>';
 const SPEAKER_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4zM17 9.5l5 5M22 9.5l-5 5"/></svg>';
 
 function alertMenu() {
-	const n = notifyOn();
-	const nLabel = n ? 'Turn off notifications' : 'Turn on notifications';
-	$('notify-item').innerHTML = (n ? BELL_OFF : BELL) + `<span class="label">${nLabel}</span>`;
-	$('notify-item').title = nLabel;
 	const s = soundOn();
 	const sLabel = s ? 'Turn off sounds' : 'Turn on sounds';
 	$('sound-item').innerHTML = (s ? SPEAKER_OFF : SPEAKER) + `<span class="label">${sLabel}</span>`;
 	$('sound-item').title = sLabel;
 }
-
-$('notify-item').onclick = async () => {
-	if (notifyOn()) {
-		localStorage.removeItem('tether.notify');
-	} else if (!('Notification' in window)) {
-		toast('This browser can\'t show notifications here. On an iPhone, add tether to the Home Screen first.');
-	} else if (await Notification.requestPermission() === 'granted') {
-		localStorage.setItem('tether.notify', '1');
-		toast('Notifications on');
-	} else {
-		toast('Notifications are blocked in the browser settings');
-	}
-	alertMenu();
-};
 
 $('sound-item').onclick = () => {
 	localStorage.setItem('tether.sound', soundOn() ? '0' : '1');

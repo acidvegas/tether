@@ -86,6 +86,7 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 		argv = append(argv, "--dangerously-skip-permissions")
 	}
 	go checkUpdates(root)
+	movePIN()
 	s := &server{claude: argv, newRoot: filepath.Clean(newRoot), hostname: strings.ToLower(hostname), root: root, unix: strings.HasPrefix(listen, "unix:")}
 	go s.watchReplies(root)
 
@@ -117,8 +118,6 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	mux.HandleFunc("GET /api/events", s.handleEvents)
 	mux.HandleFunc("GET /api/search", s.handleSearch)
 	mux.HandleFunc("POST /api/login", s.handleLogin)
-	mux.HandleFunc("GET /api/pin", s.handlePINState)
-	mux.HandleFunc("POST /api/pin", s.handlePIN)
 	mux.HandleFunc("GET /api/chat", s.handleChat)
 	mux.HandleFunc("POST /api/send", s.handleSend)
 	mux.HandleFunc("POST /api/online", s.handleOnline)
@@ -126,6 +125,8 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	mux.HandleFunc("POST /api/answer", s.handleAnswer)
 	mux.HandleFunc("POST /api/key", s.handleKey)
 	mux.HandleFunc("POST /api/prompt", s.handlePrompt)
+	mux.HandleFunc("GET /api/push", s.handlePushState)
+	mux.HandleFunc("POST /api/push", s.handlePush)
 	mux.HandleFunc("POST /api/explain", s.handleExplain)
 	mux.HandleFunc("GET /api/speech", s.handleSpeech)
 	mux.HandleFunc("GET /api/voice", s.handleVoice)
