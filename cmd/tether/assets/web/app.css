@@ -157,7 +157,8 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .limits[hidden] + .settings-btn { margin-left: auto; }
 .settings-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 /* settings: a page of grouped cards; full screen on phones */
-.dialog.settings-dialog { width: min(92vw, 560px); max-height: 85dvh; padding: 0 0 24px; background: var(--bg); }
+.dialog.settings-dialog { width: min(92vw, 560px); max-height: 85dvh; padding: 0 0 24px; background: var(--bg); scrollbar-width: none; }
+.dialog.settings-dialog::-webkit-scrollbar { display: none; }
 .set-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 16px 20px 12px; background: var(--bg); }
 .set-head .dialog-title { margin: 0; font-size: 22px; }
 .set-done { font: 600 17px/1 var(--ui); color: var(--accent-hi); background: none; border: none; padding: 8px; margin-right: -8px; cursor: pointer; touch-action: manipulation; }
