@@ -196,6 +196,11 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 	.theme-grid::-webkit-scrollbar { display: none; }
 	.theme-opt { scroll-snap-align: start; }
 }
+@media (min-width: 900px) {
+	/* themes go last on desktop, where the grid is tall */
+	.settings-dialog form { display: flex; flex-direction: column; }
+	.set-theme { order: 1; }
+}
 @keyframes set-in { from { transform: translateY(28px); opacity: 0; } }
 .theme-chat { display: flex; flex-direction: column; gap: 4px; }
 .theme-chat i { display: block; height: 10px; border-radius: 5px; }

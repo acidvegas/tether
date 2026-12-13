@@ -387,9 +387,10 @@ function renderThemes() {
 		return b;
 	}));
 	$('theme-val').textContent = THEMES[cur]?.name || cur;
-	$('theme-grid').querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' }); // on phones the row scrolls sideways
+	const grid = $('theme-grid'), on = grid.querySelector('.on'); // on phones the row scrolls sideways; only that row moves
+	if (on) grid.scrollLeft += on.getBoundingClientRect().left - grid.getBoundingClientRect().left - (grid.clientWidth - on.offsetWidth) / 2;
 }
-$('settings-btn').onclick = () => { renderThemes(); renderNotify(); renderVoices(); $('settings-dialog').showModal(); };
+$('settings-btn').onclick = () => { $('settings-dialog').showModal(); renderThemes(); renderNotify(); renderVoices(); }; // open first so the theme row can be measured
 
 $('rename-cancel').onclick = () => $('rename-dialog').close();
 $('rename-form').onsubmit = async (e) => {
