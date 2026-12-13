@@ -19,7 +19,7 @@ const CAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 16V12l2-5h1
 
 function carMenu() {
 	const on = view && carOn(view.name);
-	const label = on ? 'Turn off car mode' : 'Car mode: speak replies';
+	const label = on ? 'Turn off car mode' : 'Car mode';
 	$('car-item').innerHTML = CAR + `<span class="label">${label}</span>`;
 	$('car-item').title = label;
 }
