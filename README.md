@@ -172,7 +172,7 @@ The terminal size follows whichever client was used most recently *(`window-size
 
 ## Push alerts
 
-When a session starts waiting on you *(a question, permission prompt or plan approval)*, and you have used that session from the web UI in the last hour, the hook sends one high-priority ntfy push with the question and its options. Tapping it opens that session in the web UI. Configure it in `~/.config/tether/ntfy.env` *(mode 600)*:
+When a session starts waiting on you *(a question, permission prompt or plan approval)*, you have used that session from the web UI in the last hour, and the last chat view you touched, scrolled or typed in was on a phone *(not a desktop browser)*, the hook sends one high-priority ntfy push with the question and its options. Tapping it opens that session in the web UI. Configure it in `~/.config/tether/ntfy.env` *(mode 600)*:
 
 ```sh
 NTFY_URL=https://ntfy.example.com

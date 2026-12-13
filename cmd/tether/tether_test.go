@@ -1162,3 +1162,23 @@ func TestToolCall(t *testing.T) {
 		t.Fatal("missing id found")
 	}
 }
+
+func TestClientKind(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if !onMobile() {
+		t.Fatal("no record should allow alerts")
+	}
+	now := time.Now()
+	markClient("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148", now.Add(-time.Minute))
+	if !onMobile() {
+		t.Fatal("phone not recorded")
+	}
+	markClient("Mozilla/5.0 (X11; Linux x86_64) Chrome/154.0.0.0", now)
+	if onMobile() {
+		t.Fatal("desktop not recorded")
+	}
+	markClient("Mozilla/5.0 (Linux; Android 15) Mobile", now.Add(-30*time.Second)) // older touch: a background phone tab
+	if onMobile() {
+		t.Fatal("older touch overrode a newer one")
+	}
+}

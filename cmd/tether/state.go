@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -57,6 +58,34 @@ func markSeen(name string, at time.Time) {
 	if os.Chtimes(p, at, at) != nil && os.WriteFile(p, nil, 0o600) == nil {
 		os.Chtimes(p, at, at)
 	}
+}
+
+// clientPath holds "mobile" or "desktop": the kind of device last used in any chat view, with
+// the time of that touch, scroll or key as its mtime. Alerts go out only while it says mobile.
+func clientPath() string { return filepath.Join(stateDir(), "client") }
+
+var mobileRe = regexp.MustCompile(`iPhone|iPad|iPod|Android|Mobile`)
+
+// markClient records the device behind an interaction at time at, unless a later one is recorded.
+func markClient(userAgent string, at time.Time) {
+	kind := "desktop"
+	if mobileRe.MatchString(userAgent) {
+		kind = "mobile"
+	}
+	p := clientPath()
+	if info, err := os.Stat(p); err == nil && !at.After(info.ModTime()) {
+		return
+	}
+	os.MkdirAll(stateDir(), 0o700)
+	if os.WriteFile(p, []byte(kind), 0o600) == nil {
+		os.Chtimes(p, at, at)
+	}
+}
+
+// onMobile reports whether the last device used was a phone; with none recorded yet it says yes.
+func onMobile() bool {
+	data, err := os.ReadFile(clientPath())
+	return err != nil || string(data) != "desktop"
 }
 
 // renameDir holds one file per session whose content is a name waiting for Claude to go idle.
@@ -155,7 +184,7 @@ func cmdHook() {
 			}
 		}
 	}
-	if st == "waiting" && prev != "waiting" && usedFromWeb(name) {
+	if st == "waiting" && prev != "waiting" && usedFromWeb(name) && onMobile() {
 		startPush(name, name+" needs you", waitingText(in.Tool, in.ToolInput, in.Message))
 	}
 }

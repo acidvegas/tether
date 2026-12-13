@@ -548,7 +548,9 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if idle, err := strconv.ParseFloat(r.URL.Query().Get("idle"), 64); err == nil && idle >= 0 { // seconds since the last touch, scroll or key, so the phone's clock does not matter
-		markSeen(l.Name, time.Now().Add(-time.Duration(idle*float64(time.Second))))
+		at := time.Now().Add(-time.Duration(idle * float64(time.Second)))
+		markSeen(l.Name, at)
+		markClient(r.UserAgent(), at)
 	}
 	path, ok := sessionTranscript(l.Name)
 	if !ok {
