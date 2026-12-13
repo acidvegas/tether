@@ -232,7 +232,12 @@ function listenBrowser() {
 		} else if (failed) toast(/not-allowed|service/.test(failed) ? 'The microphone or speech recognition is blocked' : `Speech recognition failed: ${failed}`);
 		heard();
 	};
-	try { rec.start(); } catch (x) { toast(x.message); return; }
+	try { rec.start(); } catch (x) { // e.g. Firefox with its AI features blocked in Settings
+		browserSTT = false;
+		if (serverSTT) listenServer();
+		else toast(/AI settings/i.test(x.message) ? 'Speech recognition is turned off in this browser\'s AI settings. Allow it there, or tap the text and type.' : `Speech recognition failed: ${x.message}`);
+		return;
+	}
 	listening = { stop: () => rec.stop() };
 	micState();
 }
