@@ -1343,6 +1343,24 @@ func TestTTS(t *testing.T) {
 	}
 }
 
+func TestSayText(t *testing.T) {
+	for in, want := range map[string]string{
+		"Ran it in tmux, e.g. with sudo, etc. Then pushed PR #42.":     "Ran it in tee mux, for example with sue do, et cetera. Then pushed P R number forty-two.",
+		"It costs $5 vs $1.50 or ~$2k, i.e. cheap & fast":              "It costs five dollars versus one dollar fifty or about two thousand dollars, that is cheap and fast",
+		"main -> prod, uptime >= 99%, runs 24/7 at 1920x1080 and 0x10": "main to prod, uptime at least ninety-nine percent, runs twenty-four seven at nineteen twenty by ten eighty and 0x10",
+		"Edit the README and JSON via the CLI w/o the API, ~5 min":     "Edit the read me and jason via the C L I without the A P I, about five minutes",
+		"It hit 72°F, +3 from > 60":                                    "It hit seventy-two degrees Fahrenheit, plus three from more than sixty",
+		"Python3 on macOS":                                             "Python three on mac O S",
+	} {
+		if got := sayText(in); got != want {
+			t.Errorf("%q:\n got %q\nwant %q", in, got, want)
+		}
+	}
+	if got := splitSpeech(sayAbbrevs("I fixed it, e.g. the tests and the docs. All good now, nothing left.")); len(got) != 2 {
+		t.Errorf("e.g. split a sentence: %q", got)
+	}
+}
+
 func TestSayNumbers(t *testing.T) {
 	for in, want := range map[string]string{
 		"100% — December 13th, 5:30 PM.":            "one hundred percent — December thirteenth, five thirty PM.",

@@ -244,7 +244,7 @@ func speechFor(ctx context.Context, l liveSession) (key, say string, parts []str
 	if err != nil {
 		return "", "", nil, err
 	}
-	return key, say, splitSpeech(say), nil
+	return key, say, splitSpeech(sayAbbrevs(say)), nil // "e.g." ends no sentence
 }
 
 // prepareSpeech starts the retelling and its server voice clips the moment a turn ends in a session
@@ -269,7 +269,7 @@ func speakAhead(ctx context.Context, parts []string) {
 		return
 	}
 	for _, p := range parts {
-		if _, err := ttsSay(ctx, cfg, sayNumbers(p)); err != nil {
+		if _, err := ttsSay(ctx, cfg, sayText(p)); err != nil {
 			return
 		}
 	}

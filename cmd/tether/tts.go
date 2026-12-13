@@ -267,6 +267,16 @@ func (s *server) handleVoiceInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"server": true, "name": name, "stt": sttConfig() != nil})
 }
 
+// handleSay is the text a phone voice should say for text (see sayText).
+func (s *server) handleSay(w http.ResponseWriter, r *http.Request) {
+	text := r.URL.Query().Get("text")
+	if len(text) > ttsMaxText {
+		httpError(w, errors.New("bad text"), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, map[string]string{"text": sayText(text)})
+}
+
 // handleVoice speaks text in the server voice. The player asks for byte ranges, so ServeContent answers.
 func (s *server) handleVoice(w http.ResponseWriter, r *http.Request) {
 	cfg := ttsConfig()
@@ -279,7 +289,7 @@ func (s *server) handleVoice(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("bad text"), http.StatusBadRequest)
 		return
 	}
-	audio, err := ttsSay(r.Context(), cfg, sayNumbers(text))
+	audio, err := ttsSay(r.Context(), cfg, sayText(text))
 	if err != nil {
 		httpError(w, err, http.StatusBadGateway)
 		return

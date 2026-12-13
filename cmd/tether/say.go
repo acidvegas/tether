@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -79,6 +80,121 @@ const speechMinWords = 5
 
 // a sentence ends at . ! or ? before a space or the end, so "1.2" and "..." stay inside it
 var sentenceRe = regexp.MustCompile(`(?s).+?(?:[.!?]+["')\]]*(?:\s+|$)|$)`)
+
+// sayText writes s the way a voice should say it: abbreviations, symbols and tech words spelled
+// out as spoken, then the numbers (see sayNumbers). Both the server voice and the phone's own
+// voices are given this.
+func sayText(s string) string {
+	s = sayAbbrevs(s)
+	s = saySymbols(s)
+	s = techRe.ReplaceAllStringFunc(s, func(m string) string { return techWords[strings.ToLower(m)] })
+	s = acronymRe.ReplaceAllStringFunc(s, func(m string) string { return acronyms[m] })
+	return sayNumbers(s)
+}
+
+// sayAbbrevs spells out abbreviations, which also keeps the period in "e.g." from ending a sentence.
+func sayAbbrevs(s string) string {
+	for _, a := range abbrevs {
+		s = a.re.ReplaceAllString(s, a.to)
+	}
+	return s
+}
+
+var abbrevs = []struct {
+	re *regexp.Regexp
+	to string
+}{
+	{regexp.MustCompile(`(?i)\be\.\s?g\.`), "for example"},
+	{regexp.MustCompile(`(?i)\bi\.\s?e\.`), "that is"},
+	{regexp.MustCompile(`(?i)\betc\.(\s+[A-Z]|\s*$)`), "et cetera.$1"}, // still ends the sentence it ends
+	{regexp.MustCompile(`(?i)\betc\.`), "et cetera"},
+	{regexp.MustCompile(`(?i)\bvs\b\.?`), "versus"},
+	{regexp.MustCompile(`(?i)\bw/o\b`), "without"},
+	{regexp.MustCompile(`(?i)\bw/(\s|\b)`), "with "},
+	{regexp.MustCompile(`(?i)\bapprox\b\.?`), "about"},
+	{regexp.MustCompile(`(?i)\baka\b`), "also known as"},
+}
+
+// saySymbols says symbols as words: "PR #42" "PR number 42", "$5" "5 dollars", "->" "to".
+func saySymbols(s string) string {
+	s = moneyRe.ReplaceAllStringFunc(s, func(m string) string {
+		g := moneyRe.FindStringSubmatch(m)
+		if g[3] != "" {
+			return g[1] + " " + map[string]string{"k": "thousand", "m": "million", "b": "billion"}[strings.ToLower(g[3])] + " dollars"
+		}
+		out := g[1] + " dollars"
+		if g[1] == "1" {
+			out = "1 dollar"
+		}
+		if g[2] != "" && g[2] != "00" {
+			out += " " + strings.TrimPrefix(g[2], "0")
+		}
+		return out
+	})
+	s = sizeRe.ReplaceAllStringFunc(s, func(m string) string { // 1920x1080 "nineteen twenty by ten eighty", not 0x10
+		g := sizeRe.FindStringSubmatch(m)
+		w, _ := strconv.Atoi(g[1])
+		h, _ := strconv.Atoi(g[2])
+		return yearWords(w) + " by " + yearWords(h)
+	})
+	for _, r := range symbols {
+		s = r.re.ReplaceAllString(s, r.to)
+	}
+	return s
+}
+
+var (
+	sizeRe  = regexp.MustCompile(`\b([1-9]\d{2,3})x([1-9]\d{2,3})\b`)
+	moneyRe = regexp.MustCompile(`\$(\d+)(?:\.(\d{2}))?([kKmMbB])?\b`)
+	symbols = []struct {
+		re *regexp.Regexp
+		to string
+	}{
+		{regexp.MustCompile(`#(\d)`), "number $1"},
+		{regexp.MustCompile(`\b24/7\b`), "twenty-four seven"},
+		{regexp.MustCompile(`\b50/50\b`), "fifty-fifty"},
+		{regexp.MustCompile(`\s*(?:->|→|=>)\s*`), " to "},
+		{regexp.MustCompile(`\s*(?:>=|≥)\s*`), " at least "},
+		{regexp.MustCompile(`\s*(?:<=|≤)\s*`), " at most "},
+		{regexp.MustCompile(`(^|\s)>\s?(\d)`), "${1}more than $2"},
+		{regexp.MustCompile(`(^|\s)<\s?(\d)`), "${1}less than $2"},
+		{regexp.MustCompile(`(^|\s)[~≈]\s?(\d)`), "${1}about $2"},
+		{regexp.MustCompile(`(^|\s)\+(\d)`), "${1}plus $2"},
+		{regexp.MustCompile(`(\d)\s?°\s?F\b`), "$1 degrees Fahrenheit"},
+		{regexp.MustCompile(`(\d)\s?°\s?C\b`), "$1 degrees Celsius"},
+		{regexp.MustCompile(`(\d)\s?°`), "$1 degrees"},
+		{regexp.MustCompile(`\s*&\s*`), " and "},
+	}
+)
+
+// Words voices say wrong, matched in any case. Acronyms said letter by letter match only in capitals.
+var (
+	techWords = map[string]string{
+		"tmux": "tee mux", "nginx": "engine X", "readme": "read me", "systemd": "system D", "systemctl": "system control",
+		"journalctl": "journal control", "kubectl": "cube control", "zsh": "Z shell", "gofmt": "go format",
+		"stdout": "standard out", "stderr": "standard error", "stdin": "standard in", "sudo": "sue do", "regex": "rej ex",
+		"json": "jason", "yaml": "yammel", "k8s": "kubernetes", "i18n": "internationalization", "a11y": "accessibility",
+		"sqlite": "sequel light", "postgresql": "postgres", "mysql": "my sequel", "oauth": "oh auth", "macos": "mac O S",
+		"ios": "eye O S", "pypi": "pie P I", "venv": "vee env", "async": "ay sink", "amd64": "A M D 64",
+	}
+	techRe   = wordsRe(techWords, "(?i)")
+	acronyms = map[string]string{
+		"CLI": "C L I", "API": "A P I", "APIs": "A P Is", "URL": "U R L", "URLs": "U R Ls", "SSH": "S S H", "CSS": "C S S",
+		"HTML": "H T M L", "UI": "U I", "PR": "P R", "PRs": "P Rs", "CI": "C I", "TTS": "T T S", "STT": "S T T",
+		"UUID": "U U I D", "SQL": "sequel", "GPU": "G P U", "CPU": "C P U", "VM": "V M", "DNS": "D N S", "TLS": "T L S",
+		"HTTP": "H T T P", "HTTPS": "H T T P S", "GUI": "gooey", "npm": "N P M",
+	}
+	acronymRe = wordsRe(acronyms, "")
+)
+
+func wordsRe(m map[string]string, flags string) *regexp.Regexp {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, regexp.QuoteMeta(k))
+	}
+	sort.Slice(keys, func(i, j int) bool { return len(keys[i]) > len(keys[j]) }) // "HTTPS" before "HTTP"
+	return regexp.MustCompile(flags + `\b(?:` + strings.Join(keys, "|") + `)\b`)
+}
 
 // sayNumbers writes numbers as the words to say, since some voice models misread digits: "3.7s"
 // is "three point seven seconds", "1–2s" "one to two seconds", "5:30 PM" "five thirty PM", "13th"

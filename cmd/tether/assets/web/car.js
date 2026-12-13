@@ -16,7 +16,9 @@ function speakable(text) {
 		.replace(/\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi, '')
 		.replace(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b/gi, '') // commit hashes, uuids' parts
 		.replace(/\b(toolu|msg|req)_\w+/g, '')
-		.replace(/[*_#>|]/g, '')
+		.replace(/^[ \t]*(#+|>)[ \t]*/gm, '') // markdown headings and quotes
+		.replace(/(\w)_(\w)/g, '$1 $2') // snake_case, x86_64
+		.replace(/[*_|]|#(?!\d)/g, '') // but "#42" is said "number 42"
 		.replace(/\(\s*(see\s*)?\)/gi, '')
 		.replace(/\s+([.,?!])/g, '$1')
 		.replace(/\s{2,}/g, ' ')
@@ -61,7 +63,7 @@ function speak(text) {
 	const said = speakable(text);
 	if (!said) return;
 	if (useServerVoice()) speechQueue.push({ text: said, server: true });
-	else speechQueue.push(...(said.match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [said]).map((x) => x.trim()).filter(Boolean).map((x) => ({ text: x })));
+	else speechQueue.push({ text: said, phone: true }); // spelled for speaking and cut into sentences when its turn comes
 	if (!speaking && !listening) speakNext(); // never over the open mic: it would hear itself
 }
 
@@ -95,6 +97,18 @@ async function speakNext() {
 			carAudio.onended = carAudio.onerror = null;
 			if (gen !== speechGen) return;
 		}
+	}
+	if (item.phone) {
+		// the server spells it the way it's said ("Python3" "Python three", "e.g." "for example"),
+		// then each sentence is said on its own with a short breath between them
+		let text = item.text;
+		try { text = (await (await fetch(`/api/say?${new URLSearchParams({ text })}`, { signal: AbortSignal.timeout(3000) })).json()).text || text; } catch {} // as written if the server can't
+		if (gen !== speechGen) return;
+		const sentences = (text.match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [text]).map((x) => x.trim()).filter(Boolean);
+		speechQueue.unshift(...sentences.map((x) => ({ text: x })));
+		speaking = false;
+		speakNext();
+		return;
 	}
 	if (!window.speechSynthesis) { next(0)(); return; }
 	const u = new SpeechSynthesisUtterance(item.text);
