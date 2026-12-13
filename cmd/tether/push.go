@@ -5,13 +5,11 @@ package main
 
 import (
 	"bufio"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 )
 
 // Desktop Chrome User-Agent, so pushes don't announce the tool sending them.
@@ -47,8 +45,9 @@ func pushConfig() map[string]string {
 }
 
 // startPush sends the alert from a detached child, so the hook returns at once and a slow or
-// unreachable ntfy server never holds up Claude.
-func startPush(name, title, body string) {
+// unreachable ntfy server never holds up Claude. With buttons, it carries answer buttons for the
+// prompt the session is waiting on.
+func startPush(name, title, body string, buttons bool) {
 	if pushConfig() == nil {
 		return
 	}
@@ -56,7 +55,11 @@ func startPush(name, title, body string) {
 	if err != nil {
 		return
 	}
-	cmd := exec.Command(self, "push", name, title, body)
+	args := []string{"push", name, title, body}
+	if buttons {
+		args = append(args, "buttons")
+	}
+	cmd := exec.Command(self, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if cmd.Start() == nil {
 		cmd.Process.Release()
@@ -66,30 +69,22 @@ func startPush(name, title, body string) {
 // cmdPush posts one alert to ntfy; tapping it opens the session in the web UI.
 func cmdPush(args []string) {
 	cfg := pushConfig()
-	if cfg == nil || len(args) != 3 || (args[0] != "" && !validName(args[0])) { // no name: opens the home screen
+	if cfg == nil || len(args) < 3 || len(args) > 4 || (args[0] != "" && !validName(args[0])) { // no name: opens the home screen
 		return
 	}
-	req, err := http.NewRequest("POST", strings.TrimRight(cfg["NTFY_URL"], "/")+"/"+cfg["NTFY_TOPIC"], strings.NewReader(args[2]))
-	if err != nil {
-		return
-	}
-	req.Header.Set("User-Agent", pushUA)
-	req.Header.Set("Title", args[1])
-	req.Header.Set("Priority", "high")
-	req.Header.Set("Tags", "robot")
-	if cfg["NTFY_TOKEN"] != "" {
-		req.Header.Set("Authorization", "Bearer "+cfg["NTFY_TOKEN"])
-	}
+	msg := map[string]any{"title": args[1], "message": args[2], "priority": 4, "tags": []string{"robot"}}
 	if cfg["TETHER_URL"] != "" {
 		click := strings.TrimRight(cfg["TETHER_URL"], "/") + "/"
 		if args[0] != "" {
 			click += "#/s/" + args[0]
 		}
-		req.Header.Set("Click", click)
-		req.Header.Set("Icon", strings.TrimRight(cfg["TETHER_URL"], "/")+"/icons/icon-192.png")
+		msg["click"] = click
+		msg["icon"] = strings.TrimRight(cfg["TETHER_URL"], "/") + "/icons/icon-192.png"
 	}
-	client := &http.Client{Timeout: 15 * time.Second}
-	if resp, err := client.Do(req); err == nil {
-		resp.Body.Close()
+	if len(args) == 4 && args[3] == "buttons" && args[0] != "" {
+		if acts := pushActions(cfg, args[0]); len(acts) > 0 {
+			msg["actions"] = acts
+		}
 	}
+	publish(cfg, msg)
 }

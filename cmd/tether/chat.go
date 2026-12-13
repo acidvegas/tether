@@ -690,6 +690,27 @@ func readPendingAsk(path string) (ChatEvent, bool) {
 	return ChatEvent{}, false
 }
 
+// pendingTool returns the id of the newest tool call in a transcript that has no result yet: the
+// one a permission prompt or plan approval on screen is asking about.
+func pendingTool(path string) (string, bool) {
+	events, _, err := readChat(path, -1)
+	if err != nil {
+		return "", false
+	}
+	answered := map[string]bool{}
+	for _, e := range events {
+		if e.K == "result" {
+			answered[e.ID] = true
+		}
+	}
+	for i := len(events) - 1; i >= 0; i-- {
+		if e := events[i]; (e.K == "tool" || e.K == "ask") && e.ID != "" {
+			return e.ID, !answered[e.ID]
+		}
+	}
+	return "", false
+}
+
 // Answer is the reply to one question: 1-based option numbers, or free text for a single-select question.
 type Answer struct {
 	Choices []int  `json:"choices"`

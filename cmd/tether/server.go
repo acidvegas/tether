@@ -87,6 +87,7 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	}
 	go checkUpdates(root)
 	s := &server{claude: argv, newRoot: filepath.Clean(newRoot), hostname: strings.ToLower(hostname), root: root, unix: strings.HasPrefix(listen, "unix:")}
+	go s.watchReplies(root)
 
 	static, _ := fs.Sub(webFS, "assets/web")
 	mux := http.NewServeMux()
@@ -700,7 +701,7 @@ func (s *server) handleOnline(w http.ResponseWriter, r *http.Request) {
 		} else if req.Queued > 1 {
 			body += fmt.Sprintf(" Sending %d queued messages.", req.Queued)
 		}
-		startPush(req.Name, "tether is back online", body)
+		startPush(req.Name, "tether is back online", body, false)
 	}
 	writeJSON(w, map[string]bool{"ok": true})
 }
@@ -765,20 +766,27 @@ func (s *server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err, http.StatusBadRequest)
 		return
 	}
-	if err := sendKeys(req.Name, keys); err != nil {
-		httpError(w, err, http.StatusInternalServerError)
-		return
-	}
-	undo := markAnswered(req.Name) // before the question closes, so no poll sees "waiting" with nothing to show
-	s.forgetLive()
-	// The keys only work if Claude's menu behaves as measured; check the question really closed.
-	if !waitCleared(6*time.Second, func() bool { p, ok := pendingAsk(path); return !ok || p.ID != req.ID }) {
-		undo()
-		s.forgetLive()
-		httpError(w, errors.New("claude did not take the answer: open the terminal and answer there"), http.StatusBadGateway)
+	if err := s.answerAsk(req.Name, path, req.ID, keys); err != nil {
+		httpError(w, err, http.StatusBadGateway)
 		return
 	}
 	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// answerAsk types the keys that answer the pending AskUserQuestion with this id, and checks it closed.
+func (s *server) answerAsk(name, path, id string, keys []string) error {
+	if err := sendKeys(name, keys); err != nil {
+		return err
+	}
+	undo := markAnswered(name) // before the question closes, so no poll sees "waiting" with nothing to show
+	s.forgetLive()
+	// The keys only work if Claude's menu behaves as measured; check the question really closed.
+	if !waitCleared(6*time.Second, func() bool { p, ok := pendingAsk(path); return !ok || p.ID != id }) {
+		undo()
+		s.forgetLive()
+		return errors.New("claude did not take the answer: open the terminal and answer there")
+	}
+	return nil
 }
 
 // handlePrompt picks an option of the numbered menu Claude is showing (permission prompt, plan
@@ -802,23 +810,30 @@ func (s *server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("that prompt is no longer showing"), http.StatusConflict)
 		return
 	}
-	keys := p.Options[req.N-1].keys
-	if keys == nil {
-		keys = []string{strconv.Itoa(req.N)}
-	}
-	if err := sendKeys(req.Name, keys); err != nil {
-		httpError(w, err, http.StatusInternalServerError)
-		return
-	}
-	undo := markAnswered(req.Name) // before the menu closes, so no poll sees "waiting" with nothing to show
-	s.forgetLive()
-	if !waitCleared(4*time.Second, func() bool { q, ok := panePrompt(req.Name); return !ok || q.Question != req.Question }) {
-		undo()
-		s.forgetLive()
-		httpError(w, errors.New("claude did not take the choice: open the terminal and answer there"), http.StatusBadGateway)
+	if err := s.pickOption(req.Name, p, req.N); err != nil {
+		httpError(w, err, http.StatusBadGateway)
 		return
 	}
 	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// pickOption presses option n of the menu p the pane is showing, and checks the menu closed.
+func (s *server) pickOption(name string, p Prompt, n int) error {
+	keys := p.Options[n-1].keys
+	if keys == nil {
+		keys = []string{strconv.Itoa(n)}
+	}
+	if err := sendKeys(name, keys); err != nil {
+		return err
+	}
+	undo := markAnswered(name) // before the menu closes, so no poll sees "waiting" with nothing to show
+	s.forgetLive()
+	if !waitCleared(4*time.Second, func() bool { q, ok := panePrompt(name); return !ok || q.Question != p.Question }) {
+		undo()
+		s.forgetLive()
+		return errors.New("claude did not take the choice: open the terminal and answer there")
+	}
+	return nil
 }
 
 // handleImage serves an image from the session's current transcript.

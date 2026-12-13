@@ -179,9 +179,13 @@ NTFY_URL=https://ntfy.example.com
 NTFY_TOPIC=tether
 NTFY_TOKEN=tk_...
 TETHER_URL=https://tether.example.com
+NTFY_REPLY_TOPIC=tether-reply   # optional: answer buttons
+NTFY_REPLY_TOKEN=tk_...         # a token that can only write to NTFY_REPLY_TOPIC
 ```
 
 No file means no pushes. The push is sent from a detached process, so a slow ntfy server never holds up Claude.
+
+With a reply topic set, alerts carry answer buttons: **Approve**, **Always** *(when the prompt offers "don't ask again")* and **Deny** for permission prompts and plan approvals, or the first two options of a single question plus a button that opens the session to type your own. A tap makes the ntfy app post a signed reply to the reply topic, and `tether serve` reads that topic over its own outbound connection, so nothing has to reach tether from the phone. A reply is HMAC-signed with a key kept in tether's state directory and names the session, the waiting tool call and the option; tether acts on it only if that same call is still waiting with that same option, and then sends a quiet alert saying whether it went through. Give `NTFY_TOKEN` read access to the reply topic, and keep `NTFY_REPLY_TOKEN` write-only since it travels inside every alert.
 
 ## Tests
 

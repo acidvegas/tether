@@ -185,7 +185,7 @@ func cmdHook() {
 		}
 	}
 	if st == "waiting" && prev != "waiting" && usedFromWeb(name) && onMobile() {
-		startPush(name, name+" needs you", waitingText(in.Tool, in.ToolInput, in.Message))
+		startPush(name, name+" needs you", waitingText(in.Tool, in.ToolInput, in.Message), true)
 	}
 }
 

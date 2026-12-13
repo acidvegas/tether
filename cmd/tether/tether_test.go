@@ -919,8 +919,9 @@ func TestSentIDs(t *testing.T) {
 func TestPushWithoutSession(t *testing.T) {
 	var title, body, click string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		title, body, click = r.Header.Get("Title"), string(b), r.Header.Get("Click")
+		var m struct{ Title, Message, Click, Topic string }
+		json.NewDecoder(r.Body).Decode(&m)
+		title, body, click = m.Title, m.Message, m.Click
 	}))
 	defer srv.Close()
 	cfgDir := filepath.Join(t.TempDir(), "tether")
@@ -1180,5 +1181,30 @@ func TestClientKind(t *testing.T) {
 	markClient("Mozilla/5.0 (Linux; Android 15) Mobile", now.Add(-30*time.Second)) // older touch: a background phone tab
 	if onMobile() {
 		t.Fatal("older touch overrode a newer one")
+	}
+}
+
+func TestReplySigning(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	key, err := replyKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := replyKey(); !bytes.Equal(key, again) {
+		t.Fatal("key not kept")
+	}
+	body := signReply(key, "p", "claude-x-1", "toolu_1", 2, "Yes, and don't ask again")
+	r, err := parseReply(key, body)
+	if err != nil || r.kind != "p" || r.name != "claude-x-1" || r.id != "toolu_1" || r.n != 2 || r.hash != labelHash("Yes, and don't ask again") {
+		t.Fatalf("got %+v %v", r, err)
+	}
+	if _, err := parseReply(key, strings.Replace(body, ".2.", ".3.", 1)); err == nil {
+		t.Fatal("changed option accepted")
+	}
+	if _, err := parseReply(make([]byte, 32), body); err == nil {
+		t.Fatal("other key accepted")
+	}
+	if _, err := parseReply(key, "junk"); err == nil {
+		t.Fatal("junk accepted")
 	}
 }
