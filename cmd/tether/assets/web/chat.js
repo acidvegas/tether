@@ -158,6 +158,7 @@ async function pollChat(v, now) {
 	try {
 		const q = new URLSearchParams({ name: v.name, offset: c.offset, transcript: c.transcript || '', idle: ((Date.now() - lastInput) / 1000).toFixed(1) });
 		if (carOn(v.name)) q.set('car', '1'); // the server starts the spoken summary as soon as a turn ends
+		if (pageFocused()) q.set('focus', '1'); // you're looking at it: the server holds its phone alerts
 		const res = await fetch(`/api/chat?${q}`).catch((err) => { connection(false); $('chat-log').classList.remove('loading'); showOutbox(v); throw err; });
 		if (res.status === 401) { location.reload(); return; } // signed out: the reload shows the PIN page
 		if (res.status === 404) { $('chat-log').classList.remove('loading'); ended(v); return; }

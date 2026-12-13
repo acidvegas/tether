@@ -65,6 +65,22 @@ function toast(msg) {
 // A banner while tether can't be reached (no signal, or tether down), cleared by the next answer.
 // Back after 3 minutes or more, tether sends an ntfy alert; queued messages go out right away.
 let offlineSince = 0;
+// Whether you're looking at this page: on screen on a phone, the focused window on a desktop.
+const pageFocused = () => document.visibilityState === 'visible' && (matchMedia('(pointer: coarse)').matches || document.hasFocus());
+
+// Tells tether this page stopped looking at a session, so its phone alerts go out again at once.
+// keepalive lets it finish as the page is hidden or closed.
+function unwatch(name) {
+	if (name) fetch('/api/unwatch', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }).catch(() => {});
+}
+window.addEventListener('blur', () => setTimeout(() => { if (view && !pageFocused()) unwatch(view.name); }, 0)); // hasFocus is settled after the event
+window.addEventListener('focus', () => { if (view && view.mode === 'chat') pollChat(view, true); }); // says you're looking again
+document.addEventListener('visibilitychange', () => {
+	if (!view) return;
+	if (document.visibilityState === 'hidden') unwatch(view.name);
+	else if (view.mode === 'chat') pollChat(view, true);
+});
+
 function connection(ok) {
 	$('conn').hidden = ok;
 	carConnection(ok); // car mode says when the signal drops

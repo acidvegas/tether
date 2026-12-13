@@ -674,7 +674,7 @@ function carLine(line) {
 }
 
 // Only the tab you're using speaks: on a phone that's tether on screen, on a desktop the focused window.
-const carHere = () => document.visibilityState === 'visible' && (matchMedia('(pointer: coarse)').matches || document.hasFocus());
+const carHere = pageFocused;
 
 // What one question of a card sounds like: "Question 2 of 4: ...", or "Claude asks: ..." for one.
 const questionSpeech = (q, i, n) => `${n > 1 ? `Question ${i + 1} of ${n}:` : 'Claude asks:'} ${q.question} ${q.options.map((o) => o.label).join(', or ')}?`;

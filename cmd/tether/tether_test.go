@@ -967,6 +967,60 @@ func TestPushWithoutSession(t *testing.T) {
 	}
 }
 
+func TestPushDeleteAndWatch(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	var seq, method, path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m struct {
+			Seq string `json:"sequence_id"`
+		}
+		json.NewDecoder(r.Body).Decode(&m)
+		seq, method, path = m.Seq, r.Method, r.URL.Path
+	}))
+	defer srv.Close()
+	cfgDir := filepath.Join(t.TempDir(), "tether")
+	os.MkdirAll(cfgDir, 0o700)
+	os.WriteFile(filepath.Join(cfgDir, "ntfy.env"), []byte("NTFY_URL="+srv.URL+"\nNTFY_TOPIC=T\n"), 0o600)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Dir(cfgDir))
+
+	cmdPush([]string{"claude-x-1", "t", "b", "buttons"}) // a "needs you" alert carries the session's sequence ID
+	if seq != "tether-claude-x-1" {
+		t.Fatalf("sequence_id = %q", seq)
+	}
+	if _, err := os.Stat(filepath.Join(pushedDir(), "claude-x-1")); err != nil {
+		t.Fatal("not marked as pushed")
+	}
+	cmdPush([]string{"--delete", "claude-x-1"})
+	if method != "DELETE" || path != "/T/tether-claude-x-1" {
+		t.Fatalf("delete: %s %s", method, path)
+	}
+	if _, err := os.Stat(filepath.Join(pushedDir(), "claude-x-1")); err == nil {
+		t.Fatal("still marked as pushed")
+	}
+	cmdPush([]string{"", "tether is back online", "x"}) // other alerts aren't replaced or deleted
+	if seq != "" {
+		t.Fatalf("plain alert got sequence_id %q", seq)
+	}
+
+	if watched("claude-x-1") {
+		t.Fatal("watched before any page looked")
+	}
+	markWatching("claude-x-1", true)
+	if !watched("claude-x-1") {
+		t.Fatal("not watched after a focused fetch")
+	}
+	old := time.Now().Add(-watchFresh - time.Second)
+	os.Chtimes(filepath.Join(watchDir(), "claude-x-1"), old, old)
+	if watched("claude-x-1") {
+		t.Fatal("a stale fetch still counts as watching")
+	}
+	markWatching("claude-x-1", true)
+	markWatching("claude-x-1", false)
+	if watched("claude-x-1") {
+		t.Fatal("still watched after unwatch")
+	}
+}
+
 func pngBytes(t *testing.T, w, h int) []byte {
 	var b bytes.Buffer
 	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, w, h))); err != nil {

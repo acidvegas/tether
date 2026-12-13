@@ -134,6 +134,7 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	mux.HandleFunc("GET /api/voice", s.handleVoice)
 	mux.HandleFunc("GET /api/voice/info", s.handleVoiceInfo)
 	mux.HandleFunc("GET /api/say", s.handleSay)
+	mux.HandleFunc("POST /api/unwatch", s.handleUnwatch)
 	mux.HandleFunc("GET /api/image", s.handleImage)
 	mux.HandleFunc("POST /api/upload", s.handleUpload)
 	mux.HandleFunc("GET /api/upload", s.handleUploadImage)
@@ -571,6 +572,9 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("car") == "1" {
 		s.car.Store(l.Name, time.Now())
 	}
+	if r.URL.Query().Get("focus") == "1" { // you're looking at it: no phone alerts for it meanwhile
+		markWatching(l.Name, true)
+	}
 	path, ok := sessionTranscript(l.Name)
 	if !ok {
 		resp := map[string]any{"events": []ChatEvent{}, "offset": -1, "transcript": "", "state": l.State}
@@ -636,6 +640,21 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, resp)
+}
+
+// handleUnwatch is sent by a page that stopped looking at a session (hidden, or its window lost
+// focus), so its "needs you" alerts go out again at once.
+func (s *server) handleUnwatch(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if validName(req.Name) {
+		markWatching(req.Name, false)
+	}
+	writeJSON(w, map[string]bool{"ok": true})
 }
 
 func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {

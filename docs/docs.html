@@ -204,6 +204,7 @@ TETHER_URL=https://tether.example.com
 NTFY_REPLY_TOPIC=tether-reply   # optional: answer buttons
 NTFY_REPLY_TOKEN=tk_...         # write-only token for NTFY_REPLY_TOPIC</code></pre>
 		<p>With a reply topic, alerts get <b>Approve</b>, <b>Always</b> and <b>Deny</b> buttons, or the first options of a question. tether reads the reply topic over its own outbound connection, so nothing has to reach tether from the phone. Replies are signed and only act on the exact prompt that is still waiting. Give <code>NTFY_TOKEN</code> read access to the reply topic, and keep <code>NTFY_REPLY_TOKEN</code> write-only, since it travels inside every alert.</p>
+		<p>No alert is sent for a session you are looking at right now (tether on screen on a phone, or the focused window on a desktop). Once a prompt is answered, from tether, the alert buttons or the terminal, its alert is deleted from the topic and the phone; this needs ntfy server 2.16 or later. A newer alert for the same session replaces the older one.</p>
 		<p>Settings → Notifications → Phone alerts turns them off without touching the file.</p>
 
 		<h2 id="pin">PIN lock</h2>

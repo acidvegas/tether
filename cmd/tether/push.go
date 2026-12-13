@@ -96,9 +96,38 @@ func startPush(name, title, body string, buttons bool) {
 	}
 }
 
-// cmdPush posts one alert to ntfy; tapping it opens the session in the web UI.
+// pushedDir holds one file per session whose "needs you" alert is still on the phone.
+func pushedDir() string { return filepath.Join(stateDir(), "pushed") }
+
+// pushSeq is the ntfy sequence ID of a session's "needs you" alert. A newer alert for the session
+// replaces the old one on the phone, and deleting it by this ID takes it off once answered.
+func pushSeq(name string) string { return "tether-" + name }
+
+// startUnpush deletes a session's "needs you" alert from a detached child, when one was sent.
+func startUnpush(name string) {
+	if _, err := os.Stat(filepath.Join(pushedDir(), name)); err != nil || pushConfig() == nil {
+		return
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return
+	}
+	cmd := exec.Command(self, "push", "--delete", name)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if cmd.Start() == nil {
+		cmd.Process.Release()
+	}
+}
+
+// cmdPush posts one alert to ntfy; tapping it opens the session in the web UI. "--delete name"
+// deletes the session's alert instead (ntfy 2.16 or later; older servers ignore it).
 func cmdPush(args []string) {
 	cfg := pushConfig()
+	if cfg != nil && len(args) == 2 && args[0] == "--delete" && validName(args[1]) {
+		os.Remove(filepath.Join(pushedDir(), args[1]))
+		unpublish(cfg, pushSeq(args[1]))
+		return
+	}
 	if cfg == nil || len(args) < 3 || len(args) > 4 || (args[0] != "" && !validName(args[0])) { // no name: opens the home screen
 		return
 	}
@@ -115,6 +144,9 @@ func cmdPush(args []string) {
 		if acts := pushActions(cfg, args[0]); len(acts) > 0 {
 			msg["actions"] = acts
 		}
+		msg["sequence_id"] = pushSeq(args[0]) // a "needs you" alert: deleted once answered
+		os.MkdirAll(pushedDir(), 0o700)
+		os.WriteFile(filepath.Join(pushedDir(), args[0]), nil, 0o600)
 	}
 	publish(cfg, msg)
 }

@@ -142,6 +142,33 @@ func touchWebUse(name string) {
 	}
 }
 
+// watchDir holds one file per session open in a focused web UI page: tether on screen on a phone,
+// the focused window on a desktop. Its time is the page's last fetch, at least every 15s while it
+// stays focused; the page removes it when it loses focus.
+func watchDir() string { return filepath.Join(stateDir(), "watching") }
+
+// watchFresh is how long after its last fetch a focused page still counts as looking.
+const watchFresh = 20 * time.Second
+
+func markWatching(name string, on bool) {
+	p := filepath.Join(watchDir(), name)
+	if !on {
+		os.Remove(p)
+		return
+	}
+	os.MkdirAll(watchDir(), 0o700)
+	now := time.Now()
+	if os.Chtimes(p, now, now) != nil {
+		os.WriteFile(p, nil, 0o600)
+	}
+}
+
+// watched reports whether a focused page is looking at this session now, so a push would be noise.
+func watched(name string) bool {
+	info, err := os.Stat(filepath.Join(watchDir(), name))
+	return err == nil && time.Since(info.ModTime()) < watchFresh
+}
+
 // usedFromWeb reports whether the web UI used this session within pushWindow.
 func usedFromWeb(name string) bool {
 	info, err := os.Stat(filepath.Join(webUseDir(), name))
@@ -184,8 +211,11 @@ func cmdHook() {
 			}
 		}
 	}
-	if st == "waiting" && prev != "waiting" && usedFromWeb(name) && onMobile() {
+	if st == "waiting" && prev != "waiting" && usedFromWeb(name) && onMobile() && !watched(name) {
 		startPush(name, name+" needs you", waitingText(in.Tool, in.ToolInput, in.Message), true)
+	}
+	if prev == "waiting" && st != "waiting" { // answered, here or anywhere: its alert is old news
+		startUnpush(name)
 	}
 }
 

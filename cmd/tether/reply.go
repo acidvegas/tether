@@ -187,6 +187,22 @@ func publish(cfg map[string]string, msg map[string]any) {
 	}
 }
 
+// unpublish deletes a notification by its sequence ID, from the topic and from the phone.
+func unpublish(cfg map[string]string, seq string) {
+	req, err := http.NewRequest("DELETE", strings.TrimRight(cfg["NTFY_URL"], "/")+"/"+url.PathEscape(cfg["NTFY_TOPIC"])+"/"+url.PathEscape(seq), nil)
+	if err != nil {
+		return
+	}
+	req.Header.Set("User-Agent", pushUA)
+	if cfg["NTFY_TOKEN"] != "" {
+		req.Header.Set("Authorization", "Bearer "+cfg["NTFY_TOKEN"])
+	}
+	client := &http.Client{Timeout: 15 * time.Second}
+	if resp, err := client.Do(req); err == nil {
+		resp.Body.Close()
+	}
+}
+
 // watchReplies follows the reply topic for as long as the server runs, reconnecting after errors.
 func (s *server) watchReplies(ctx context.Context) {
 	since := "10m" // taps made while tether restarted; stale ones fail the checks anyway

@@ -182,6 +182,7 @@ function closeView() {
 	const v = view;
 	if (!v) return;
 	view = null;
+	unwatch(v.name);
 	carLeave();
 	letSleep();
 	clearTimeout(v.retryTimer);
