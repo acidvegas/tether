@@ -207,11 +207,12 @@ function wheelHold() {
 let wheelNoteTimer = 0;
 function wheelNote() {
 	clearTimeout(wheelNoteTimer);
-	const note = $('wheel-note');
+	const note = $('wheel-note'), panel = $('car-wheel-note');
 	note.hidden = !wheelOn() || !$('settings-dialog').open;
-	if (note.hidden) return;
+	panel.hidden = !wheelActive();
+	if (note.hidden && panel.hidden) return;
 	const silent = carAudio.loop && !carAudio.paused;
-	note.textContent = [
+	note.textContent = panel.textContent = [
 		`Audio mode: ${navigator.audioSession ? navigator.audioSession.type : 'not supported'}`,
 		`silent track: ${silent ? `playing (${Math.floor(carAudio.currentTime)}s)` : 'stopped'}`,
 		`now playing: ${navigator.mediaSession.playbackState}`,
@@ -320,6 +321,7 @@ function carPanel() {
 	if (!on && listening) listening.stop();
 	if (!on) growCompose(); // back from hidden: size it to its text
 	wheelHold();
+	wheelNote();
 }
 
 function micState(busy) {
