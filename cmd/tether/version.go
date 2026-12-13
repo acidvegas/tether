@@ -15,7 +15,7 @@ import (
 )
 
 // version is the release this build is, bumped with each release tag.
-const version = "v1.8.0"
+const version = "v1.9.0"
 
 const releasesURL = "https://api.github.com/repos/acidvegas/tether/releases?per_page=30"
 
