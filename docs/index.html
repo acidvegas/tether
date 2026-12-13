@@ -1,0 +1,148 @@
+<!-- tether - Developed by acidvegas in HTML (https://github.com/acidvegas) -->
+<!-- docs/index.html -->
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tether: Claude Code on your phone</title>
+<meta name="description" content="tether runs every Claude Code session in tmux and gives you a web UI to follow, answer and steer them from your phone or desktop. Single binary, self-hosted, private.">
+<meta name="theme-color" content="#121212">
+<meta property="og:title" content="tether: Claude Code on your phone">
+<meta property="og:description" content="Run Claude Code in tmux and follow, answer and steer every session from your phone or desktop.">
+<meta property="og:image" content="https://acid.vegas/tether/img/desktop.webp">
+<meta property="og:url" content="https://acid.vegas/tether/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="top">
+	<div class="top-in">
+		<a class="brand" href="./"><img src="img/favicon.svg" alt=""><span class="wordmark">tether</span></a>
+		<nav>
+			<a class="hide-sm" href="#features">Features</a>
+			<a href="docs.html">Docs</a>
+			<a href="https://github.com/acidvegas/tether/releases/latest">Download</a>
+			<a href="https://github.com/acidvegas/tether">GitHub</a>
+		</nav>
+	</div>
+</header>
+
+<main>
+	<div class="wrap hero">
+		<h1>Claude Code keeps working. <span>Now you can leave the desk.</span></h1>
+		<p class="lead">tether runs every Claude Code session in tmux and gives you a web UI to follow, answer and steer them from your phone or any browser. Pick the same session back up in a terminal whenever you're back.</p>
+		<div class="cta">
+			<a class="btn primary" href="docs.html#install">Get started</a>
+			<a class="btn" href="https://github.com/acidvegas/tether"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>View on GitHub</a>
+		</div>
+		<p class="note">Free and open source. Linux and macOS. One binary, no cloud.</p>
+	</div>
+
+	<div class="wrap">
+		<div class="stage">
+			<div class="window"><div class="bar"><i></i><i></i><i></i></div><img src="img/desktop.webp" width="1920" height="1200" alt="A tether chat on the desktop: Claude's reply with test output, and the tool calls folded above it"></div>
+			<div class="phone"><img src="img/approval.webp" width="786" height="1318" alt="A permission prompt on a phone, with Yes and No buttons"></div>
+		</div>
+	</div>
+
+	<section id="features">
+		<div class="wrap">
+			<div class="kicker">Features</div>
+			<h2>Everything Claude asks, wherever you are</h2>
+			<p class="sub">Claude Code stops for permission, asks questions and finishes turns while you're away. tether turns all of that into something you can handle with a tap.</p>
+			<div class="grid">
+				<div class="card"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><h3>Every session at a glance</h3><p>A live list of your sessions with what each one is doing, sorted by what needs you first, plus your plan usage.</p></div>
+				<div class="card"><svg viewBox="0 0 24 24"><path d="M5 12l4 4L19 6"/></svg><h3>Approve from your phone</h3><p>Permission prompts, plan approvals and Claude's questions become cards you answer with a tap. "What does this do?" explains a command first.</p></div>
+				<div class="card"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg><h3>A real chat view</h3><p>Built from the transcript: markdown, highlighted code, diffs, tool calls folded like Claude Code's own, images inline, history as far back as you scroll.</p></div>
+				<div class="card"><svg viewBox="0 0 24 24"><path d="M5 11l1.6-4.1A2 2 0 0 1 8.5 5.5h7a2 2 0 0 1 1.9 1.4L19 11"/><rect x="3" y="11" width="18" height="6" rx="2"/><path d="M6 17v2M18 17v2"/></svg><h3>Car mode</h3><p>Replies are read out loud as a short summary, prompts as "approve or deny?". Answer with a big mic button, hands on the wheel.</p></div>
+				<div class="card"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21a2 2 0 0 0 4 0"/></svg><h3>Alerts that answer</h3><p>Optional ntfy pushes when a session needs you, with Approve, Always and Deny buttons right on the notification.</p></div>
+				<div class="card"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg><h3>The full terminal too</h3><p>Open the live tmux session in the browser when you need it, with a key bar and swipe scrolling on phones.</p></div>
+				<div class="card"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><h3>Search and resume</h3><p>Search 30 days of conversations, resume recent sessions, or start a new one in any project folder.</p></div>
+				<div class="card"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><h3>Private by default</h3><p>A single self-hosted binary on a mode-600 socket behind your own HTTPS proxy. No accounts, no CDN, no telemetry. Optional PIN lock.</p></div>
+			</div>
+		</div>
+	</section>
+
+	<section>
+		<div class="wrap">
+			<div class="kicker">On your phone</div>
+			<h2>Built for the small screen first</h2>
+			<p class="sub">Install it to your home screen on iPhone or Android. The screen stays on while a session is open, and swiping across a chat moves to the next session.</p>
+			<div class="phones">
+				<figure><div class="phone"><img src="img/home.webp" width="786" height="1318" alt="The session list" loading="lazy"></div><figcaption><b>Session list</b>What needs you is on top</figcaption></figure>
+				<figure><div class="phone"><img src="img/question.webp" width="786" height="1318" alt="A question card with tabs" loading="lazy"></div><figcaption><b>Questions</b>Tabs, multi-select and your own answer</figcaption></figure>
+				<figure><div class="phone"><img src="img/chat.webp" width="786" height="1318" alt="A markdown reply with a code block" loading="lazy"></div><figcaption><b>Replies</b>Markdown and highlighted code</figcaption></figure>
+				<figure><div class="phone"><img src="img/settings.webp" width="786" height="1318" alt="The settings panel" loading="lazy"></div><figcaption><b>Settings</b>Themes, voices and alerts</figcaption></figure>
+			</div>
+		</div>
+	</section>
+
+	<section>
+		<div class="wrap split">
+			<div>
+				<div class="kicker">Car mode</div>
+				<h2>Keep your eyes on the road</h2>
+				<p class="sub">Turn on car mode for a session and tether talks you through it.</p>
+				<ul>
+					<li><b>Spoken summaries.</b> When a turn ends, Claude Haiku retells the reply in a line or two, without code or hashes, numbers said as words.</li>
+					<li><b>Prompts read out.</b> "Claude wants to run a git command. Approve or deny?" Say "yes", "always", "deny" or "option two".</li>
+					<li><b>Your voice.</b> The phone's voices, or any OpenAI-compatible or ElevenLabs voice on your own server. Give it a speaking style in plain words.</li>
+					<li><b>From a background tab.</b> It keeps listening for the end of a turn while you're in another tab.</li>
+				</ul>
+			</div>
+			<div class="phone"><img src="img/car.webp" width="786" height="1318" alt="Car mode" loading="lazy"></div>
+		</div>
+	</section>
+
+	<section>
+		<div class="wrap">
+			<div class="kicker">Themes</div>
+			<h2>14 dark themes</h2>
+			<p class="sub">tether, GitHub Dark, Dracula, One Dark, Tokyo Night, Catppuccin, Nord, Gruvbox, Solarized, Monokai, Rosé Pine, Ayu, Kanagawa and OLED Black. Each recolours the chat, code and terminal.</p>
+			<div class="themes">
+				<figure><div class="window"><img src="img/desktop-tokyo.webp" width="1920" height="1200" alt="tether in Tokyo Night" loading="lazy"></div><figcaption>Tokyo Night</figcaption></figure>
+				<figure><div class="window"><img src="img/desktop-dracula.webp" width="1920" height="1200" alt="tether in Dracula" loading="lazy"></div><figcaption>Dracula</figcaption></figure>
+			</div>
+		</div>
+	</section>
+
+	<section>
+		<div class="wrap">
+			<div class="kicker">How it works</div>
+			<h2>Your terminal stays in charge</h2>
+			<p class="sub">Nothing about Claude Code changes. tether only starts it somewhere you can reach.</p>
+			<div class="steps">
+				<div class="card"><h3>claude runs in tmux</h3><p>A small zsh wrapper starts every interactive <code>claude</code> in its own tmux session. Close the terminal, Claude keeps going.</p></div>
+				<div class="card"><h3>Hooks report state</h3><p>Claude Code hooks tell tether when a session is working, waiting on you or done. Sessions started elsewhere are untouched.</p></div>
+				<div class="card"><h3>The web UI reads along</h3><p>Chat is read from the transcript, answers are typed into the session, and the terminal is a live tmux attach. Restarting tether never touches Claude.</p></div>
+			</div>
+		</div>
+	</section>
+
+	<section>
+		<div class="wrap install">
+			<div class="kicker">Get started</div>
+			<h2>Up in a few minutes</h2>
+			<p>Download the binary for your machine from the <a href="https://github.com/acidvegas/tether/releases/latest">latest release</a>, or build it:</p>
+<pre><code>go build -o tether ./cmd/tether
+install -m755 tether ~/.local/bin/tether</code></pre>
+			<p>Then add the zsh wrapper and hooks, start the web UI service and put it behind an HTTPS proxy such as Tailscale Serve. The <a href="docs.html#install">docs</a> walk through each step.</p>
+			<p><a class="btn primary" href="docs.html#install">Read the setup guide</a></p>
+		</div>
+	</section>
+</main>
+
+<footer>
+	<div class="wrap">
+		<span>tether by <a href="https://github.com/acidvegas">acidvegas</a> · ISC license</span>
+		<span class="right"><a href="https://github.com/acidvegas/tether">GitHub</a> · <a href="https://gitlab.com/acidvegas/tether">GitLab</a> · <a href="https://codeberg.org/acidvegas/tether">Codeberg</a></span>
+	</div>
+</footer>
+
+</body>
+</html>

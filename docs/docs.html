@@ -1,0 +1,245 @@
+<!-- tether - Developed by acidvegas in HTML (https://github.com/acidvegas) -->
+<!-- docs/docs.html -->
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docs · tether</title>
+<meta name="description" content="Install, set up and use tether: Claude Code sessions in tmux with a web UI for your phone and desktop.">
+<meta name="theme-color" content="#121212">
+<link rel="icon" href="img/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="top">
+	<div class="top-in">
+		<a class="brand" href="./"><img src="img/favicon.svg" alt=""><span class="wordmark">tether</span></a>
+		<nav>
+			<a class="hide-sm" href="./#features">Features</a>
+			<a class="on" href="docs.html">Docs</a>
+			<a href="https://github.com/acidvegas/tether/releases/latest">Download</a>
+			<a href="https://github.com/acidvegas/tether">GitHub</a>
+		</nav>
+	</div>
+</header>
+
+<div class="wrap docs">
+	<aside class="side">
+		<p>Getting started</p>
+		<a href="#install">Install</a>
+		<a href="#wrapper">zsh wrapper</a>
+		<a href="#hooks">Hooks</a>
+		<a href="#service">Web UI service</a>
+		<a href="#commands">Commands</a>
+		<p>Using it</p>
+		<a href="#sessions">Sessions</a>
+		<a href="#chat">Chat</a>
+		<a href="#prompts">Prompts and questions</a>
+		<a href="#terminal">Terminal</a>
+		<a href="#notifications">Notifications</a>
+		<a href="#settings">Settings</a>
+		<p>Optional</p>
+		<a href="#car">Car mode</a>
+		<a href="#voice">Server voice</a>
+		<a href="#stt">Server transcription</a>
+		<a href="#ntfy">Phone alerts</a>
+		<a href="#pin">PIN lock</a>
+		<p>Reference</p>
+		<a href="#how">How it works</a>
+		<a href="#security">Security</a>
+		<a href="#files">Files</a>
+		<a href="#tests">Tests</a>
+	</aside>
+
+	<article class="content">
+		<h1>Documentation</h1>
+		<p>tether starts every interactive Claude Code session in its own tmux session and serves a web UI that lists them. You need Linux or macOS, zsh, tmux 3.4 or newer and Claude Code.</p>
+
+		<h2 id="install">Install</h2>
+		<p>Download the binary for your system from the <a href="https://github.com/acidvegas/tether/releases/latest">latest release</a> and check it against <code>SHA256SUMS</code>, or build it with Go 1.27:</p>
+<pre><code>go build -o tether ./cmd/tether
+install -m755 tether ~/.local/bin/tether</code></pre>
+		<p>The binary embeds the web UI, fonts and libraries. Nothing loads from a CDN.</p>
+
+		<h2 id="wrapper">zsh wrapper</h2>
+		<p>Add this to your <code>.zshrc</code> so an interactive <code>claude</code> runs inside tether:</p>
+<pre><code>function claude {
+	local a sub
+	for a in "$@"; do
+		[[ $a == (-p|--print|-v|--version|-h|--help) ]] &amp;&amp; { command claude "$@"; return; }
+		[[ -z $sub &amp;&amp; $a != -* ]] &amp;&amp; sub=$a
+	done
+	if [[ -n $TETHER_SESSION || $TETHER == 0 || ! -t 0 || ! -t 1 ]] || (( ! $+commands[tether] )) \
+		|| [[ $sub == (agents|attach|auth|auto-mode|doctor|gateway|import|install|kill|logs|mcp|plugin|plugins|purge|respawn|rm|setup-token|stop|ultrareview|update|upgrade) ]]; then
+		command claude "$@"
+		return
+	fi
+	tether run -- "$@"
+}</code></pre>
+		<p>Print mode, <code>--version</code>, <code>--help</code>, subcommands, pipes and anything already inside a tether session run <code>claude</code> directly. <code>TETHER=0 claude ...</code> skips the wrapper. <code>claude --resume</code> and <code>claude -c</code> work as usual, and resuming a conversation that is already live attaches to it instead of starting a second copy.</p>
+		<p>Detach in a terminal with <code>Ctrl-b d</code>; Claude keeps running. Claude Code uses <code>Ctrl-b</code> too, so press it twice to send it through.</p>
+
+		<h2 id="hooks">Hooks</h2>
+		<p>Add this entry to the <code>SessionStart</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>, <code>Notification</code> and <code>Stop</code> hook lists in <code>~/.claude/settings.json</code>:</p>
+<pre><code>{ "hooks": [{ "type": "command", "command": "/home/you/.local/bin/tether hook", "timeout": 5 }] }</code></pre>
+		<p>The hook exits at once outside tether sessions, so it costs nothing elsewhere.</p>
+		<h3>Usage bars (optional)</h3>
+		<p>Claude Code only gives plan and context usage to the status line, so pass it on from your status line script:</p>
+<pre><code>input=$(cat)
+command -v tether &gt;/dev/null &amp;&amp; tether limits &lt;&lt;&lt;"$input"</code></pre>
+		<p>If you have no status line, use <code>"statusLine": {"type": "command", "command": "tether limits"}</code>. It prints nothing.</p>
+
+		<h2 id="service">Web UI service</h2>
+		<p>On Linux, as a systemd user service:</p>
+<pre><code>cp contrib/tether.service ~/.config/systemd/user/
+systemctl --user enable --now tether</code></pre>
+		<p>On macOS, as a launchd agent (logs go to <code>~/Library/Logs/tether.log</code>):</p>
+<pre><code>sed "s|@HOME@|$HOME|g" contrib/tether.plist &gt; ~/Library/LaunchAgents/tether.plist
+launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
+		<p>The service listens on <code>~/.local/state/tether/tether.sock</code>, a mode-600 Unix socket, so only you and root can reach it. Put an HTTPS reverse proxy that can reach a Unix socket in front of it. <a href="https://tailscale.com/kb/1312/serve">Tailscale Serve</a> is recommended, since it keeps tether off the public internet.</p>
+		<div class="tip warn">Anyone who can reach tether can type into Claude. Keep it behind a private proxy, and set a <a href="#pin">PIN</a> if others can reach that proxy.</div>
+		<p>Restarting the service never touches running sessions. Add <code>-skip-permissions</code> to the command to start sessions from the web UI with <code>--dangerously-skip-permissions</code>.</p>
+
+		<h2 id="commands">Commands</h2>
+		<table>
+			<tr><th>Command</th><th>Description</th></tr>
+			<tr><td><code>tether run [--] [args]</code></td><td>start <code>claude [args]</code> in a new session and attach</td></tr>
+			<tr><td><code>tether ls</code></td><td>list live sessions with state, viewers, age and folder</td></tr>
+			<tr><td><code>tether attach &lt;name&gt;</code></td><td>attach to a live session from a terminal</td></tr>
+			<tr><td><code>tether kill &lt;name&gt;</code></td><td>end a session</td></tr>
+			<tr><td><code>tether serve</code></td><td>serve the web UI. <code>-listen</code> sets the address (default <code>127.0.0.1:3000</code>, or <code>unix:/path</code>), <code>-root</code> the folder new sessions may start in (default <code>~/dev</code>)</td></tr>
+			<tr><td><code>tether pin</code></td><td>set the PIN; <code>--clear</code> removes it, <code>--signout</code> signs every device out</td></tr>
+			<tr><td><code>tether hook</code></td><td>record session state, called by the hooks</td></tr>
+			<tr><td><code>tether limits</code></td><td>record usage from the status line</td></tr>
+			<tr><td><code>tether push</code></td><td>send one phone alert, started by the hook</td></tr>
+		</table>
+
+		<h2 id="sessions">Sessions</h2>
+		<p>The home screen lists every live session, sorted by what needs you: waiting on an answer, then unread replies, then working, then idle. A bubble counts Claude's replies since you last opened the session on that device. Two bars at the top show your plan's 5-hour and weekly usage.</p>
+		<ul>
+			<li><b>New session:</b> the + button picks a folder under the root. Typing searches every git repo under it.</li>
+			<li><b>Recent:</b> conversations from the last 7 days that aren't live. Tap one to resume it.</li>
+			<li><b>Search:</b> press Enter in the search box to search the last 30 days of what you and Claude wrote.</li>
+			<li><b>Switching:</b> the arrow keys, or a swipe across the chat on a phone, step through live sessions.</li>
+			<li><b>Repo logos:</b> a repo with <code>.git/logo.*</code>, <code>logo.*</code>, <code>.screens/logo.*</code> or <code>docs/logo.*</code> (png, svg, jpg or webp) shows it instead of a letter avatar.</li>
+		</ul>
+
+		<h2 id="chat">Chat</h2>
+		<p>The chat view is read from the session's transcript, so opening it never resizes the session in your terminal.</p>
+		<ul>
+			<li>Replies render as markdown with highlighted code. Scroll up for older history.</li>
+			<li>Thinking and tool calls fold under one line like Claude Code's own, such as "Thought for 20s, ran 2 shell commands". File edits show as diff cards.</li>
+			<li>Messages sent while Claude works show as <b>Queued</b>. Hold the send button to send now instead of after the turn.</li>
+			<li>Attach photos or files from the ⋮ menu (or the paperclip on desktop). They're kept for 7 days.</li>
+			<li>If tether can't be reached, messages wait and go out in order once it's back, never twice.</li>
+			<li>On desktop a bar shows how full the context window is, with a mark where Claude auto-compacts.</li>
+		</ul>
+
+		<h2 id="prompts">Prompts and questions</h2>
+		<p>Permission prompts, plan approvals, the folder trust screen and Claude's questions become cards with buttons. Questions get tabs, multi-select and a box for your own answer. tether types the keys into Claude and checks that the prompt closed.</p>
+		<p><b>What does this do?</b> on a permission card asks Claude Haiku to explain the call in a sentence or two. It runs as a one-off <code>claude -p --model haiku</code> with no tools, using a little of your plan.</p>
+		<div class="tip">Text left in Claude's message box blocks a menu. tether stashes it first (Ctrl+S, and Claude Code gives it back after your next message), or clears it if a draft is already stashed.</div>
+
+		<h2 id="terminal">Terminal</h2>
+		<p><b>Open terminal</b> in the ⋮ menu shows the live tmux session. On phones there's a key bar (Esc, Tab, Shift-Tab, Ctrl, arrows, ^C, Enter, 1-4), a compose box so dictation works, and swipe scrolling. The terminal size follows whichever device you used last.</p>
+
+		<h2 id="notifications">Notifications</h2>
+		<p>While tether is open, a chime plays when a session starts waiting on you, finishes or ends. With several tabs open only one of them sounds. On desktop you can also turn on system notifications in Settings. Phones suspend background tabs, so for alerts with the app closed use <a href="#ntfy">phone alerts</a>.</p>
+
+		<h2 id="settings">Settings</h2>
+		<p>The gear at the top right holds the theme (14 dark themes, per device), car mode voice and speed, and notifications. tether checks GitHub for new releases every 6 hours and shows an alert icon with the release notes when one is out. Install it to your home screen on iOS or Android; the screen stays on while a session is open.</p>
+
+		<h2 id="car">Car mode</h2>
+		<p>Turn it on from the chat menu, per session and per device.</p>
+		<ul>
+			<li>When a turn ends, Claude Haiku retells the reply in a line or two, without code, and it's read out loud.</li>
+			<li>Permission prompts are read as "Claude wants to run a git command. Approve or deny?", and questions with their options.</li>
+			<li>The compose bar becomes a big mic button. Say "yes", "always", "deny", "option two" or an option's name to answer a prompt.</li>
+			<li>It keeps listening for the end of a turn while tether is in a background tab. Safari only speaks while tether is on screen.</li>
+		</ul>
+		<p>For a speaking style, write it in plain words in <code>~/.config/tether/voice-style.md</code>, like "talk like a laid-back friend". Edits apply at once.</p>
+
+		<h2 id="voice">Server voice</h2>
+		<p>Car mode can use a voice from your server instead of the phone's: any OpenAI-compatible speech endpoint (OpenAI, <a href="https://github.com/remsky/Kokoro-FastAPI">Kokoro-FastAPI</a>, <a href="https://localai.io">LocalAI</a>) or <a href="https://elevenlabs.io">ElevenLabs</a>. Put this in <code>~/.config/tether/tts.env</code> (mode 600):</p>
+<pre><code>TTS_PROVIDER=openai                 # openai (default) or elevenlabs
+TTS_URL=http://127.0.0.1:8880/v1    # default: https://api.openai.com/v1
+TTS_KEY=sk-...                      # optional for a local server
+TTS_MODEL=kokoro                    # default: tts-1, or eleven_flash_v2_5
+TTS_VOICE=af_heart                  # voice name, or ElevenLabs voice ID
+TTS_NAME=Heart                      # optional name shown in Settings</code></pre>
+		<p>It shows in Settings as "<i>name</i> (server)". The key stays on the server, clips are cached, and with <code>ffmpeg</code> installed quiet voices are raised to a steady level. Changes apply without a restart.</p>
+
+		<h2 id="stt">Server transcription</h2>
+		<p>If the browser's speech recognition stops working (it sometimes does on iPhone after audio plays), the mic can fall back to an OpenAI-compatible transcription server. Put this in <code>~/.config/tether/stt.env</code> (mode 600):</p>
+<pre><code>STT_URL=http://127.0.0.1:8000/v1    # default: https://api.openai.com/v1
+STT_KEY=sk-...                      # optional for a local server
+STT_MODEL=whisper-1                 # default: whisper-1</code></pre>
+
+		<h2 id="ntfy">Phone alerts</h2>
+		<p>tether can send an <a href="https://ntfy.sh">ntfy</a> push when a session you've been using from your phone starts waiting on you. Put this in <code>~/.config/tether/ntfy.env</code> (mode 600):</p>
+<pre><code>NTFY_URL=https://ntfy.example.com
+NTFY_TOPIC=tether
+NTFY_TOKEN=tk_...
+TETHER_URL=https://tether.example.com
+NTFY_REPLY_TOPIC=tether-reply   # optional: answer buttons
+NTFY_REPLY_TOKEN=tk_...         # write-only token for NTFY_REPLY_TOPIC</code></pre>
+		<p>With a reply topic, alerts get <b>Approve</b>, <b>Always</b> and <b>Deny</b> buttons, or the first options of a question. tether reads the reply topic over its own outbound connection, so nothing has to reach tether from the phone. Replies are signed and only act on the exact prompt that is still waiting. Give <code>NTFY_TOKEN</code> read access to the reply topic, and keep <code>NTFY_REPLY_TOKEN</code> write-only, since it travels inside every alert.</p>
+		<p>Settings → Notifications → Phone alerts turns them off without touching the file.</p>
+
+		<h2 id="pin">PIN lock</h2>
+		<p>Run <code>tether pin</code> to set a 4-12 digit PIN. Each device enters it once and stays signed in for 30 days of use. Five wrong PINs lock sign-in for 15 minutes. <code>tether pin --clear</code> turns it off and <code>tether pin --signout</code> signs every device out. Only a salted hash is stored; if that file can't be read, sign-in is refused rather than the lock turning off.</p>
+
+		<h2 id="how">How it works</h2>
+		<ul>
+			<li><code>tether run</code> starts <code>claude</code> as the only process of a tmux session named <code>claude-&lt;dir&gt;-&lt;n&gt;</code> on its own tmux server (<code>tmux -L tether</code>). When Claude exits, the session ends with it.</li>
+			<li>The hooks record each session's state (working, waiting, idle) in <code>~/.local/state/tether/sessions/</code>.</li>
+			<li><code>tether serve</code> reads the chat from the transcript and pushes changes over a WebSocket. The terminal is a <code>tmux attach</code> relayed to <a href="https://xtermjs.org/">xterm.js</a>.</li>
+			<li>Restarting or upgrading tether doesn't affect running sessions. Open tabs reconnect on their own.</li>
+		</ul>
+
+		<h2 id="security">Security</h2>
+		<ul>
+			<li>The web UI listens on a mode-600 Unix socket. On a TCP port, unknown <code>Host</code> headers are refused to block DNS rebinding.</li>
+			<li>API calls, POSTs and WebSockets must come from the same origin, so another page in your browser can't drive a session.</li>
+			<li>Strict Content Security Policy and no third-party assets. Session names are validated and tmux runs without a shell.</li>
+			<li>New sessions get a clean environment, without the parent's tmux, Claude Code or <code>GPG_TTY</code> variables.</li>
+		</ul>
+
+		<h2 id="files">Files</h2>
+		<table>
+			<tr><th>Path</th><th>Purpose</th></tr>
+			<tr><td><code>~/.local/state/tether/tether.sock</code></td><td>the web UI's socket</td></tr>
+			<tr><td><code>~/.local/state/tether/sessions/</code></td><td>session state from the hooks</td></tr>
+			<tr><td><code>~/.local/state/tether/uploads/</code></td><td>attached files, removed after 7 days or with the session</td></tr>
+			<tr><td><code>~/.local/state/tether/voice/</code></td><td>server voice clips, the 1,000 most recent</td></tr>
+			<tr><td><code>~/.local/state/tether/limits.json</code></td><td>plan usage from <code>tether limits</code></td></tr>
+			<tr><td><code>~/.config/tether/pin</code></td><td>the PIN's salted hash</td></tr>
+			<tr><td><code>~/.config/tether/ntfy.env</code></td><td>phone alerts</td></tr>
+			<tr><td><code>~/.config/tether/tts.env</code></td><td>server voice</td></tr>
+			<tr><td><code>~/.config/tether/stt.env</code></td><td>server transcription</td></tr>
+			<tr><td><code>~/.config/tether/voice-style.md</code></td><td>car mode speaking style</td></tr>
+			<tr><td><code>~/.claude/projects/*/*.jsonl</code></td><td>Claude Code transcripts, read for the chat and recent list</td></tr>
+		</table>
+
+		<h2 id="tests">Tests</h2>
+<pre><code>go test ./...</code></pre>
+		<p>Unit and integration tests, including a real tmux server on a private socket. <code>tests/e2e.py</code> drives the web UI in WebKit with an iPhone profile against real Claude; see the file for setup.</p>
+
+		<h2 id="credits">Credits</h2>
+		<p><a href="https://github.com/xtermjs/xterm.js">xterm.js</a>, <a href="https://github.com/markedjs/marked">marked</a>, <a href="https://github.com/cure53/DOMPurify">DOMPurify</a>, <a href="https://github.com/highlightjs/highlight.js">highlight.js</a>, <a href="https://github.com/JetBrains/JetBrainsMono">JetBrains Mono</a> and <a href="https://github.com/googlefonts/unbounded">Unbounded</a>.</p>
+	</article>
+</div>
+
+<footer>
+	<div class="wrap">
+		<span>tether by <a href="https://github.com/acidvegas">acidvegas</a> · ISC license</span>
+		<span class="right"><a href="https://github.com/acidvegas/tether">GitHub</a> · <a href="https://gitlab.com/acidvegas/tether">GitLab</a> · <a href="https://codeberg.org/acidvegas/tether">Codeberg</a></span>
+	</div>
+</footer>
+
+</body>
+</html>
