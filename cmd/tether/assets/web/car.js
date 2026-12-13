@@ -202,6 +202,24 @@ function wheelHold() {
 	carScreen(s ? s.title || s.project || view.name : view.name);
 }
 
+// What the steering wheel controls see right now, shown under their switch in Settings while it's
+// open, since a phone's audio state can't be seen from anywhere else.
+let wheelNoteTimer = 0;
+function wheelNote() {
+	clearTimeout(wheelNoteTimer);
+	const note = $('wheel-note');
+	note.hidden = !wheelOn() || !$('settings-dialog').open;
+	if (note.hidden) return;
+	const silent = carAudio.loop && !carAudio.paused;
+	note.textContent = [
+		`Audio mode: ${navigator.audioSession ? navigator.audioSession.type : 'not supported'}`,
+		`silent track: ${silent ? `playing (${Math.floor(carAudio.currentTime)}s)` : 'stopped'}`,
+		`now playing: ${navigator.mediaSession.playbackState}`,
+		wheelActive() ? 'car mode on' : 'open a session in car mode',
+	].join(' · ');
+	wheelNoteTimer = setTimeout(wheelNote, 1000);
+}
+
 // The car's screen: line as the track title, the project and state as the artist.
 function carScreen(line) {
 	if (!wheelActive() || !line) return;
@@ -258,6 +276,7 @@ function renderVoices(tries = 0) {
 	$('narrate-on').checked = narrateOn();
 	$('wheel-on').checked = localStorage.getItem('tether.car.wheel') === '1';
 	$('wheel-row').hidden = !('mediaSession' in navigator);
+	wheelNote();
 	$('voice-rate').value = voiceRate();
 	$('voice-rate-val').textContent = `${voiceRate().toFixed(2)}×`;
 	const name = useServerVoice() ? serverVoice : (cur && voices.find((x) => x.voiceURI === cur)?.name) || 'Default';
@@ -270,6 +289,7 @@ wheelButtons();
 $('wheel-on').onchange = (e) => {
 	e.target.checked ? localStorage.setItem('tether.car.wheel', '1') : localStorage.removeItem('tether.car.wheel');
 	wheelHold(); // this change event is a tap, so the silent loop may start now
+	wheelNote();
 };
 $('narrate-on').onchange = (e) => (e.target.checked ? localStorage.setItem('tether.car.narrate', '1') : localStorage.removeItem('tether.car.narrate'));
 $('voice-test').onclick = () => { stopSpeaking(); unlockSpeech(); speak('Claude finished. I fixed the bug and the tests pass. The diff is on the screen if you want a look.'); };
