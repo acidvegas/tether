@@ -850,6 +850,10 @@ func TestParseTrust(t *testing.T) {
 	if k := strings.Join(p.Options[0].keys, " "); k != "Enter" {
 		t.Errorf("exit keys = %q", k)
 	}
+	lower := append(append([]string{}, pane[:len(pane)-1]...), " enter to confirm · esc to cancel") // newer Claude Code
+	if _, ok := parseTrust(lower); !ok {
+		t.Error("lowercase key hint not read as the trust screen")
+	}
 	if _, ok := parseTrust([]string{"❯ ", "  ⏵⏵ bypass permissions on"}); ok {
 		t.Error("input box read as the trust screen")
 	}

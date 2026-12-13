@@ -956,7 +956,7 @@ func parseTrust(lines []string) (Prompt, bool) {
 			tail = append([]string{t}, tail...)
 		}
 	}
-	if len(tail) < 3 || !strings.HasPrefix(tail[2], "Enter to confirm") || !slices.ContainsFunc(lines, func(l string) bool { return strings.TrimSpace(l) == "Accessing workspace:" }) {
+	if len(tail) < 3 || !strings.HasPrefix(strings.ToLower(tail[2]), "enter to confirm") || !slices.ContainsFunc(lines, func(l string) bool { return strings.TrimSpace(l) == "Accessing workspace:" }) {
 		return Prompt{}, false
 	}
 	var opts []string
