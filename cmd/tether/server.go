@@ -205,8 +205,14 @@ func (s *server) guard(next http.Handler) http.Handler {
 				return
 			}
 		}
+		// GETs that cost money (a voice server, a Haiku call) only for tether's own pages, so another
+		// site, even a sibling on the same domain, can't run them up with an <audio> or <img> pointed here
+		if sfs := r.Header.Get("Sec-Fetch-Site"); (r.URL.Path == "/api/voice" || r.URL.Path == "/api/speech") && sfs != "" && sfs != "same-origin" && sfs != "none" {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ws://"+r.Host+" wss://"+r.Host+"; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data:; font-src 'self'; connect-src 'self' ws://"+r.Host+" wss://"+r.Host+"; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")

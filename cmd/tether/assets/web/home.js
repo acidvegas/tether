@@ -261,7 +261,7 @@ async function browse(rel) {
 	}
 }
 
-// Every word must be in the path, or its letters in order in the folder name ("tht" finds tether);
+// Every word must be in the path, or its letters in order in the folder name ("ttr" finds tether);
 // name matches rank first, then shorter paths.
 function searchRepos(q) {
 	const words = q.toLowerCase().split(/\s+/).filter(Boolean);
