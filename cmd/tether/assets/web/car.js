@@ -69,7 +69,7 @@ function sayParts(parts) {
 	if (!speaking && !listening) speakNext();
 }
 
-const DONE_CUES = ['Done.', 'All done.', 'Finished.'];
+const DONE_CUES = ["Alright, that's done.", "Okay, Claude's finished.", "That one's finished."]; // a voice rushes a one-word line
 
 async function speakNext() {
 	const item = speechQueue.shift();
@@ -126,12 +126,12 @@ $('voice-pick').onchange = (e) => { e.target.value ? localStorage.setItem('tethe
 $('voice-rate').oninput = (e) => { localStorage.setItem('tether.voice.rate', e.target.value); renderVoices(8); };
 $('voice-test').onclick = () => { stopSpeaking(); unlockSpeech(); speak('Claude finished. I fixed the bug and the tests pass. The diff is on the screen if you want a look.'); };
 
-const CAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 16V12l2-5h10l2 5v4M3 16h18v2H3zM7.5 16v2.5M16.5 16v2.5M5 12h14"/></svg>';
+const CAR_SVG = (slash) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11l1.6-4.1A2 2 0 0 1 8.5 5.5h7a2 2 0 0 1 1.9 1.4L19 11M6 17v2M18 17v2"/><rect x="3" y="11" width="18" height="6" rx="2"/><circle cx="7" cy="14" r="1"/><circle cx="17" cy="14" r="1"/>${slash ? '<path d="M3 3l18 18"/>' : ''}</svg>`;
 
 function carMenu() {
 	const on = view && carOn(view.name);
 	const label = on ? 'Turn off car mode' : 'Car mode';
-	$('car-item').innerHTML = CAR + `<span class="label">${label}</span>`;
+	$('car-item').innerHTML = CAR_SVG(!on) + `<span class="label">${label}</span>`; // slashed while off
 	$('car-item').title = label;
 }
 
@@ -148,6 +148,7 @@ let sendAfter = false; // Send was tapped while listening: send once the words a
 function carPanel() {
 	const on = !!view && carOn(view.name);
 	$('view').classList.toggle('car', on);
+	carMenu(); // the desktop toolbar shows it without opening the menu
 	if (!on && listening) listening.stop();
 }
 
@@ -343,7 +344,7 @@ $('car-item').onclick = () => {
 	} else {
 		localStorage.setItem(key, '1');
 		unlockSpeech();
-		speak('Car mode on.'); // speaking from a tap is what lets iPhones speak later without one
+		speak("Car mode is on. I'll read replies out loud."); // speaking from a tap is what lets iPhones speak later without one
 		if (useServerVoice()) warmVoice();
 		if (view.chat) view.chat.car = { state: view.chat.state, prompt: '' };
 	}
@@ -362,7 +363,7 @@ function commandKind(cmd) {
 }
 
 // Lines said often, made in the server voice ahead of time so the first time is as quick as a repeat.
-const COMMON_LINES = ['Car mode on.', ...DONE_CUES, ...[...new Set([...Object.values(CMD_WORDS), 'a git command', 'a go command', 'a docker command', 'a systemctl command', 'a make command', 'the command on the screen'])]
+const COMMON_LINES = ["Car mode is on. I'll read replies out loud.", ...DONE_CUES, ...[...new Set([...Object.values(CMD_WORDS), 'a git command', 'a go command', 'a docker command', 'a systemctl command', 'a make command', 'the command on the screen'])]
 	.map((k) => `Claude wants to run ${k}. Approve or deny?`)];
 async function warmVoice() {
 	for (const line of COMMON_LINES) {
