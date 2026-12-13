@@ -349,7 +349,7 @@ const CMD_WORDS = { rm: 'a delete command', rmdir: 'a delete command', mv: 'a mo
 function commandKind(cmd) {
 	const first = (cmd.replace(/^(\s*(cd\s+\S+|export\s+\S+)\s*(&&|;)\s*)+/, '').replace(/^(\w+=\S*\s+)+/, '').trim().split(/[\s;|&]/)[0] || '').split('/').pop();
 	if (Object.hasOwn(CMD_WORDS, first)) return CMD_WORDS[first];
-	if (/^[a-z][a-z0-9-]{1,11}$/.test(first)) return `${/^[aeio]/.test(first) ? 'an' : 'a'} ${first} command`;
+	if (/^[a-z][a-z0-9-]{1,15}$/.test(first)) return `${/^[aeio]/.test(first) ? 'an' : 'a'} ${first} command`;
 	return 'the command on the screen';
 }
 
