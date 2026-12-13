@@ -254,9 +254,7 @@ function wheelButtons() {
 	};
 	navigator.mediaSession.setActionHandler('play', act(quiet, 'play'));
 	navigator.mediaSession.setActionHandler('pause', act(quiet, 'pause'));
-	for (const a of ['seekforward', 'seekbackward', 'stop']) { // logged only, to see what a car really sends
-		try { navigator.mediaSession.setActionHandler(a, act(() => {}, a)); } catch { /* not offered here */ }
-	}
+	try { navigator.mediaSession.setActionHandler('stop', act(() => {}, 'stop')); } catch { /* not offered here */ } // logged only; seek handlers would swap the phone's next and previous for skip buttons
 }
 
 function stopSpeaking() {
