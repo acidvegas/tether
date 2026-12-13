@@ -217,6 +217,7 @@ function wheelNote() {
 		`silent track: ${silent ? `playing (${Math.floor(carAudio.currentTime)}s)` : 'stopped'}`,
 		`now playing: ${navigator.mediaSession.playbackState}`,
 		wheelActive() ? 'car mode on' : 'open a session in car mode',
+		listening ? `mic: ${browserSTT ? 'phone' : 'server'}${autoSend ? `, auto-send (${micNote})` : ''}` : 'mic off',
 	].join(' · ');
 	wheelNoteTimer = setTimeout(wheelNote, 1000);
 }
@@ -397,8 +398,10 @@ const QUIET_SEND = 2000; // this long after your last word
 const NO_WORDS = 10000; // and gives up, sending nothing, if you say nothing this long
 let autoSend = false;
 let quietTimer = 0;
+let micNote = ''; // what the quiet check sees, for the status line under the car buttons
 function quietSoon(words) {
 	if (!autoSend) return;
+	micNote = words ? `words at ${new Date().toLocaleTimeString([], { minute: '2-digit', second: '2-digit' })}` : 'waiting for words';
 	clearTimeout(quietTimer);
 	quietTimer = setTimeout(() => {
 		if (!listening) return;
@@ -498,6 +501,7 @@ async function listenServer() {
 // the first moment sets the room's noise, and talking is clearly louder than that.
 function quietByLevel(stream, rec) {
 	const ctx = new AudioContext();
+	ctx.resume().catch(() => {}); // started from a car button, not a tap, it may begin suspended
 	const an = ctx.createAnalyser();
 	ctx.createMediaStreamSource(stream).connect(an);
 	const buf = new Float32Array(an.fftSize);
@@ -508,6 +512,7 @@ function quietByLevel(stream, rec) {
 		an.getFloatTimeDomainData(buf);
 		const rms = Math.sqrt(buf.reduce((a, x) => a + x * x, 0) / buf.length);
 		const t = Date.now() - started;
+		micNote = `level ${rms.toFixed(3)} · room ${floor.toFixed(3)} · ${spoke ? `quiet ${((t - last) / 1000).toFixed(1)}s` : 'no talking yet'} · audio ${ctx.state}`;
 		if (t < 300) { floor = Math.max(floor, rms); return; }
 		if (rms > Math.max(floor * 3, 0.01)) { spoke = spoke || t; last = t; }
 		if ((spoke && t - last > QUIET_SEND) || (!spoke && t > NO_WORDS)) {
