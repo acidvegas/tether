@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -174,6 +175,22 @@ const (
 		"disclaimers, such as what wasn't tested or verified. Keep any question the reply asks the person. Output only the words to speak."
 )
 
+// speechStyle is how car mode's summaries should sound, from ~/.config/tether/voice-style.md, read
+// on every reply so edits apply at once. The rules above still hold: no code, short.
+func speechStyle() string {
+	path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "tether", "voice-style.md")
+	if os.Getenv("XDG_CONFIG_HOME") == "" {
+		home, _ := os.UserHomeDir()
+		path = filepath.Join(home, ".config", "tether", "voice-style.md")
+	}
+	data, err := os.ReadFile(path)
+	style := strings.TrimSpace(string(data))
+	if err != nil || style == "" {
+		return ""
+	}
+	return "\n\nSpeak in this style, while keeping every rule above:\n" + clip(style, 4000)
+}
+
 // lastReply is Claude's text since the last thing you sent, and the transcript offset it ends at.
 func lastReply(path string) (string, int64, error) {
 	events, end, err := readChat(path, -1)
@@ -216,7 +233,7 @@ func (s *server) handleSpeech(w http.ResponseWriter, r *http.Request) {
 	if len(text) > speechInputMax {
 		text = "…" + text[len(text)-speechInputMax:] // the end of a long reply is what it concludes
 	}
-	say, err := haiku(r.Context(), speechPrompt, text)
+	say, err := haiku(r.Context(), speechPrompt+speechStyle(), text)
 	if err != nil {
 		httpError(w, err, http.StatusBadGateway)
 		return
