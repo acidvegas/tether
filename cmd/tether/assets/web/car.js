@@ -254,13 +254,13 @@ function wheelButtons() {
 		if ($('car-mic').disabled) return; // still turning the last one into words
 		setCarText('');
 		autoSend = true;
-		listen();
+		listen(true);
 	}, 'next'));
 	navigator.mediaSession.setActionHandler('previoustrack', act(() => $('car-again').click(), 'previous'));
 	// Cars send play and pause by themselves whenever the phone switches between call audio (mic open)
 	// and music, so they only keep the silent track going; acting on them cancelled the mic just opened.
-	navigator.mediaSession.setActionHandler('play', act(wheelHold, 'play'));
-	navigator.mediaSession.setActionHandler('pause', act(wheelHold, 'pause'));
+	navigator.mediaSession.setActionHandler('play', act(() => (resetting ? endReset() : wheelHold()), 'play'));
+	navigator.mediaSession.setActionHandler('pause', act(() => (resetting ? endReset() : wheelHold()), 'pause'));
 }
 
 function stopSpeaking() {
@@ -431,16 +431,24 @@ function backToMusic() {
 	}
 	carAudio.pause();
 	clog('back to music: audio stopped');
-	setTimeout(() => {
-		resetting = false;
-		if (!wheelActive() || listening) return;
-		audioMode('playback');
-		wheelButtons();
-		if ('mediaSession' in navigator) navigator.mediaSession.metadata = null; // so carScreen sets it afresh
-		wheelHold();
-		clog('back to music: silent track again');
-		if (speechQueue.length && !speaking) speakNext(); // what waited for the switch
-	}, 1200);
+	clearTimeout(resetTimer);
+	resetTimer = setTimeout(endReset, 1200);
+}
+
+// The end of backToMusic: the silent track plays again as music. Also run at once when the car says
+// play meanwhile: an app that doesn't play when the car asks stops getting the car's buttons.
+let resetTimer = 0;
+function endReset() {
+	clearTimeout(resetTimer);
+	if (!resetting) return;
+	resetting = false;
+	if (!wheelActive() || listening) return;
+	audioMode('playback');
+	wheelButtons();
+	if ('mediaSession' in navigator) navigator.mediaSession.metadata = null; // so carScreen sets it afresh
+	wheelHold();
+	clog('back to music: silent track again');
+	if (speechQueue.length && !speaking) speakNext(); // what waited for the switch
 }
 
 // The phone pauses the silent track on its own (call audio for the mic, another app's sound): start it
@@ -469,14 +477,18 @@ function heard() {
 	if (speechQueue.length && !speaking && !resetting) speakNext();
 }
 
-function listen() {
-	clog('mic listen', browserSTT ? 'phone' : serverSTT ? 'server' : 'none', `autoSend=${autoSend}`);
+// fromWheel: started by the car's next track button. With a transcription server it records with the
+// phone's own mic: the phone's speech recognition always uses the car's mic, which puts the car in
+// call mode, and a car in call mode sends no more music buttons.
+function listen(fromWheel = false) {
+	clog('mic listen', fromWheel && serverSTT ? 'server, own mic' : browserSTT ? 'phone' : serverSTT ? 'server' : 'none', `autoSend=${autoSend}`);
 	stopSpeaking();
 	if (!browserSTT && !serverSTT) { autoSend = false; toast('This browser can\'t listen here. Tap the text and use the keyboard\'s mic.'); return; }
 	audioMode('play-and-record');
 	// started right away, inside the tap: iOS only lets a page listen from a tap, and a delay loses it.
 	// When the switch to call audio aborts the first try, listenBrowser starts again on its own.
-	if (browserSTT) listenBrowser();
+	if (fromWheel && serverSTT) listenServer(true);
+	else if (browserSTT) listenBrowser();
 	else if (serverSTT) listenServer();
 }
 
@@ -536,7 +548,21 @@ function listenBrowser(retried = false) {
 	quietSoon(false);
 }
 
-async function listenServer() {
+// The iPhone's own mic as a getUserMedia constraint, or any mic where there's no such choice. Mic
+// names only show once the mic is allowed, so it asks for any mic once first if needed.
+async function phoneMic() {
+	const inputs = async () => (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+	let ins = await inputs();
+	if (!ins.some((d) => d.label)) {
+		(await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach((t) => t.stop());
+		ins = await inputs();
+	}
+	const phone = ins.find((d) => /iphone|built-in/i.test(d.label));
+	clog('mic inputs', ins.map((d) => d.label).join(' | '), '->', phone?.label || 'default');
+	return phone ? { deviceId: { exact: phone.deviceId } } : true;
+}
+
+async function listenServer(ownMic = false) {
 	// listening while the mic permission is asked for, so a second tap or car mode going off stops it
 	let cancelled = false;
 	const v = view;
@@ -544,7 +570,7 @@ async function listenServer() {
 	listening = mine;
 	micState();
 	let stream;
-	try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch {
+	try { stream = await navigator.mediaDevices.getUserMedia({ audio: ownMic ? await phoneMic() : true }); } catch {
 		if (!cancelled) { toast('The microphone is blocked'); heard(); }
 		return;
 	}
