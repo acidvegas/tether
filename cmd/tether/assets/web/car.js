@@ -233,8 +233,7 @@ function carScreen(line) {
 	navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album: 'tether', artwork: [{ src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' }] });
 }
 
-// Next track: talk, and press it again to stop and send. Previous track: say again. Play or pause:
-// be quiet, and drop what was being said into the mic.
+// Next track: talk; it sends once you stop (see quietSoon). Previous track: say again.
 function wheelButtons() {
 	if (!('mediaSession' in navigator)) return;
 	const act = (fn, name) => () => {
@@ -248,12 +247,10 @@ function wheelButtons() {
 		listen();
 	}, 'next'));
 	navigator.mediaSession.setActionHandler('previoustrack', act(() => $('car-again').click(), 'previous'));
-	const quiet = () => {
-		if (listening) { sendAfter = false; listening.stop(); setCarText(''); }
-		stopSpeaking();
-	};
-	navigator.mediaSession.setActionHandler('play', act(quiet, 'play'));
-	navigator.mediaSession.setActionHandler('pause', act(quiet, 'pause'));
+	// Cars send play and pause by themselves whenever the phone switches between call audio (mic open)
+	// and music, so they only keep the silent track going; acting on them cancelled the mic just opened.
+	navigator.mediaSession.setActionHandler('play', act(wheelHold, 'play'));
+	navigator.mediaSession.setActionHandler('pause', act(wheelHold, 'pause'));
 	try { navigator.mediaSession.setActionHandler('stop', act(() => {}, 'stop')); } catch { /* not offered here */ } // logged only; seek handlers would swap the phone's next and previous for skip buttons
 }
 
