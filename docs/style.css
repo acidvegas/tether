@@ -110,9 +110,10 @@ h2 { margin: 8px 0 14px; font-size: clamp(28px, 4vw, 40px); line-height: 1.15; l
 .install p { color: var(--text-2); }
 
 footer { border-top: 1px solid var(--line); padding: 32px 0 48px; color: var(--text-3); font-size: 14px; }
-footer .wrap { display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: center; }
+footer .wrap { display: flex; justify-content: center; gap: 10px; align-items: center; }
 footer a { color: var(--text-2); }
-footer .right { margin-left: auto; }
+footer .gh { display: inline-flex; }
+footer .gh svg { width: 18px; height: 18px; fill: currentColor; }
 
 /* docs */
 .docs { max-width: var(--wide); margin: 0 auto; padding: 0 20px; display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 48px; }
