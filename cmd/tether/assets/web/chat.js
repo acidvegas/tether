@@ -236,6 +236,12 @@ const TOOL_VERBS = {
 // shell commands". Same here, split at each text: the thinking and tool calls before a reply fold
 // into one line above it, and the reply shows as a normal message. The group stays open while it
 // runs and folds at the next text, message or question, or when Claude stops working.
+// An MCP tool's name, mcp__server__tool, as "server · tool"; other names as they are.
+function toolLabel(name) {
+	const m = /^mcp__(.+?)__(.+)$/.exec(name || '');
+	return m ? `${m[1]} · ${m[2]}` : name;
+}
+
 function groupSummary(g) {
 	const parts = [];
 	if (g.think) parts.push(`thought for ${Math.max(1, Math.round(g.think))}s`);
@@ -939,7 +945,8 @@ function chatStatus(v, state, activity, prompt, login) {
 		if (tool?.card) card.append(editBody(tool.e)); // a file edit: the change itself
 		else if (tool?.code) {
 			if (tool.lang === 'bash' && DESTRUCTIVE_RE.test(tool.code)) card.append(el('div', 'ask-danger', 'destructive'));
-			card.append(codeBlock(tool.code, tool.lang, 'ask-body'));
+			else if (/^mcp__/.test(tool.item?.toolName || '')) card.append(el('div', 'ask-tool', toolLabel(tool.item.toolName))); // its input alone doesn't say what it runs
+			if (tool.code !== '{}' && tool.item?.toolName !== 'ExitPlanMode') card.append(codeBlock(tool.code, tool.lang, 'ask-body')); // a plan already shows above the card
 		} else if (prompt.body) card.append(el('pre', 'ask-body', prompt.body));
 		else if (tool) card.append((tool.item || tool.card).querySelector('.tool-head').cloneNode(true));
 		card.append(askText(prompt.question));
