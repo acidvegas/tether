@@ -257,8 +257,14 @@ function carScreen(line) {
 }
 
 // Next track: talk; it sends once you stop (see quietSoon). Previous track: say again.
+// iOS ignores handlers set before the audio became "now playing", and drops them whenever its audio
+// session restarts (the mic switches it to call audio and back), so they're set again on every
+// "playing". Seek handlers stay null: with them iOS shows ±10s buttons in place of next and previous.
 function wheelButtons() {
 	if (!('mediaSession' in navigator)) return;
+	for (const a of ['seekbackward', 'seekforward']) {
+		try { navigator.mediaSession.setActionHandler(a, null); } catch { /* not offered here */ }
+	}
 	const act = (fn, name) => () => {
 		lastButton = `${name} at ${new Date().toLocaleTimeString([], { minute: '2-digit', second: '2-digit' })}`;
 		clog('button', name, `active=${wheelActive()}`, `listening=${!!listening}`, `speaking=${speaking}`);
@@ -314,6 +320,7 @@ if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => { if ($
 $('voice-pick').onchange = (e) => { e.target.value ? localStorage.setItem('tether.voice', e.target.value) : localStorage.removeItem('tether.voice'); renderVoices(8); };
 $('voice-rate').oninput = (e) => { localStorage.setItem('tether.voice.rate', e.target.value); renderVoices(8); };
 wheelButtons();
+carAudio.addEventListener('playing', () => { if (wheelOn()) { wheelButtons(); clog('handlers set again'); } });
 $('wheel-on').onchange = (e) => {
 	e.target.checked ? localStorage.setItem('tether.car.wheel', '1') : localStorage.removeItem('tether.car.wheel');
 	wheelHold(); // this change event is a tap, so the silent loop may start now
