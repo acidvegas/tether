@@ -451,13 +451,13 @@ function listen() {
 	else { autoSend = false; toast('This browser can\'t listen here. Tap the text and use the keyboard\'s mic.'); }
 }
 
-function listenBrowser() {
+function listenBrowser(retried = false) {
 	const rec = new Recognition();
 	rec.continuous = true;
 	rec.interimResults = true;
 	rec.lang = navigator.language || 'en-US';
 	const before = $('car-text').value.trim(), started = Date.now();
-	let got = false, failed = '';
+	let got = false, failed = '', aborted = false, stopped = false;
 	rec.onresult = (e) => {
 		got = true;
 		setCarText(joinWords(before, [...e.results].map((r) => r[0].transcript).join('').trim()));
@@ -465,7 +465,8 @@ function listenBrowser() {
 	};
 	rec.onerror = (e) => {
 		clog('rec error', e.error);
-		if (e.error !== 'no-speech' && e.error !== 'aborted') failed = e.error;
+		if (e.error === 'aborted') aborted = true;
+		else if (e.error !== 'no-speech') failed = e.error;
 		setTimeout(finish, 800); // iOS doesn't always follow an error with "end", which left the mic stuck open
 	};
 	let ended = false;
@@ -473,6 +474,9 @@ function listenBrowser() {
 		if (ended) return;
 		ended = true;
 		clog('rec end', `got=${got}`, `failed=${failed}`, document.visibilityState);
+		// the first recognition after the switch to call audio is often aborted by iOS before it hears
+		// anything (the first mic of a visit picked up nothing): start again, once, as if nothing happened
+		if (aborted && !got && !stopped && !retried && listening) { clog('rec retry'); listenBrowser(true); return; }
 		// iOS sometimes listens and never returns words, mostly after audio played. With the phone
 		// locked it can't listen at all, which says nothing about the browser's recognition.
 		const hidden = document.visibilityState !== 'visible';
@@ -490,7 +494,7 @@ function listenBrowser() {
 		else toast(/AI settings/i.test(x.message) ? 'Speech recognition is turned off in this browser\'s AI settings. Allow it there, or tap the text and type.' : `Speech recognition failed: ${x.message}`);
 		return;
 	}
-	listening = { stop: () => { try { rec.stop(); } catch { /* already over */ } setTimeout(finish, 1500); } }; // "end" may never come
+	listening = { stop: () => { stopped = true; try { rec.stop(); } catch { /* already over */ } setTimeout(finish, 1500); } }; // "end" may never come
 	micState();
 	quietSoon(false);
 }
