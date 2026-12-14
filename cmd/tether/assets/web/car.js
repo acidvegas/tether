@@ -43,6 +43,7 @@ const SENTENCE_GAP = 400;
 const SERVER_GAP = 120; // a server clip already ends in a little silence
 let speechQueue = [];
 let speaking = false;
+let resetting = false; // the phone is leaving call audio after the mic (see backToMusic): nothing plays meanwhile
 let speechGen = 0; // bumped by stopSpeaking, so a clip or timer from before a stop never plays
 
 // Server voice audio plays in one audio element, which a tap unlocks for later (see below).
@@ -85,13 +86,13 @@ function speak(text) {
 	if (!said) return;
 	if (useServerVoice()) speechQueue.push({ text: said, server: true });
 	else speechQueue.push({ text: said, phone: true }); // spelled for speaking and cut into sentences when its turn comes
-	if (!speaking && !listening) speakNext(); // never over the open mic: it would hear itself
+	if (!speaking && !listening && !resetting) speakNext(); // never over the open mic: it would hear itself, nor while the phone leaves call audio
 }
 
 // Summary parts for the server voice, as the server cut them: it may already be making their clips.
 function sayParts(parts) {
 	speechQueue.push(...parts.map((text) => ({ text, server: true })));
-	if (!speaking && !listening) speakNext();
+	if (!speaking && !listening && !resetting) speakNext();
 }
 
 const DONE_CUES = ["Alright, that's done.", "Okay, Claude's finished.", "That one's finished."]; // a voice rushes a one-word line
@@ -209,6 +210,7 @@ function wheelHold() {
 		if ('mediaSession' in navigator && navigator.mediaSession.metadata) navigator.mediaSession.metadata = null;
 		return;
 	}
+	if (resetting) return; // backToMusic starts it again
 	if (speaking) return;
 	if (!listening) audioMode('playback');
 	if (!carAudio.loop || carAudio.paused) { // after a reload this waits for the first tap, like all car mode sound
@@ -407,9 +409,31 @@ const QUIET_SEND = 2000; // this long after your last word
 const NO_WORDS = 10000; // and gives up, sending nothing, if you say nothing this long
 let autoSend = false;
 let quietTimer = 0;
+// After the mic, the phone stays in call audio (the car shows a call and sends no music buttons) as
+// long as any of tether's audio keeps playing: a new audio type only applies when the phone's audio
+// starts afresh. So everything stops for a moment, then the silent track starts again as music,
+// with the handlers and now playing set again, since the restart drops them.
+function backToMusic() {
+	audioMode('playback');
+	if (!wheelActive()) return;
+	resetting = true;
+	carAudio.pause();
+	clog('back to music: audio stopped');
+	setTimeout(() => {
+		resetting = false;
+		if (!wheelActive() || listening) return;
+		audioMode('playback');
+		wheelButtons();
+		if ('mediaSession' in navigator) navigator.mediaSession.metadata = null; // so carScreen sets it afresh
+		wheelHold();
+		clog('back to music: silent track again');
+		if (speechQueue.length && !speaking) speakNext(); // what waited for the switch
+	}, 1200);
+}
+
 // The phone pauses the silent track on its own (call audio for the mic, another app's sound): start it
 // again, or the car's buttons go back to the phone instead of tether.
-carAudio.addEventListener('pause', () => { if (carAudio.loop) setTimeout(wheelHold, 800); }); // what the quiet check sees, for the status line under the car buttons
+carAudio.addEventListener('pause', () => { if (carAudio.loop && !resetting) setTimeout(wheelHold, 800); });
 function quietSoon(words) {
 	if (!autoSend) return;
 	clearTimeout(quietTimer);
@@ -426,18 +450,11 @@ function heard() {
 	listening = null;
 	autoSend = false;
 	clearTimeout(quietTimer);
-	audioMode('playback');
-	setTimeout(() => { // the switch back from call audio restarted the phone's audio, which drops the handlers and now playing
-		if (!wheelActive()) return;
-		wheelButtons();
-		if ('mediaSession' in navigator) navigator.mediaSession.metadata = null; // so carScreen sets it afresh
-		wheelHold();
-		clog('handlers set again after the mic');
-	}, 800);
+	backToMusic();
 	micState();
 	carHint();
 	if (sendAfter) { sendAfter = false; carSend(); }
-	if (speechQueue.length && !speaking) speakNext();
+	if (speechQueue.length && !speaking && !resetting) speakNext();
 }
 
 function listen() {
