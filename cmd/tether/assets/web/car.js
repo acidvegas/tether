@@ -463,24 +463,34 @@ function listenBrowser() {
 		setCarText(joinWords(before, [...e.results].map((r) => r[0].transcript).join('').trim()));
 		quietSoon(true);
 	};
-	rec.onerror = (e) => { clog('rec error', e.error); if (e.error !== 'no-speech' && e.error !== 'aborted') failed = e.error; };
-	rec.onend = () => {
-		clog('rec end', `got=${got}`, `failed=${failed}`);
-		// iOS sometimes listens and never returns words, mostly after audio played
-		if ((failed || (!got && Date.now() - started > 2500)) && serverSTT) {
+	rec.onerror = (e) => {
+		clog('rec error', e.error);
+		if (e.error !== 'no-speech' && e.error !== 'aborted') failed = e.error;
+		setTimeout(finish, 800); // iOS doesn't always follow an error with "end", which left the mic stuck open
+	};
+	let ended = false;
+	function finish() {
+		if (ended) return;
+		ended = true;
+		clog('rec end', `got=${got}`, `failed=${failed}`, document.visibilityState);
+		// iOS sometimes listens and never returns words, mostly after audio played. With the phone
+		// locked it can't listen at all, which says nothing about the browser's recognition.
+		const hidden = document.visibilityState !== 'visible';
+		if (!hidden && (failed || (!got && Date.now() - started > 2500)) && serverSTT) {
 			browserSTT = false;
 			sendAfter = false;
 			toast('Didn\'t catch that. Switched to server transcription: tap the mic and say it again.');
-		} else if (failed) toast(/not-allowed|service/.test(failed) ? 'The microphone or speech recognition is blocked' : `Speech recognition failed: ${failed}`);
+		} else if (failed && !hidden) toast(/not-allowed|service/.test(failed) ? 'The microphone or speech recognition is blocked' : `Speech recognition failed: ${failed}`);
 		heard();
-	};
+	}
+	rec.onend = finish;
 	try { rec.start(); } catch (x) { // e.g. Firefox with its AI features blocked in Settings
 		browserSTT = false;
 		if (serverSTT) listenServer();
 		else toast(/AI settings/i.test(x.message) ? 'Speech recognition is turned off in this browser\'s AI settings. Allow it there, or tap the text and type.' : `Speech recognition failed: ${x.message}`);
 		return;
 	}
-	listening = { stop: () => rec.stop() };
+	listening = { stop: () => { try { rec.stop(); } catch { /* already over */ } setTimeout(finish, 1500); } }; // "end" may never come
 	micState();
 	quietSoon(false);
 }
