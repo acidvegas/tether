@@ -700,7 +700,7 @@ $('car-again').onclick = async () => {
 	else speak("There's nothing to say again yet.");
 };
 
-$('car-clear').onclick = () => { sendAfter = false; if (listening) listening.stop(); setCarText(''); };
+$('car-clear').onclick = () => { stopSpeaking(); sendAfter = false; if (listening) listening.stop(); setCarText(''); }; // also hushes whatever is being said
 $('car-send').onclick = () => {
 	if (listening) { sendAfter = true; listening.stop(); } else carSend();
 };
