@@ -216,34 +216,12 @@ function wheelHold() {
 		carAudio.loop = true;
 		carAudio.onended = carAudio.onerror = null;
 		clog('hold: start silent track', `paused=${carAudio.paused}`);
-		carAudio.play().then(() => { wheelErr = ''; clog('hold: started'); }, (x) => { wheelErr = x.name; clog('hold: play failed', x.name, x.message); });
+		carAudio.play().then(() => clog('hold: started'), (x) => clog('hold: play failed', x.name, x.message));
 	}
 	navigator.mediaSession.playbackState = 'playing';
 	if (listening) return; // the screen shows what you're saying
 	const s = live.find((x) => x.name === view.name);
 	carScreen(s ? s.title || s.project || view.name : view.name);
-}
-
-// What the steering wheel controls see right now, shown under their switch in Settings while it's
-// open, since a phone's audio state can't be seen from anywhere else.
-let wheelNoteTimer = 0;
-function wheelNote() {
-	clearTimeout(wheelNoteTimer);
-	const note = $('wheel-note'), panel = $('car-wheel-note');
-	note.hidden = !wheelOn() || !$('settings-dialog').open;
-	panel.hidden = !wheelActive();
-	if (note.hidden && panel.hidden) return;
-	const silent = carAudio.loop && !carAudio.paused;
-	note.textContent = panel.textContent = [
-		`Audio mode: ${navigator.audioSession ? navigator.audioSession.type : 'not supported'}`,
-		`silent track: ${silent ? `playing (${Math.floor(carAudio.currentTime)}s)` : 'stopped'}`,
-		`now playing: ${navigator.mediaSession.playbackState}`,
-		wheelActive() ? 'car mode on' : 'open a session in car mode',
-		listening ? `mic: ${browserSTT ? 'phone' : 'server'}${autoSend ? `, auto-send (${micNote})` : ''}` : 'mic off',
-		`last button: ${lastButton}`,
-		...(wheelErr ? [`silent track error: ${wheelErr}`] : []),
-	].join(' · ');
-	wheelNoteTimer = setTimeout(wheelNote, 1000);
 }
 
 // The car's screen: line as the track title, the project and state as the artist.
@@ -266,7 +244,6 @@ function wheelButtons() {
 		try { navigator.mediaSession.setActionHandler(a, null); } catch { /* not offered here */ }
 	}
 	const act = (fn, name) => () => {
-		lastButton = `${name} at ${new Date().toLocaleTimeString([], { minute: '2-digit', second: '2-digit' })}`;
 		clog('button', name, `active=${wheelActive()}`, `listening=${!!listening}`, `speaking=${speaking}`);
 		if (wheelActive()) fn();
 	};
@@ -310,7 +287,6 @@ function renderVoices(tries = 0) {
 	$('narrate-on').checked = narrateOn();
 	$('wheel-on').checked = localStorage.getItem('tether.car.wheel') === '1';
 	$('wheel-row').hidden = !('mediaSession' in navigator);
-	wheelNote();
 	$('voice-rate').value = voiceRate();
 	$('voice-rate-val').textContent = `${voiceRate().toFixed(2)}×`;
 	const name = useServerVoice() ? serverVoice : (cur && voices.find((x) => x.voiceURI === cur)?.name) || 'Default';
@@ -324,7 +300,6 @@ carAudio.addEventListener('playing', () => { if (wheelOn()) { wheelButtons(); cl
 $('wheel-on').onchange = (e) => {
 	e.target.checked ? localStorage.setItem('tether.car.wheel', '1') : localStorage.removeItem('tether.car.wheel');
 	wheelHold(); // this change event is a tap, so the silent loop may start now
-	wheelNote();
 };
 $('narrate-on').onchange = (e) => (e.target.checked ? localStorage.setItem('tether.car.narrate', '1') : localStorage.removeItem('tether.car.narrate'));
 $('voice-test').onclick = () => { stopSpeaking(); unlockSpeech(); speak('Claude finished. I fixed the bug and the tests pass. The diff is on the screen if you want a look.'); };
@@ -355,7 +330,6 @@ function carPanel() {
 	if (!on && listening) listening.stop();
 	if (!on) growCompose(); // back from hidden: size it to its text
 	wheelHold();
-	wheelNote();
 }
 
 function micState(busy) {
@@ -421,9 +395,10 @@ const joinWords = (a, b) => (!a || !b ? a || b : `${/[.!?,;:]$/.test(a) ? a : `$
 // takes the car's music buttons away. Safari 17's Audio Session API switches it: call audio only
 // while the mic is open, music otherwise.
 function audioMode(type) {
-	if (!navigator.audioSession || navigator.audioSession.type === type) return;
+	if (!navigator.audioSession || navigator.audioSession.type === type) return false;
 	clog('audioMode', navigator.audioSession.type, '->', type);
 	navigator.audioSession.type = type;
+	return true;
 }
 
 // A mic opened from the steering wheel sends on its own once you stop talking: while the mic is open
@@ -432,15 +407,11 @@ const QUIET_SEND = 2000; // this long after your last word
 const NO_WORDS = 10000; // and gives up, sending nothing, if you say nothing this long
 let autoSend = false;
 let quietTimer = 0;
-let micNote = '';
-let lastButton = 'none'; // the last car button tether got, for the status line
-let wheelErr = ''; // why the silent track last failed to start, for the status line
 // The phone pauses the silent track on its own (call audio for the mic, another app's sound): start it
 // again, or the car's buttons go back to the phone instead of tether.
 carAudio.addEventListener('pause', () => { if (carAudio.loop) setTimeout(wheelHold, 800); }); // what the quiet check sees, for the status line under the car buttons
 function quietSoon(words) {
 	if (!autoSend) return;
-	micNote = words ? `words at ${new Date().toLocaleTimeString([], { minute: '2-digit', second: '2-digit' })}` : 'waiting for words';
 	clearTimeout(quietTimer);
 	quietTimer = setTimeout(() => {
 		clog('quiet timer', words ? 'send' : 'no words', `listening=${!!listening}`);
@@ -456,7 +427,13 @@ function heard() {
 	autoSend = false;
 	clearTimeout(quietTimer);
 	audioMode('playback');
-	setTimeout(wheelHold, 800); // the phone paused the silent track for the call audio: take now playing back
+	setTimeout(() => { // the switch back from call audio restarted the phone's audio, which drops the handlers and now playing
+		if (!wheelActive()) return;
+		wheelButtons();
+		if ('mediaSession' in navigator) navigator.mediaSession.metadata = null; // so carScreen sets it afresh
+		wheelHold();
+		clog('handlers set again after the mic');
+	}, 800);
 	micState();
 	carHint();
 	if (sendAfter) { sendAfter = false; carSend(); }
@@ -466,9 +443,11 @@ function heard() {
 function listen() {
 	clog('mic listen', browserSTT ? 'phone' : serverSTT ? 'server' : 'none', `autoSend=${autoSend}`);
 	stopSpeaking();
-	audioMode('play-and-record');
-	if (browserSTT) listenBrowser();
-	else if (serverSTT) listenServer();
+	// switching to call audio aborts speech recognition started in the same moment (the first mic
+	// of a visit used to end at once), so give the switch a moment
+	const wait = audioMode('play-and-record') ? 400 : 0;
+	if (browserSTT) setTimeout(listenBrowser, wait);
+	else if (serverSTT) setTimeout(listenServer, wait);
 	else { autoSend = false; toast('This browser can\'t listen here. Tap the text and use the keyboard\'s mic.'); }
 }
 
@@ -556,7 +535,6 @@ function quietByLevel(stream, rec) {
 		an.getFloatTimeDomainData(buf);
 		const rms = Math.sqrt(buf.reduce((a, x) => a + x * x, 0) / buf.length);
 		const t = Date.now() - started;
-		micNote = `level ${rms.toFixed(3)} · room ${floor.toFixed(3)} · ${spoke ? `quiet ${((t - last) / 1000).toFixed(1)}s` : 'no talking yet'} · audio ${ctx.state}`;
 		if (t < 300) { floor = Math.max(floor, rms); return; }
 		if (rms > Math.max(floor * 3, 0.01)) { spoke = spoke || t; last = t; }
 		if ((spoke && t - last > QUIET_SEND) || (!spoke && t > NO_WORDS)) {
