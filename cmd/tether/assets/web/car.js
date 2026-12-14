@@ -194,7 +194,7 @@ function wheelHold() {
 		carAudio.loop = true;
 		carAudio.src = '/silence.mp3'; // 30s: phones don't treat a clip of a fraction of a second as media
 		carAudio.onended = carAudio.onerror = null;
-		carAudio.play().catch(() => {});
+		carAudio.play().then(() => { wheelErr = ''; }, (x) => { wheelErr = x.name; });
 	}
 	navigator.mediaSession.playbackState = 'playing';
 	if (listening) return; // the screen shows what you're saying
@@ -219,6 +219,7 @@ function wheelNote() {
 		wheelActive() ? 'car mode on' : 'open a session in car mode',
 		listening ? `mic: ${browserSTT ? 'phone' : 'server'}${autoSend ? `, auto-send (${micNote})` : ''}` : 'mic off',
 		`last button: ${lastButton}`,
+		...(wheelErr ? [`silent track error: ${wheelErr}`] : []),
 	].join(' · ');
 	wheelNoteTimer = setTimeout(wheelNote, 1000);
 }
@@ -401,7 +402,11 @@ const NO_WORDS = 10000; // and gives up, sending nothing, if you say nothing thi
 let autoSend = false;
 let quietTimer = 0;
 let micNote = '';
-let lastButton = 'none'; // the last car button tether got, for the status line // what the quiet check sees, for the status line under the car buttons
+let lastButton = 'none'; // the last car button tether got, for the status line
+let wheelErr = ''; // why the silent track last failed to start, for the status line
+// The phone pauses the silent track on its own (call audio for the mic, another app's sound): start it
+// again, or the car's buttons go back to the phone instead of tether.
+carAudio.addEventListener('pause', () => { if (carAudio.loop) setTimeout(wheelHold, 800); }); // what the quiet check sees, for the status line under the car buttons
 function quietSoon(words) {
 	if (!autoSend) return;
 	micNote = words ? `words at ${new Date().toLocaleTimeString([], { minute: '2-digit', second: '2-digit' })}` : 'waiting for words';
@@ -418,6 +423,7 @@ function heard() {
 	autoSend = false;
 	clearTimeout(quietTimer);
 	audioMode('playback');
+	setTimeout(wheelHold, 800); // the phone paused the silent track for the call audio: take now playing back
 	micState();
 	carHint();
 	if (sendAfter) { sendAfter = false; carSend(); }
