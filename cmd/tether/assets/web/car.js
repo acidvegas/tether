@@ -212,8 +212,8 @@ function wheelHold() {
 	if (speaking) return;
 	if (!listening) audioMode('playback');
 	if (!carAudio.loop || carAudio.paused) { // after a reload this waits for the first tap, like all car mode sound
+		if (!carAudio.loop || !carAudio.src.endsWith('/silence.mp3')) carAudio.src = '/silence.mp3'; // 30s: phones don't treat a clip of a fraction of a second as media
 		carAudio.loop = true;
-		carAudio.src = '/silence.mp3'; // 30s: phones don't treat a clip of a fraction of a second as media
 		carAudio.onended = carAudio.onerror = null;
 		clog('hold: start silent track', `paused=${carAudio.paused}`);
 		carAudio.play().then(() => { wheelErr = ''; clog('hold: started'); }, (x) => { wheelErr = x.name; clog('hold: play failed', x.name, x.message); });
@@ -281,7 +281,7 @@ function stopSpeaking() {
 	speechGen++;
 	speechQueue = [];
 	speaking = false;
-	carAudio.pause();
+	if (!carAudio.loop) carAudio.pause(); // the silent track keeps playing: restarting it unsettles the phone's now playing
 	carAudio.onended = carAudio.onerror = null;
 	wheelHold();
 	window.speechSynthesis?.cancel();
