@@ -503,6 +503,13 @@ func TestMenuFocused(t *testing.T) {
 	if !menuFocused.MatchString(focused) || menuFocused.MatchString(blocked) {
 		t.Fatal("menuFocused should only match a menu with its cursor on an option")
 	}
+	if !draftBlocks(blocked) {
+		t.Fatal("draft hint under a menu not seen")
+	}
+	quoted := "⏺ The hint \"" + draftHint + "\" shows when a draft blocks a menu.\n" + strings.Repeat("\n", 20) + focused
+	if draftBlocks(quoted) || draftBlocks(draftHint+"\n"+strings.Repeat("line\n", 20)+focused) {
+		t.Fatal("the hint's words in the conversation count as the hint")
+	}
 }
 
 func TestCrossSiteAPI(t *testing.T) {

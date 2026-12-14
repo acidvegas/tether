@@ -918,6 +918,18 @@ var (
 // menu takes no keys until the box is sent or cleared, so a picked number goes into the box instead.
 const draftHint = "Send or clear your message to answer"
 
+// draftBlocks reports whether Claude Code's draft hint is up: on a line of its own near the bottom
+// of the screen, not the same words quoted in the conversation above.
+func draftBlocks(screen string) bool {
+	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
+	for _, l := range lines[max(0, len(lines)-15):] {
+		if strings.HasPrefix(strings.TrimSpace(l), draftHint) {
+			return true
+		}
+	}
+	return false
+}
+
 // menuFocused matches the cursor on a menu's option, there only while the menu takes keys.
 var menuFocused = regexp.MustCompile(`(?m)^\s*❯ \d+\.`)
 
@@ -927,7 +939,7 @@ var menuFocused = regexp.MustCompile(`(?m)^\s*❯ \d+\.`)
 func focusMenu(name string) {
 	pane := func() string { out, _ := tmux("capture-pane", "-p", "-t", "="+name+":"); return out }
 	out := pane()
-	if !strings.Contains(out, draftHint) {
+	if !draftBlocks(out) {
 		return
 	}
 	key := "C-u"
@@ -936,7 +948,7 @@ func focusMenu(name string) {
 	}
 	for range 20 { // Ctrl+U clears one line of a longer draft at a time
 		sendKeys(name, []string{key})
-		if waitCleared(time.Second, func() bool { return !strings.Contains(pane(), draftHint) }) {
+		if waitCleared(time.Second, func() bool { return !draftBlocks(pane()) }) {
 			break
 		}
 		key = "C-u"
