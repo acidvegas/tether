@@ -201,7 +201,7 @@ async function pollChat(v, now) {
 		if (log.children.length > (empty ? 1 : 0)) empty?.remove();
 		else if (!empty) log.append(el('div', 'chat-empty', data.transcript ? 'No messages yet' : 'Waiting for the session to start…'));
 		else empty.textContent = data.transcript ? 'No messages yet' : 'Waiting for the session to start…';
-		chatStatus(v, data.state, data.activity, data.prompt);
+		chatStatus(v, data.state, data.activity, data.prompt, data.login);
 		carUpdate(v, data, c.live); // before c.live is set below: nothing from the first load is spoken
 		markSeen(v.name);
 		const s = live.find((x) => x.name === v.name);
@@ -916,10 +916,10 @@ function showActivity(txt, activity) {
 
 // The line under the chat: what Claude is doing right now (its live status line), a prompt the chat
 // can't show, or the session ending.
-function chatStatus(v, state, activity, prompt) {
+function chatStatus(v, state, activity, prompt, login) {
 	const s = $('chat-status');
 	const openAsk = [...v.chat.asks.values()].some((a) => !a.classList.contains('done'));
-	const key = JSON.stringify([state, activity || '', prompt || null, openAsk]);
+	const key = JSON.stringify([state, activity || '', prompt || null, openAsk, login || null]);
 	if (s.dataset.key === key) return; // unchanged: keep the card (and any error on it) as is
 	s.dataset.key = key;
 	// still working, only the timer moved: change the text and keep the stop button under the finger
@@ -927,7 +927,10 @@ function chatStatus(v, state, activity, prompt) {
 	if (state === 'working' && s.classList.contains('working') && txt) { showActivity(txt, activity); return; }
 	s.className = 'chat-status';
 	s.replaceChildren();
-	if (state === 'waiting' && prompt) {
+	if (login) {
+		s.classList.add('has-prompt');
+		s.append(loginCard(v, login));
+	} else if (state === 'waiting' && prompt) {
 		s.classList.add('has-prompt');
 		const card = el('div', 'ask');
 		if (prompt.title) card.append(el('div', 'ask-head', prompt.title.toUpperCase()));
@@ -1009,4 +1012,62 @@ function chatStatus(v, state, activity, prompt) {
 		return;
 	}
 	s.hidden = false;
+}
+
+// Claude Code's login expired: start its /login, then open the sign-in link it gives and paste the
+// code back. Its "Select login method" menu in between shows as an ordinary prompt card.
+function loginCard(v, login) {
+	const card = el('div', 'ask');
+	card.append(el('div', 'ask-head', 'SIGN IN TO CLAUDE'));
+	const err = el('div', 'ask-err', login.error || '');
+	const foot = el('div', 'ask-foot');
+	const term = el('button', 'btn ghost', 'Open terminal');
+	term.onclick = () => setMode(v, 'term');
+	if (!login.url) {
+		card.append(el('div', 'ask-text', "Claude Code's login expired. Sign in again to keep going; it covers every session."));
+		const go = el('button', 'btn', 'Sign in');
+		go.onclick = async () => {
+			go.disabled = true;
+			err.replaceChildren();
+			try {
+				await api('/api/claude-login', { name: v.name });
+				pollChat(v, true);
+			} catch (x) {
+				err.replaceChildren(x.message);
+				go.disabled = false;
+			}
+		};
+		foot.append(term, go);
+		card.append(err, foot);
+		return card;
+	}
+	card.append(el('div', 'ask-text', 'Open the sign-in page, approve it, then paste the code it shows you here.'));
+	const open = el('a', 'btn login-open', 'Open sign-in page');
+	open.href = login.url;
+	open.target = '_blank';
+	open.rel = 'noopener noreferrer';
+	const code = el('input', 'ask-other');
+	code.placeholder = 'Paste the code';
+	code.autocomplete = 'off';
+	code.autocapitalize = 'off';
+	code.spellcheck = false;
+	const send = el('button', 'btn', 'Sign in');
+	send.onclick = async () => {
+		if (!code.value.trim()) { code.focus(); return; }
+		send.disabled = code.disabled = true;
+		err.replaceChildren();
+		try {
+			await api('/api/claude-login-code', { name: v.name, code: code.value.trim() });
+			toast('Signed in. Send your last message again.');
+			pollChat(v, true);
+		} catch (x) {
+			toast(x.message, 8000); // a refused code goes back to the login menu, and this card with it
+			send.disabled = code.disabled = false;
+			pollChat(v, true);
+		}
+	};
+	code.onkeydown = (e) => { if (e.key === 'Enter') send.click(); };
+	foot.append(term, send);
+	card.append(open, code, err, foot);
+	return card;
 }

@@ -126,6 +126,8 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	mux.HandleFunc("POST /api/answer", s.handleAnswer)
 	mux.HandleFunc("POST /api/key", s.handleKey)
 	mux.HandleFunc("POST /api/prompt", s.handlePrompt)
+	mux.HandleFunc("POST /api/claude-login", s.handleClaudeLogin)
+	mux.HandleFunc("POST /api/claude-login-code", s.handleClaudeLoginCode)
 	mux.HandleFunc("POST /api/transcribe", s.handleTranscribe)
 	mux.HandleFunc("GET /api/push", s.handlePushState)
 	mux.HandleFunc("POST /api/push", s.handlePush)
@@ -579,8 +581,10 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	path, ok := sessionTranscript(l.Name)
 	if !ok {
 		resp := map[string]any{"events": []ChatEvent{}, "offset": -1, "transcript": "", "state": l.State}
-		if p, ok := panePrompt(l.Name); ok { // before the first hook: Claude may be asking to trust the folder
-			resp["state"], resp["prompt"] = "waiting", p
+		if !addLogin(resp, l.Name, "") { // a first run with no login shows Claude Code's sign-in
+			if p, ok := panePrompt(l.Name); ok { // before the first hook: Claude may be asking to trust the folder
+				resp["state"], resp["prompt"] = "waiting", p
+			}
 		}
 		writeJSON(w, resp)
 		return
@@ -620,6 +624,10 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	resp["usage"] = sessionUsage(path)
 	if g := gitStatus(l.Cwd); g != nil {
 		resp["git"] = g
+	}
+	if addLogin(resp, l.Name, path) {
+		writeJSON(w, resp)
+		return
 	}
 	switch l.State {
 	case "working":

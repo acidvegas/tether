@@ -214,6 +214,9 @@ func cmdHook() {
 	if st == "waiting" && prev != "waiting" && usedFromWeb(name) && onMobile() && !watched(name) {
 		startPush(name, name+" needs you", waitingText(in.Tool, in.ToolInput, in.Message), true)
 	}
+	if in.Event == "StopFailure" && loginNeeded(in.Transcript) && usedFromWeb(name) && onMobile() && !watched(name) {
+		startPush(name, name+" needs you to sign in", "Claude Code's login expired. Open the session in Tether to sign in again.", false)
+	}
 	if prev == "waiting" && st != "waiting" { // answered, here or anywhere: its alert is old news
 		startUnpush(name)
 	}
@@ -264,7 +267,7 @@ func hookToState(event, tool, notification string) string {
 			return "idle"
 		}
 		return "waiting"
-	case "SessionStart", "Stop":
+	case "SessionStart", "Stop", "StopFailure": // StopFailure: the turn ended on an API error, like an expired login
 		return "idle"
 	}
 	return ""

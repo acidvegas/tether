@@ -132,6 +132,7 @@ func TestHookToState(t *testing.T) {
 		{"Notification", "", "permission_prompt", "waiting"},
 		{"Notification", "", "idle_prompt", "idle"},
 		{"Stop", "", "", "idle"},
+		{"StopFailure", "", "", "idle"},
 		{"SubagentStop", "", "", ""},
 	}
 	for _, c := range cases {
@@ -1488,5 +1489,65 @@ func TestSayNumbers(t *testing.T) {
 		if got := strings.Join(splitSpeech(in), "|"); got != want {
 			t.Errorf("split %q:\n got %q\nwant %q", in, got, want)
 		}
+	}
+}
+
+func TestLoginNeeded(t *testing.T) {
+	dir := t.TempDir()
+	write := func(lines ...string) string {
+		p := filepath.Join(dir, "t.jsonl")
+		os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+		return p
+	}
+	user := `{"type":"user","message":{"role":"user","content":"say hi"}}`
+	expired := `{"type":"assistant","isApiErrorMessage":true,"error":"authentication_failed","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"Login expired · Please run /login"}]}}`
+	reply := `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"hi"}]}}`
+	tail := `{"type":"last-prompt"}`
+	cases := []struct {
+		name  string
+		lines []string
+		want  bool
+	}{
+		{"expired, then bookkeeping lines", []string{user, expired, tail, `{"type":"mode"}`}, true},
+		{"a normal reply", []string{user, reply, tail}, false},
+		{"resent after the error", []string{user, expired, user}, false},
+		{"signed in and answered", []string{user, expired, user, reply}, false},
+		{"a subagent's own error", []string{user, reply, strings.Replace(expired, `"type":"assistant"`, `"type":"assistant","isSidechain":true`, 1)}, false},
+	}
+	for _, c := range cases {
+		if got := loginNeeded(write(c.lines...)); got != c.want {
+			t.Errorf("%s: loginNeeded = %v, want %v", c.name, got, c.want)
+		}
+	}
+	if loginNeeded(filepath.Join(dir, "missing.jsonl")) {
+		t.Error("a missing transcript needs no login")
+	}
+}
+
+func TestParseLoginScreen(t *testing.T) {
+	rule := strings.Repeat("▔", 60)
+	link := "https://claude.ai/oauth/authorize?abc123-example"
+	screens := map[string][]string{
+		"menu":    {"❯ say hi", "∷ Login expired · Please run /login", rule, "  Login", "  Claude Code can be used with your Claude subscription or billed based on API usage through your", "  Console account.", "", "  Select login method:", "", "  ❯ 1. Claude account with subscription · Individual, Team, or Enterprise", "    2. Anthropic Console account · API usage billing", "    3. 3rd-party platform · Bedrock, Microsoft Foundry, Google Vertex AI", "", "  esc to cancel"},
+		"link":    {"∷ Login expired · Please run /login", rule, "  Login", "", "  Browser didn't open? Use the URL below to sign in (c to copy)", "", link, "", "  Hold Shift (Option in iTerm2, Fn in Terminal.app) while selecting to use your terminal's native", "  copy", "", "  Paste code here if prompted", "  >", "", "  esc to cancel"},
+		"refused": {rule, "  Login", "", "  ✘ OAuth error: That code wasn't accepted. It may be incomplete, expired, already used, or from", "    an earlier sign-in attempt. Sign in again to get a new code.", "", "  Press Enter to retry", "", "  esc to cancel"},
+		"signed":  {rule, "  Login", "", "  Login successful. Press Enter to continue…"},
+		// the same words higher up in the conversation, with the normal prompt at the bottom
+		"quoted": append([]string{"  Paste code here if prompted", link, "  Select login method:", "  ✘ OAuth error: nope", "  Login successful."}, strings.Split(strings.Repeat("filler line\n", 15)+"❯ \n  ⏵⏵ auto mode on", "\n")...),
+	}
+	if sc, ok := parseLoginScreen(screens["menu"]); !ok || sc.Menu == nil || len(sc.Menu.Options) != 3 || !strings.HasPrefix(sc.Menu.Options[0].Label, "Claude account with subscription") {
+		t.Errorf("menu: %+v %v", sc, ok)
+	}
+	if sc, ok := parseLoginScreen(screens["link"]); !ok || sc.URL != link {
+		t.Errorf("link: %+v %v", sc, ok)
+	}
+	if sc, ok := parseLoginScreen(screens["refused"]); !ok || sc.Error != "That code wasn't accepted. It may be incomplete, expired, already used, or from an earlier sign-in attempt. Sign in again to get a new code." {
+		t.Errorf("refused: %+v %v", sc, ok)
+	}
+	if sc, ok := parseLoginScreen(screens["signed"]); !ok || !sc.Signed {
+		t.Errorf("signed: %+v %v", sc, ok)
+	}
+	if sc, ok := parseLoginScreen(screens["quoted"]); ok {
+		t.Errorf("quoted words read as a login screen: %+v", sc)
 	}
 }
