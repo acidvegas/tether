@@ -135,6 +135,7 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	mux.HandleFunc("GET /api/voice/info", s.handleVoiceInfo)
 	mux.HandleFunc("GET /api/say", s.handleSay)
 	mux.HandleFunc("POST /api/unwatch", s.handleUnwatch)
+	mux.HandleFunc("POST /api/carlog", s.handleCarLog)
 	mux.HandleFunc("GET /api/image", s.handleImage)
 	mux.HandleFunc("POST /api/upload", s.handleUpload)
 	mux.HandleFunc("GET /api/upload", s.handleUploadImage)
@@ -640,6 +641,42 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, resp)
+}
+
+// carLogPath is the steering wheel controls' debug log: what a phone in car mode saw (car buttons,
+// its audio, the mic), sent while the controls are on, since a phone's audio state can't be watched
+// from anywhere else. Kept under carLogMax; the older half moves to carlog.1.
+func carLogPath() string { return filepath.Join(stateDir(), "carlog") }
+
+const carLogMax = 512 << 10
+
+var carLogMu sync.Mutex
+
+func (s *server) handleCarLog(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Lines []string `json:"lines"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if len(req.Lines) > 200 {
+		req.Lines = req.Lines[:200]
+	}
+	var b strings.Builder
+	for _, l := range req.Lines {
+		b.WriteString(clip(strings.ReplaceAll(l, "\n", " "), 500) + "\n")
+	}
+	carLogMu.Lock()
+	defer carLogMu.Unlock()
+	if info, err := os.Stat(carLogPath()); err == nil && info.Size() > carLogMax {
+		os.Rename(carLogPath(), carLogPath()+".1")
+	}
+	os.MkdirAll(stateDir(), 0o700)
+	if f, err := os.OpenFile(carLogPath(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+		f.WriteString(b.String())
+		f.Close()
+	}
+	writeJSON(w, map[string]bool{"ok": true})
 }
 
 // handleUnwatch is sent by a page that stopped looking at a session (hidden, or its window lost

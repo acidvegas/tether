@@ -49,6 +49,27 @@ let speechGen = 0; // bumped by stopSpeaking, so a clip or timer from before a s
 const carAudio = new Audio();
 const SILENT_AUDIO = 'data:audio/mp4;base64,AAAAHGZ0eXBNNEEgAAACAE00QSBpc29taXNvMgAAAxNtb292AAAAbG12aGQAAAAAAAAAAAAAAAAAAAPoAAAAyAABAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAACPXRyYWsAAABcdGtoZAAAAAMAAAAAAAAAAAAAAAEAAAAAAAAAyAAAAAAAAAAAAAAAAQEAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAACRlZHRzAAAAHGVsc3QAAAAAAAAAAQAAAMgAAAQAAAEAAAAAAbVtZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAAF3AAAAWwFXEAAAAAAAtaGRscgAAAAAAAAAAc291bgAAAAAAAAAAAAAAAFNvdW5kSGFuZGxlcgAAAAFgbWluZgAAABBzbWhkAAAAAAAAAAAAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAAAAEAAAEkc3RibAAAAGpzdHNkAAAAAAAAAAEAAABabXA0YQAAAAAAAAABAAAAAAAAAAAAAQAQAAAAAF3AAAAAAAA2ZXNkcwAAAAADgICAJQABAASAgIAXQBUAAAAAAH0AAAAFRwWAgIAFEwhW5QAGgICAAQIAAAAgc3R0cwAAAAAAAAACAAAABQAABAAAAAABAAACwAAAABxzdHNjAAAAAAAAAAEAAAABAAAABgAAAAEAAAAsc3RzegAAAAAAAAAAAAAABgAAABUAAAAEAAAABAAAAAQAAAAEAAAABAAAABRzdGNvAAAAAAAAAAEAAAM/AAAAGnNncGQBAAAAcm9sbAAAAAIAAAAB//8AAAAcc2JncAAAAAByb2xsAAAAAQAAAAYAAAABAAAAYnVkdGEAAABabWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAtaWxzdAAAACWpdG9vAAAAHWRhdGEAAAABAAAAAExhdmY2MC4xNi4xMDAAAAAIZnJlZQAAADFtZGF03gIATGF2YzYwLjMxLjEwMgACMEAOARggBwEYIAcBGCAHARggBwEYIAc=';
 
+// Debug log for the steering wheel controls, sent to the server (see handleCarLog) while they're on,
+// since what a phone's audio does can't be seen from anywhere else.
+const carLogBuf = [];
+function clog(...a) {
+	if (localStorage.getItem('tether.car.wheel') !== '1') return;
+	const d = new Date();
+	carLogBuf.push(`${d.toTimeString().slice(0, 8)}.${String(d.getMilliseconds()).padStart(3, '0')} ${a.join(' ')}`);
+}
+function flushCarLog() {
+	if (!carLogBuf.length) return;
+	fetch('/api/carlog', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lines: carLogBuf.splice(0) }) }).catch(() => {});
+}
+setInterval(flushCarLog, 2000);
+document.addEventListener('visibilitychange', () => { clog('page', document.visibilityState); flushCarLog(); });
+window.addEventListener('focus', () => clog('page focus'));
+window.addEventListener('blur', () => clog('page blur'));
+for (const ev of ['play', 'playing', 'pause', 'ended', 'error', 'stalled', 'waiting', 'emptied', 'suspend']) {
+	carAudio.addEventListener(ev, () => clog('audio', ev, carAudio.loop ? 'silent' : 'clip', `t=${carAudio.currentTime.toFixed(1)}`, carAudio.error ? `err=${carAudio.error.code}` : ''));
+}
+clog('load', navigator.userAgent.replace(/.*(iPhone OS [\d_]+|Android [\d.]+).*/, '$1'), `mediaSession=${'mediaSession' in navigator}`, `audioSession=${navigator.audioSession ? navigator.audioSession.type : 'none'}`);
+
 // Browsers only let a page make sound after a tap. Car mode stays on across reloads, so the first
 // tap anywhere after one unlocks the speech voice and the audio element for later.
 let carUnlocked = false;
@@ -184,7 +205,7 @@ const wheelActive = () => wheelOn() && !!view && carOn(view.name) && $('view').c
 // Keeps the now-playing slot while nothing is said, or lets it go when car mode or the setting is off.
 function wheelHold() {
 	if (!wheelActive()) {
-		if (carAudio.loop) { carAudio.loop = false; carAudio.pause(); }
+		if (carAudio.loop) { clog('hold: release'); carAudio.loop = false; carAudio.pause(); }
 		if ('mediaSession' in navigator && navigator.mediaSession.metadata) navigator.mediaSession.metadata = null;
 		return;
 	}
@@ -194,7 +215,8 @@ function wheelHold() {
 		carAudio.loop = true;
 		carAudio.src = '/silence.mp3'; // 30s: phones don't treat a clip of a fraction of a second as media
 		carAudio.onended = carAudio.onerror = null;
-		carAudio.play().then(() => { wheelErr = ''; }, (x) => { wheelErr = x.name; });
+		clog('hold: start silent track', `paused=${carAudio.paused}`);
+		carAudio.play().then(() => { wheelErr = ''; clog('hold: started'); }, (x) => { wheelErr = x.name; clog('hold: play failed', x.name, x.message); });
 	}
 	navigator.mediaSession.playbackState = 'playing';
 	if (listening) return; // the screen shows what you're saying
@@ -239,6 +261,7 @@ function wheelButtons() {
 	if (!('mediaSession' in navigator)) return;
 	const act = (fn, name) => () => {
 		lastButton = `${name} at ${new Date().toLocaleTimeString([], { minute: '2-digit', second: '2-digit' })}`;
+		clog('button', name, `active=${wheelActive()}`, `listening=${!!listening}`, `speaking=${speaking}`);
 		if (wheelActive()) fn();
 	};
 	navigator.mediaSession.setActionHandler('nexttrack', act(() => {
@@ -252,7 +275,6 @@ function wheelButtons() {
 	// and music, so they only keep the silent track going; acting on them cancelled the mic just opened.
 	navigator.mediaSession.setActionHandler('play', act(wheelHold, 'play'));
 	navigator.mediaSession.setActionHandler('pause', act(wheelHold, 'pause'));
-	try { navigator.mediaSession.setActionHandler('stop', act(() => {}, 'stop')); } catch { /* not offered here */ } // logged only; seek handlers would swap the phone's next and previous for skip buttons
 }
 
 function stopSpeaking() {
@@ -392,7 +414,9 @@ const joinWords = (a, b) => (!a || !b ? a || b : `${/[.!?,;:]$/.test(a) ? a : `$
 // takes the car's music buttons away. Safari 17's Audio Session API switches it: call audio only
 // while the mic is open, music otherwise.
 function audioMode(type) {
-	if (navigator.audioSession) navigator.audioSession.type = type;
+	if (!navigator.audioSession || navigator.audioSession.type === type) return;
+	clog('audioMode', navigator.audioSession.type, '->', type);
+	navigator.audioSession.type = type;
 }
 
 // A mic opened from the steering wheel sends on its own once you stop talking: while the mic is open
@@ -412,6 +436,7 @@ function quietSoon(words) {
 	micNote = words ? `words at ${new Date().toLocaleTimeString([], { minute: '2-digit', second: '2-digit' })}` : 'waiting for words';
 	clearTimeout(quietTimer);
 	quietTimer = setTimeout(() => {
+		clog('quiet timer', words ? 'send' : 'no words', `listening=${!!listening}`);
 		if (!listening) return;
 		sendAfter = words;
 		listening.stop();
@@ -419,6 +444,7 @@ function quietSoon(words) {
 }
 
 function heard() {
+	clog('mic heard', `send=${sendAfter}`, `chars=${$('car-text').value.length}`);
 	listening = null;
 	autoSend = false;
 	clearTimeout(quietTimer);
@@ -431,6 +457,7 @@ function heard() {
 }
 
 function listen() {
+	clog('mic listen', browserSTT ? 'phone' : serverSTT ? 'server' : 'none', `autoSend=${autoSend}`);
 	stopSpeaking();
 	audioMode('play-and-record');
 	if (browserSTT) listenBrowser();
@@ -450,8 +477,9 @@ function listenBrowser() {
 		setCarText(joinWords(before, [...e.results].map((r) => r[0].transcript).join('').trim()));
 		quietSoon(true);
 	};
-	rec.onerror = (e) => { if (e.error !== 'no-speech' && e.error !== 'aborted') failed = e.error; };
+	rec.onerror = (e) => { clog('rec error', e.error); if (e.error !== 'no-speech' && e.error !== 'aborted') failed = e.error; };
 	rec.onend = () => {
+		clog('rec end', `got=${got}`, `failed=${failed}`);
 		// iOS sometimes listens and never returns words, mostly after audio played
 		if ((failed || (!got && Date.now() - started > 2500)) && serverSTT) {
 			browserSTT = false;
