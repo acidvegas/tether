@@ -628,7 +628,7 @@ function renderEvent(v, e) {
 			p.wrap.querySelectorAll('.msg-paste-fold').forEach((b) => b.remove());
 			p.wrap.querySelectorAll('.msg-paste.folded').forEach((d) => d.classList.remove('folded'));
 			if (e.img) { // the server's copy from here on, which also works after a reload
-				p.wrap.querySelector('.chat-img')?.remove();
+				p.wrap.querySelectorAll('.chat-img').forEach((x) => x.remove()); // the other images come as their own events
 				p.wrap.querySelector('.msg-time').before(chatImage(v, e.img));
 			}
 			p.wrap.querySelector('.msg-time').replaceWith(stamp(e.ts || p.ts));
