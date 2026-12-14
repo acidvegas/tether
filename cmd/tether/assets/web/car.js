@@ -460,11 +460,11 @@ function heard() {
 function listen() {
 	clog('mic listen', browserSTT ? 'phone' : serverSTT ? 'server' : 'none', `autoSend=${autoSend}`);
 	stopSpeaking();
-	// switching to call audio aborts speech recognition started in the same moment (the first mic
-	// of a visit used to end at once), so give the switch a moment
-	const wait = audioMode('play-and-record') ? 400 : 0;
-	if (browserSTT) setTimeout(listenBrowser, wait);
-	else if (serverSTT) setTimeout(listenServer, wait);
+	audioMode('play-and-record');
+	// started right away, inside the tap: iOS only lets a page listen from a tap, and a delay loses it.
+	// When the switch to call audio aborts the first try, listenBrowser starts again on its own.
+	if (browserSTT) listenBrowser();
+	else if (serverSTT) listenServer();
 	else { autoSend = false; toast('This browser can\'t listen here. Tap the text and use the keyboard\'s mic.'); }
 }
 
