@@ -54,12 +54,12 @@ function ago(t) {
 }
 
 let toastTimer;
-function toast(msg) {
+function toast(msg, ms = 4000) {
 	const t = $('toast');
 	t.textContent = msg;
 	t.hidden = false;
 	clearTimeout(toastTimer);
-	toastTimer = setTimeout(() => { t.hidden = true; }, 4000);
+	toastTimer = setTimeout(() => { t.hidden = true; }, ms);
 }
 
 // A banner while tether can't be reached (no signal, or tether down), cleared by the next answer.

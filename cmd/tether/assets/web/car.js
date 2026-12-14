@@ -502,6 +502,7 @@ function listenBrowser(retried = false) {
 	let heardText = '';
 	rec.onresult = (e) => {
 		if (ended) return; // after the watchdog finished it: already sent or dropped
+		if (!got) clog('rec first words', `${Date.now() - started}ms`, `final=${e.results[e.results.length - 1]?.isFinal}`);
 		got = true;
 		const text = [...e.results].map((r) => r[0].transcript).join('').trim();
 		setCarText(joinWords(before, text));
@@ -525,7 +526,10 @@ function listenBrowser(retried = false) {
 		// iOS sometimes listens and never returns words, mostly after audio played. With the phone
 		// locked it can't listen at all, which says nothing about the browser's recognition.
 		const hidden = document.visibilityState !== 'visible';
-		if (!hidden && (failed || (!got && Date.now() - started > 2500)) && serverSTT) {
+		// only iPhones get the silent-recognizer bug; elsewhere no words just means you hadn't spoken yet,
+		// and switching would lose the words shown as you talk for the rest of the visit
+		const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+		if (!hidden && (failed || (ios && !got && Date.now() - started > 2500)) && serverSTT) {
 			browserSTT = false;
 			sendAfter = false;
 			toast('Didn\'t catch that. Switched to server transcription: tap the mic and say it again.');
@@ -534,9 +538,13 @@ function listenBrowser(retried = false) {
 	}
 	rec.onend = finish;
 	try { rec.start(); } catch (x) { // e.g. Firefox with its AI features blocked in Settings
+		clog('rec start threw', x.name, x.message);
 		browserSTT = false;
-		if (serverSTT) listenServer();
-		else {
+		if (serverSTT) {
+			// the words then only show once you stop: say why, since it's a setting away
+			if (/AI settings/i.test(x.message)) toast('Words show only after you stop: allow speech recognition in this browser\'s AI settings to see them as you talk.', 8000);
+			listenServer();
+		} else {
 			toast(/AI settings/i.test(x.message) ? 'Speech recognition is turned off in this browser\'s AI settings. Allow it there, or tap the text and type.' : `Speech recognition failed: ${x.message}`);
 			sendAfter = false;
 			heard(); // ends the mic, a retry's included, and goes back to music
