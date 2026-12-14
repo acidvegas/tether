@@ -97,12 +97,19 @@ func readChatFrom(path string, offset, before int64) ([]ChatEvent, int64, int64,
 	if start < 0 || start > size {
 		start = max(0, end-chatInitialBytes)
 	}
+	if before >= 0 {
+		// back up to the line's start: skipping a partial line longer than the window would
+		// land on before again and scrolling back would never move
+		if start, err = lineStart(f, start); err != nil {
+			return nil, 0, 0, err
+		}
+	}
 	if _, err := f.Seek(start, io.SeekStart); err != nil {
 		return nil, 0, 0, err
 	}
 	r := bufio.NewReaderSize(io.LimitReader(f, min(chatMaxBytes, max(0, end-start))), 64<<10)
 	pos := start
-	if start > 0 && start != offset {
+	if start > 0 && start != offset && before < 0 {
 		skipped, _ := r.ReadBytes('\n') // landed mid-line: start at the next one
 		pos += int64(len(skipped))
 	}
@@ -117,6 +124,22 @@ func readChatFrom(path string, offset, before int64) ([]ChatEvent, int64, int64,
 		pos += int64(len(line))
 	}
 	return events, first, pos, nil
+}
+
+// lineStart returns the offset of the start of the line holding the byte at at.
+func lineStart(f *os.File, at int64) (int64, error) {
+	buf := make([]byte, 64<<10)
+	for at > 0 {
+		n := min(int64(len(buf)), at)
+		if _, err := f.ReadAt(buf[:n], at-n); err != nil {
+			return 0, err
+		}
+		if i := bytes.LastIndexByte(buf[:n], '\n'); i >= 0 {
+			return at - n + int64(i) + 1, nil
+		}
+		at -= n
+	}
+	return 0, nil
 }
 
 // lineEvents turns one transcript line into chat events; at is the line's byte offset, used to

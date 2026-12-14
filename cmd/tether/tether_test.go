@@ -713,6 +713,21 @@ func TestReadChat(t *testing.T) {
 	}
 }
 
+// A line longer than the scroll-back window must still be returned, or scrolling back stalls on it.
+func TestReadChatLongLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	first := `{"type":"user","message":{"content":"first"}}` + "\n"
+	long := `{"type":"user","message":{"content":"` + strings.Repeat("x", chatInitialBytes+1000) + `"}}` + "\n"
+	last := `{"type":"user","message":{"content":"last"}}` + "\n"
+	if err := os.WriteFile(path, []byte(first+long+last), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	older, start, _, err := readChatFrom(path, -1, int64(len(first+long)))
+	if err != nil || start != int64(len(first)) || len(older) != 1 || older[0].K != "user" {
+		t.Fatalf("older = %d events, start %d %v", len(older), start, err)
+	}
+}
+
 func TestToolCode(t *testing.T) {
 	cases := []struct{ name, input, code, lang string }{
 		{"Bash", `{"command":"ls -la"}`, "ls -la", "bash"},
