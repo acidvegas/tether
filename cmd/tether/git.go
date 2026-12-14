@@ -65,8 +65,10 @@ func readGitStatus(dir string) *gitInfo {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	// --no-optional-locks: a read must never take the index lock from a git command Claude runs
-	out, err := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", dir, "status", "--porcelain=v2", "--branch").Output()
+	// --no-optional-locks: a read must never take the index lock from a git command Claude runs.
+	// core.fsmonitor off: a repo's own config can name a program for git status to run, and tether
+	// runs this on its own, for every repo a session is in.
+	out, err := exec.CommandContext(ctx, "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", dir, "status", "--porcelain=v2", "--branch").Output()
 	if err != nil {
 		return nil
 	}

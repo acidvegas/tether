@@ -168,7 +168,7 @@ let narrStarted = 0; // when the narration playing now began
 function narrate(car, events) {
 	const e = events.findLast((x) => x.k === 'thinking' || x.k === 'text');
 	if (e) car.narration = e.text;
-	if (!car.narration || listening) return;
+	if (!car.narration || listening || resetting) return;
 	const busy = speaking || speechQueue.length > 0;
 	const skip = busy && !!e && speechNow?.narr && speechQueue.every((x) => x.narr) && Date.now() - narrStarted >= NARRATE_MIN_PLAY;
 	if (busy ? !skip : Date.now() - (car.narratedAt || 0) < NARRATE_GAP) return;
@@ -191,7 +191,7 @@ function cutNarration() {
 		const rest = speechQueue;
 		stopSpeaking();
 		speechQueue = rest;
-		if (rest.length && !listening) speakNext();
+		if (rest.length && !listening && !resetting) speakNext();
 	}
 }
 
@@ -251,6 +251,7 @@ function wheelButtons() {
 	};
 	navigator.mediaSession.setActionHandler('nexttrack', act(() => {
 		if (listening) { sendAfter = true; listening.stop(); return; } // if the car does send it while the mic is open
+		if ($('car-mic').disabled) return; // still turning the last one into words
 		setCarText('');
 		autoSend = true;
 		listen();
@@ -297,10 +298,14 @@ function renderVoices(tries = 0) {
 if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => { if ($('settings-dialog').open) renderVoices(); };
 $('voice-pick').onchange = (e) => { e.target.value ? localStorage.setItem('tether.voice', e.target.value) : localStorage.removeItem('tether.voice'); renderVoices(8); };
 $('voice-rate').oninput = (e) => { localStorage.setItem('tether.voice.rate', e.target.value); renderVoices(8); };
-wheelButtons();
+if (wheelOn()) wheelButtons(); // with the setting off the phone's own play and pause stay in charge
 carAudio.addEventListener('playing', () => { if (wheelOn()) { wheelButtons(); clog('handlers set again'); } });
 $('wheel-on').onchange = (e) => {
 	e.target.checked ? localStorage.setItem('tether.car.wheel', '1') : localStorage.removeItem('tether.car.wheel');
+	if (e.target.checked) wheelButtons();
+	else if ('mediaSession' in navigator) {
+		for (const a of ['nexttrack', 'previoustrack', 'play', 'pause']) navigator.mediaSession.setActionHandler(a, null);
+	}
 	wheelHold(); // this change event is a tap, so the silent loop may start now
 };
 $('narrate-on').onchange = (e) => (e.target.checked ? localStorage.setItem('tether.car.narrate', '1') : localStorage.removeItem('tether.car.narrate'));
@@ -417,6 +422,13 @@ function backToMusic() {
 	audioMode('playback');
 	if (!wheelActive()) return;
 	resetting = true;
+	if (speaking) { // a line playing now waits for the switch instead of hanging paused
+		if (speechNow) speechQueue.unshift(speechNow);
+		speechGen++;
+		speaking = false;
+		carAudio.onended = carAudio.onerror = null;
+		window.speechSynthesis?.cancel();
+	}
 	carAudio.pause();
 	clog('back to music: audio stopped');
 	setTimeout(() => {
@@ -460,12 +472,12 @@ function heard() {
 function listen() {
 	clog('mic listen', browserSTT ? 'phone' : serverSTT ? 'server' : 'none', `autoSend=${autoSend}`);
 	stopSpeaking();
+	if (!browserSTT && !serverSTT) { autoSend = false; toast('This browser can\'t listen here. Tap the text and use the keyboard\'s mic.'); return; }
 	audioMode('play-and-record');
 	// started right away, inside the tap: iOS only lets a page listen from a tap, and a delay loses it.
 	// When the switch to call audio aborts the first try, listenBrowser starts again on its own.
 	if (browserSTT) listenBrowser();
 	else if (serverSTT) listenServer();
-	else { autoSend = false; toast('This browser can\'t listen here. Tap the text and use the keyboard\'s mic.'); }
 }
 
 function listenBrowser(retried = false) {
@@ -474,8 +486,9 @@ function listenBrowser(retried = false) {
 	rec.interimResults = true;
 	rec.lang = navigator.language || 'en-US';
 	const before = $('car-text').value.trim(), started = Date.now();
-	let got = false, failed = '', aborted = false, stopped = false;
+	let got = false, failed = '', aborted = false, stopped = false, ended = false;
 	rec.onresult = (e) => {
+		if (ended) return; // after the watchdog finished it: already sent or dropped
 		got = true;
 		setCarText(joinWords(before, [...e.results].map((r) => r[0].transcript).join('').trim()));
 		quietSoon(true);
@@ -486,10 +499,10 @@ function listenBrowser(retried = false) {
 		else if (e.error !== 'no-speech') failed = e.error;
 		setTimeout(finish, 800); // iOS doesn't always follow an error with "end", which left the mic stuck open
 	};
-	let ended = false;
 	function finish() {
 		if (ended) return;
 		ended = true;
+		try { rec.abort(); } catch { /* already over */ }
 		clog('rec end', `got=${got}`, `failed=${failed}`, document.visibilityState);
 		// the first recognition after the switch to call audio is often aborted by iOS before it hears
 		// anything (the first mic of a visit picked up nothing): start again, once, as if nothing happened
@@ -508,7 +521,11 @@ function listenBrowser(retried = false) {
 	try { rec.start(); } catch (x) { // e.g. Firefox with its AI features blocked in Settings
 		browserSTT = false;
 		if (serverSTT) listenServer();
-		else toast(/AI settings/i.test(x.message) ? 'Speech recognition is turned off in this browser\'s AI settings. Allow it there, or tap the text and type.' : `Speech recognition failed: ${x.message}`);
+		else {
+			toast(/AI settings/i.test(x.message) ? 'Speech recognition is turned off in this browser\'s AI settings. Allow it there, or tap the text and type.' : `Speech recognition failed: ${x.message}`);
+			sendAfter = false;
+			heard(); // ends the mic, a retry's included, and goes back to music
+		}
 		return;
 	}
 	listening = { stop: () => { stopped = true; try { rec.stop(); } catch { /* already over */ } setTimeout(finish, 1500); } }; // "end" may never come
@@ -805,7 +822,7 @@ function carLine(line) {
 	if (!v || !carOn(v.name) || !carHere()) return false;
 	stopSpeaking();
 	speechQueue = [lineItem(line)];
-	speakNext();
+	if (!listening && !resetting) speakNext(); // else said once the mic closes (heard, backToMusic)
 	return true;
 }
 

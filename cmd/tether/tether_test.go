@@ -1422,6 +1422,13 @@ func TestGitStatus(t *testing.T) {
 	if g := readGitStatus(sub); g == nil || g.Branch != "trunk" || !g.Dirty || projectName(sub) != filepath.Base(repo) {
 		t.Fatalf("repo: %+v %s", g, projectName(sub))
 	}
+	// a repo's config can't make tether run a program
+	marker := filepath.Join(t.TempDir(), "ran")
+	exec.Command("git", "-C", repo, "config", "core.fsmonitor", "touch "+marker).Run()
+	readGitStatus(repo)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("core.fsmonitor ran")
+	}
 }
 
 func TestSayText(t *testing.T) {
