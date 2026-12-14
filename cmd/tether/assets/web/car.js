@@ -473,13 +473,7 @@ function listen() {
 	clog('mic listen', browserSTT ? 'phone' : serverSTT ? 'server' : 'none', `autoSend=${autoSend}`);
 	stopSpeaking();
 	if (!browserSTT && !serverSTT) { autoSend = false; toast('This browser can\'t listen here. Tap the text and use the keyboard\'s mic.'); return; }
-	if (audioMode('play-and-record') && carAudio.loop) {
-		// like backToMusic the other way: the call audio (and the car's mic) only comes on when the
-		// phone's audio starts afresh, so the silent track restarts. Without this the mic heard nothing.
-		carAudio.src = '/silence.mp3';
-		carAudio.play().catch(() => {});
-		clog('mic: silent track restarted for call audio');
-	}
+	audioMode('play-and-record');
 	// started right away, inside the tap: iOS only lets a page listen from a tap, and a delay loses it.
 	// When the switch to call audio aborts the first try, listenBrowser starts again on its own.
 	if (browserSTT) listenBrowser();
@@ -493,11 +487,13 @@ function listenBrowser(retried = false) {
 	rec.lang = navigator.language || 'en-US';
 	const before = $('car-text').value.trim(), started = Date.now();
 	let got = false, failed = '', aborted = false, stopped = false, ended = false;
+	let heardText = '';
 	rec.onresult = (e) => {
 		if (ended) return; // after the watchdog finished it: already sent or dropped
 		got = true;
-		setCarText(joinWords(before, [...e.results].map((r) => r[0].transcript).join('').trim()));
-		quietSoon(true);
+		const text = [...e.results].map((r) => r[0].transcript).join('').trim();
+		setCarText(joinWords(before, text));
+		if (text !== heardText) { heardText = text; quietSoon(true); } // iOS repeats the same words while you're quiet, which kept the quiet timer from ever running out
 	};
 	rec.onerror = (e) => {
 		clog('rec error', e.error);
@@ -513,6 +509,7 @@ function listenBrowser(retried = false) {
 		// the first recognition after the switch to call audio is often aborted by iOS before it hears
 		// anything (the first mic of a visit picked up nothing): start again, once, as if nothing happened
 		if (aborted && !got && !stopped && !retried && listening) { clog('rec retry'); listenBrowser(true); return; }
+		if (autoSend && got && !stopped) sendAfter = true; // iOS ended it on its own after you spoke: a steering wheel mic still sends
 		// iOS sometimes listens and never returns words, mostly after audio played. With the phone
 		// locked it can't listen at all, which says nothing about the browser's recognition.
 		const hidden = document.visibilityState !== 'visible';
