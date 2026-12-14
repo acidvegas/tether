@@ -623,8 +623,14 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	switch l.State {
 	case "working":
-		// a permission menu shows before Claude Code's "waiting" notification, which lags ~6s: show it now
+		// a permission menu shows before Claude Code's "waiting" notification, which lags ~6s: show it now.
+		// Not a question in the transcript: it already has its own card, and a second one read off the
+		// screen would answer Claude's menu behind that card's back.
 		if p, ok := panePrompt(l.Name); ok && p.cancel {
+			if _, asking := pendingAsk(path); asking {
+				resp["state"] = "waiting"
+				break
+			}
 			resp["state"], resp["prompt"] = "waiting", p
 			break
 		}
