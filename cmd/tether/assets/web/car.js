@@ -473,7 +473,13 @@ function listen() {
 	clog('mic listen', browserSTT ? 'phone' : serverSTT ? 'server' : 'none', `autoSend=${autoSend}`);
 	stopSpeaking();
 	if (!browserSTT && !serverSTT) { autoSend = false; toast('This browser can\'t listen here. Tap the text and use the keyboard\'s mic.'); return; }
-	audioMode('play-and-record');
+	if (audioMode('play-and-record') && carAudio.loop) {
+		// like backToMusic the other way: the call audio (and the car's mic) only comes on when the
+		// phone's audio starts afresh, so the silent track restarts. Without this the mic heard nothing.
+		carAudio.src = '/silence.mp3';
+		carAudio.play().catch(() => {});
+		clog('mic: silent track restarted for call audio');
+	}
 	// started right away, inside the tap: iOS only lets a page listen from a tap, and a delay loses it.
 	// When the switch to call audio aborts the first try, listenBrowser starts again on its own.
 	if (browserSTT) listenBrowser();
