@@ -95,7 +95,7 @@ install -m755 tether ~/.local/bin/tether</code></pre>
 		<p>Detach in a terminal with <code>Ctrl-b d</code>; Claude keeps running. Claude Code uses <code>Ctrl-b</code> too, so press it twice to send it through.</p>
 
 		<h2 id="hooks">Hooks</h2>
-		<p>Add this entry to the <code>SessionStart</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>, <code>Notification</code>, <code>Stop</code> and <code>StopFailure</code> hook lists in <code>~/.claude/settings.json</code>:</p>
+		<p>Add this entry to the <code>SessionStart</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>, <code>Notification</code>, <code>PreCompact</code>, <code>Stop</code> and <code>StopFailure</code> hook lists in <code>~/.claude/settings.json</code>:</p>
 <pre><code>{ "hooks": [{ "type": "command", "command": "/home/you/.local/bin/tether hook", "timeout": 5 }] }</code></pre>
 		<p>The hook exits at once outside Tether sessions, so it costs nothing elsewhere.</p>
 		<h3>Usage bars (optional)</h3>

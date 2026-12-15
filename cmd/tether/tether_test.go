@@ -133,6 +133,7 @@ func TestHookToState(t *testing.T) {
 		{"Notification", "", "idle_prompt", "idle"},
 		{"Stop", "", "", "idle"},
 		{"StopFailure", "", "", "idle"},
+		{"PreCompact", "", "", "working"},
 		{"SubagentStop", "", "", ""},
 	}
 	for _, c := range cases {

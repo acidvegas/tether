@@ -191,16 +191,25 @@ func cmdHook() {
 		ToolInput        json.RawMessage `json:"tool_input"`
 		NotificationType string          `json:"notification_type"`
 		Message          string          `json:"message"`
+		Source           string          `json:"source"`  // SessionStart: startup, resume, clear, compact
+		Trigger          string          `json:"trigger"` // PreCompact: manual, auto
 	}
 	data, _ := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
 	if json.Unmarshal(data, &in) != nil {
 		return
 	}
+	last := readStates()[name]
+	prev := last.State
 	st := hookToState(in.Event, in.Tool, in.NotificationType)
+	if in.Event == "PreCompact" && in.Trigger != "manual" {
+		return // mid-turn: already working, and its last event has to stay for the check below
+	}
+	if in.Event == "SessionStart" && in.Source == "compact" && last.Event != "PreCompact" {
+		st = prev // Claude compacted on its own mid-turn and carries on; only /compact ends at the prompt
+	}
 	if st == "" {
 		return
 	}
-	prev := readStates()[name].State
 	writeState(name, HookState{State: st, Event: in.Event, SessionID: in.SessionID, Transcript: in.Transcript, Cwd: in.Cwd, Updated: time.Now().Unix()})
 	if _, ok := pendingRename(name); ok && st == "idle" {
 		if self, err := os.Executable(); err == nil {
@@ -255,7 +264,7 @@ func waitingText(tool string, input json.RawMessage, message string) string {
 
 func hookToState(event, tool, notification string) string {
 	switch event {
-	case "UserPromptSubmit", "PostToolUse":
+	case "UserPromptSubmit", "PostToolUse", "PreCompact": // /compact runs no UserPromptSubmit
 		return "working"
 	case "PreToolUse":
 		if tool == "AskUserQuestion" || tool == "ExitPlanMode" {

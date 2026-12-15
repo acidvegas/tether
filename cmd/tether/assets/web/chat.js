@@ -221,7 +221,7 @@ async function pollChat(v, now) {
 		if (data.state === 'working' && /^Compacting/.test(data.activity || '')) {
 			if (!compacting) {
 				endGroup(v);
-				const d = compactBlock('Compacting…');
+				const d = compactBlock('Compacting conversation…');
 				d.classList.add('compacting', 'running');
 				log.append(d);
 			}
