@@ -621,7 +621,7 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	if c := sessionContext(l.Name); c != nil {
 		resp["context"] = c
 	}
-	resp["usage"] = sessionUsage(path)
+	resp["usage"], resp["cache"] = sessionUsage(path)
 	if g := gitStatus(l.Cwd); g != nil {
 		resp["git"] = g
 	}

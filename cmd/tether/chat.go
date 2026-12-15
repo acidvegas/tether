@@ -6,6 +6,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -30,11 +31,12 @@ const (
 	keyGap           = 350 * time.Millisecond
 	diffCellsMax     = 1 << 20 // old × new lines an edit diff compares at most (a table of that many ints)
 	patchLinesMax    = 400     // lines of a recorded patch sent to the chat
+	cacheMissMin     = 40000   // uncached input tokens in one reply that mark it in the chat
 )
 
 // ChatEvent is one item of the chat view, built from a session transcript.
 type ChatEvent struct {
-	K         string     `json:"k"` // user, queued, unqueued, text, thinking, tool, result, ask, compact, summary
+	K         string     `json:"k"` // user, queued, unqueued, text, thinking, tool, result, ask, compact, summary, cache
 	ID        string     `json:"id,omitempty"`
 	Text      string     `json:"text,omitempty"`
 	Name      string     `json:"name,omitempty"`
@@ -48,6 +50,7 @@ type ChatEvent struct {
 	MS        int64      `json:"ms,omitempty"`    // how long a thinking block took, as Claude Code recorded it
 	Patch     []Hunk     `json:"patch,omitempty"` // an Edit or Write result: the change as Claude Code recorded it
 	Questions []Question `json:"questions,omitempty"`
+	N         int64      `json:"n,omitempty"` // a cache event: the input tokens the reply sent uncached
 }
 
 // Hunk is one part of a file change: where it starts and its lines, each prefixed ' ', '-' or '+'.
@@ -155,7 +158,12 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 		ThinkMS   int64           `json:"thinkingDurationMs"`
 		Result    json.RawMessage `json:"toolUseResult"` // an object, or a string for an error
 		Message   struct {
+			ID      string          `json:"id"`
 			Content json.RawMessage `json:"content"`
+			Usage   struct {
+				CacheRead  int64 `json:"cache_read_input_tokens"`
+				CacheWrite int64 `json:"cache_creation_input_tokens"`
+			} `json:"usage"`
 		} `json:"message"`
 		Compact struct {
 			MS int64 `json:"durationMs"`
@@ -267,6 +275,11 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 		return nil
 	}
 	var events []ChatEvent
+	// a reply that sent most of a big context uncached: the cache had expired, or it was a compact
+	// or a fresh start. A reply is several lines with the same usage; the client shows it once per ID.
+	if u := l.Message.Usage; l.Type == "assistant" && u.CacheWrite >= cacheMissMin && u.CacheWrite > u.CacheRead {
+		events = append(events, ChatEvent{K: "cache", ID: l.Message.ID, N: u.CacheWrite + u.CacheRead, TS: l.Timestamp})
+	}
 	for bi, b := range blocks {
 		switch {
 		case b.Type == "text" && l.Type == "user" && !isNoise(b.Text):
@@ -597,10 +610,26 @@ type usageState struct {
 	total  Usage
 	lastID string // a reply is written as one line per content block, each with the same usage
 	last   Usage
+	lastAt string // when the last reply was written: the prompt cache's clock starts there
+	ttl    int    // seconds the prompt cache lives, 300 or 3600, from what the replies wrote
 }
 
-// sessionUsage returns the transcript's token use, counting each reply once.
-func sessionUsage(path string) Usage {
+// CacheState is when a session's prompt cache was last used and how long it lives.
+type CacheState struct {
+	At  string `json:"at"`
+	TTL int    `json:"ttl"`
+}
+
+func (st *usageState) cache() *CacheState {
+	if st.lastAt == "" {
+		return nil
+	}
+	return &CacheState{At: st.lastAt, TTL: cmp.Or(st.ttl, 300)}
+}
+
+// sessionUsage returns the transcript's token use, counting each reply once, and the state of
+// its prompt cache (nil before the first reply).
+func sessionUsage(path string) (Usage, *CacheState) {
 	usageCache.Lock()
 	defer usageCache.Unlock()
 	st := usageCache.m[path]
@@ -613,7 +642,7 @@ func sessionUsage(path string) Usage {
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return st.total
+		return st.total, st.cache()
 	}
 	defer f.Close()
 	if info, err := f.Stat(); err != nil || info.Size() < st.offset { // rewritten: start over
@@ -631,20 +660,34 @@ func sessionUsage(path string) Usage {
 			continue
 		}
 		var l struct {
-			Message struct {
+			Timestamp string `json:"timestamp"`
+			Message   struct {
 				ID    string `json:"id"`
 				Usage struct {
 					In         int64 `json:"input_tokens"`
 					CacheRead  int64 `json:"cache_read_input_tokens"`
 					CacheWrite int64 `json:"cache_creation_input_tokens"`
 					Out        int64 `json:"output_tokens"`
+					Created    struct {
+						Short int64 `json:"ephemeral_5m_input_tokens"`
+						Long  int64 `json:"ephemeral_1h_input_tokens"`
+					} `json:"cache_creation"`
 				} `json:"usage"`
 			} `json:"message"`
 		}
 		if json.Unmarshal(line, &l) != nil || l.Message.ID == "" {
 			continue
 		}
-		u := Usage(l.Message.Usage)
+		mu := l.Message.Usage
+		u := Usage{In: mu.In, CacheRead: mu.CacheRead, CacheWrite: mu.CacheWrite, Out: mu.Out}
+		if mu.Created.Long > 0 {
+			st.ttl = 3600
+		} else if mu.Created.Short > 0 {
+			st.ttl = 300
+		}
+		if l.Timestamp != "" {
+			st.lastAt = l.Timestamp
+		}
 		if l.Message.ID != st.lastID {
 			st.total.In += u.In
 			st.total.CacheRead += u.CacheRead
@@ -658,7 +701,7 @@ func sessionUsage(path string) Usage {
 		}
 		st.lastID, st.last = l.Message.ID, u
 	}
-	return st.total
+	return st.total, st.cache()
 }
 
 // transcriptCacheMax bounds the per-transcript caches, which otherwise grow with every session seen.

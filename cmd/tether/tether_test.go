@@ -1151,13 +1151,13 @@ func TestSessionUsage(t *testing.T) {
 	}
 	// one reply written as two lines counts once; a partial line waits for the rest
 	os.WriteFile(path, []byte(reply("a", 5, 1)+reply("a", 5, 7)+`{"type":"user"}`+"\n"+reply("b", 3, 2)+`{"type":"assi`), 0o600)
-	if u := sessionUsage(path); u != (Usage{In: 8, CacheRead: 200, CacheWrite: 20, Out: 9}) {
+	if u, _ := sessionUsage(path); u != (Usage{In: 8, CacheRead: 200, CacheWrite: 20, Out: 9}) {
 		t.Fatalf("usage = %+v", u)
 	}
 	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	f.WriteString(`stant","message":{"id":"c","usage":{"input_tokens":1,"output_tokens":1}}}` + "\n")
 	f.Close()
-	if u := sessionUsage(path); u != (Usage{In: 9, CacheRead: 200, CacheWrite: 20, Out: 10}) {
+	if u, _ := sessionUsage(path); u != (Usage{In: 9, CacheRead: 200, CacheWrite: 20, Out: 10}) {
 		t.Fatalf("usage after append = %+v", u)
 	}
 }
@@ -1564,5 +1564,23 @@ func TestParseLoginScreen(t *testing.T) {
 	}
 	if sc, ok := parseLoginScreen(screens["quoted"]); ok {
 		t.Errorf("quoted words read as a login screen: %+v", sc)
+	}
+}
+
+// A reply that re-sent a big context uncached is marked once; the cache's TTL comes from what it wrote.
+func TestCacheMiss(t *testing.T) {
+	miss := `{"type":"assistant","timestamp":"2026-01-02T03:04:05Z","message":{"id":"m1","content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":3,"cache_creation_input_tokens":90000,"cache_read_input_tokens":8000,"output_tokens":5,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":90000}}}}` + "\n"
+	hit := `{"type":"assistant","timestamp":"2026-01-02T03:05:05Z","message":{"id":"m2","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":3,"cache_creation_input_tokens":500,"cache_read_input_tokens":98000,"output_tokens":5}}}` + "\n"
+	ev := lineEvents([]byte(miss), 0)
+	if len(ev) != 2 || ev[0].K != "cache" || ev[0].ID != "m1" || ev[0].N != 98000 {
+		t.Fatalf("miss = %+v", ev)
+	}
+	if ev := lineEvents([]byte(hit), 0); len(ev) != 1 || ev[0].K != "text" {
+		t.Fatalf("hit = %+v", ev)
+	}
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	os.WriteFile(path, []byte(miss+hit), 0o600)
+	if _, c := sessionUsage(path); c == nil || c.At != "2026-01-02T03:05:05Z" || c.TTL != 3600 {
+		t.Fatalf("cache = %+v", c)
 	}
 }

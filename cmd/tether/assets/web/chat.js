@@ -45,6 +45,37 @@ function contextBar(c, u) {
 		(u ? `\nSession: ${fmtTokens(u.in + u.cacheRead + u.cacheWrite)} in (${fmtTokens(u.cacheRead)} from cache), ${fmtTokens(u.out)} out` : '');
 }
 
+// Claude Code's prompt cache expires when a session sits idle (5 minutes or an hour). After that the
+// next message re-sends the whole context at full price: with a big context, offer to compact or
+// clear first. Dismissed per cache expiry, so it comes back the next time the cache runs out.
+const cacheDismissed = new Map(); // session name: the cache time dismissed
+function cacheHint(v, data) {
+	let h = $('cache-hint');
+	if (!h) {
+		h = el('div', 'cache-hint');
+		h.id = 'cache-hint';
+		h.append(el('span', 'cache-hint-text'));
+		const act = (label, cmd) => {
+			const b = el('button', 'cache-hint-btn', label);
+			b.type = 'button';
+			b.onclick = () => { h.hidden = true; $('compose-input').value = cmd; $('compose').requestSubmit(); };
+			return b;
+		};
+		const x = el('button', 'cache-hint-x', '✕');
+		x.type = 'button';
+		x.setAttribute('aria-label', 'Dismiss');
+		x.onclick = () => { h.hidden = true; cacheDismissed.set(h.dataset.name, h.dataset.at); };
+		h.append(act('Compact', '/compact'), act('Clear', '/clear'), x);
+		$('compose').before(h);
+	}
+	const c = data.cache, tokens = data.context?.tokens || 0;
+	const expired = c && Date.now() - Date.parse(c.at) > c.ttl * 1000;
+	h.hidden = !(expired && data.state !== 'working' && tokens >= 50000 && cacheDismissed.get(v.name) !== c.at);
+	if (h.hidden) return;
+	Object.assign(h.dataset, { name: v.name, at: c.at });
+	h.querySelector('.cache-hint-text').textContent = `Cache expired: your next message re-sends ${fmtTokens(tokens)} tokens uncached.`;
+}
+
 function copyButton(getText) {
 	const b = el('button', 'copy-btn', 'Copy');
 	b.type = 'button';
@@ -128,6 +159,8 @@ function renderMarkdown(target, text) {
 		const wrap = el('div', 'table-wrap');
 		table.replaceWith(wrap);
 		wrap.append(table);
+		// browsers ignore max-width on a table cell: a box inside caps it, so a long cell wraps instead of stretching
+		table.querySelectorAll('th, td').forEach((cell) => { const d = el('div', 'cell'); d.append(...cell.childNodes); cell.append(d); });
 	});
 }
 
@@ -175,6 +208,7 @@ async function pollChat(v, now) {
 			c.prevTS = 0;
 			c.followed = null;
 			c.pending = [];
+			c.cacheSeen = new Set();
 			c.transcript = data.transcript;
 			c.live = false;
 			c.start = data.start || 0; // where the loaded history begins; scrolling up loads what's before it
@@ -208,6 +242,7 @@ async function pollChat(v, now) {
 		if (s && data.title) s.title = data.title; // a /rename shows without waiting for the session list
 		viewHeader(v.name, data.state);
 		contextBar(data.context, data.usage);
+		cacheHint(v, data);
 		gitLine(data.git);
 		if (nearBottom) box.scrollTop = box.scrollHeight;
 		else if (data.events.length) $('jump').classList.add('new');
@@ -619,6 +654,15 @@ function renderEvent(v, e) {
 		wrap.append(bubble);
 		log.append(wrap);
 		c.pending.push({ text: e.text, wrap, ts: e.ts });
+		break;
+	}
+	case 'cache': { // a reply that re-sent its context uncached: one line per reply, which spans several transcript lines
+		if (!c.cacheSeen || c.cacheSeen.has(e.id)) break;
+		c.cacheSeen.add(e.id);
+		endGroup(v);
+		const d = el('div', 'cache-miss', `Cache miss · ${fmtTokens(e.n)} tokens re-sent uncached`);
+		d.title = 'The prompt cache had expired, or the conversation was just compacted or started, so this reply sent its whole context at full price.';
+		log.append(d);
 		break;
 	}
 	case 'unqueued':
