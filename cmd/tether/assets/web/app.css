@@ -773,6 +773,21 @@ pre.has-copy { position: relative; padding-top: 30px; }
 	.msg-ai, .group { max-width: 80%; }
 }
 
+/* desktop: where the left and right arrows go, in the space beside the compose box */
+.nav-hint { display: none; }
+@media (min-width: 1200px) {
+	.view[data-mode="chat"] .compose { position: relative; }
+	.view[data-mode="chat"] .nav-hint:not([hidden]) { position: absolute; bottom: 22px; display: flex; align-items: center; gap: 7px; max-width: calc((100% - 860px) / 2 - 28px); padding: 4px; border: 0; background: none; color: var(--text-3); font: inherit; font-size: 12px; cursor: pointer; }
+	.nav-hint.prev { left: 12px; }
+	.nav-hint.next { right: 12px; }
+	.nav-hint:hover { color: var(--text); }
+	.hint-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.hint-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); }
+	.hint-dot.working, .hint-dot.background { background: var(--ok); }
+	.hint-dot.waiting { background: var(--danger); }
+	.hint-dot.unread-dot { background: var(--accent); }
+}
+
 @media (prefers-reduced-motion: reduce) {
 	*, *::before, *::after { animation: none !important; transition: none !important; }
 }

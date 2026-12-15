@@ -29,14 +29,40 @@ function route() {
 // list's order: waiting on you and unread first, then the rest. The order is kept from the first
 // step until back home, so a session read on the way doesn't reshuffle the ones after it.
 let navOrder = null;
-function stepSession(d) {
+function currentOrder() {
 	const names = new Set(live.map((s) => s.name));
-	if (!navOrder || (view && !navOrder.includes(view.name))) navOrder = liveOrder().map((s) => s.name);
-	navOrder = navOrder.filter((n) => names.has(n));
-	if (!navOrder.length) return;
-	const i = view ? navOrder.indexOf(view.name) : d > 0 ? -1 : 0;
-	go(navOrder[(i + d + navOrder.length) % navOrder.length]);
+	const order = !navOrder || (view && !navOrder.includes(view.name)) ? liveOrder().map((s) => s.name) : navOrder;
+	return order.filter((n) => names.has(n));
 }
+function neighbor(order, d) {
+	const i = view ? order.indexOf(view.name) : d > 0 ? -1 : 0;
+	return order[(i + d + order.length) % order.length];
+}
+function stepSession(d) {
+	navOrder = currentOrder();
+	if (navOrder.length) go(neighbor(navOrder, d));
+}
+
+// Desktop: the sessions the arrows would open, dimly on either side of the compose box.
+const hintsOn = () => !touch && localStorage.getItem('tether.hints') !== '0';
+function navHints() {
+	const order = hintsOn() && view ? currentOrder() : [];
+	for (const [id, d] of [['hint-prev', -1], ['hint-next', 1]]) {
+		const s = live.find((x) => x.name === neighbor(order, d));
+		$(id).hidden = !s || s.name === view.name;
+		if ($(id).hidden) continue;
+		const unread = s.state === 'idle' && unreadCount(s) > 0;
+		const title = s.title || s.prompt || dirName(s.cwd);
+		setText($(id).querySelector('.hint-name'), title);
+		$(id).querySelector('.hint-dot').className = `hint-dot ${unread ? 'unread-dot' : s.state}`;
+		$(id).title = `${title} (${unread ? 'new messages' : STATE_LABEL[s.state] || s.state})`;
+	}
+}
+$('hint-prev').onclick = () => stepSession(-1);
+$('hint-next').onclick = () => stepSession(1);
+$('hints-sec').hidden = touch;
+$('hints-on').checked = hintsOn();
+$('hints-on').onchange = (e) => localStorage.setItem('tether.hints', e.target.checked ? '1' : '0');
 
 document.addEventListener('keydown', (e) => {
 	if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;

@@ -247,6 +247,7 @@ function viewHeader(name, state) {
 	$('view-name').classList.toggle('renaming', !!s?.renaming);
 	avatar($('view-avatar'), name, s ? dirName(s.cwd) : name.replace(/^claude-/, ''), s ? iconURL(s.cwd, s.icon) : '');
 	badge($('view-state'), state, 'view-state', (state === 'background' && s?.background) || undefined);
+	navHints();
 }
 
 // The repo's branch, uncommitted changes and commits ahead or behind, like a shell prompt: "main ✱ ↑2".

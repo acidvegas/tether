@@ -148,6 +148,8 @@
 		<button type="submit" class="round-btn send" aria-label="Send" title="Send">
 			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg>
 		</button>
+		<button type="button" id="hint-prev" class="nav-hint prev" hidden><span aria-hidden="true">←</span><i class="hint-dot"></i><span class="hint-name"></span></button>
+		<button type="button" id="hint-next" class="nav-hint next" hidden><span class="hint-name"></span><i class="hint-dot"></i><span aria-hidden="true">→</span></button>
 	</form>
 </section>
 
@@ -178,6 +180,12 @@
 			<div class="set-card">
 				<label class="set-row set-toggle"><span class="set-name">Phone alerts<small id="push-note"></small></span><input type="checkbox" id="push-on"></label>
 				<label class="set-row set-toggle" id="notify-row"><span class="set-name">Browser notifications<small>On this device, while tether is open</small></span><input type="checkbox" id="notify-on"></label>
+			</div>
+		</section>
+		<section class="set-sec" id="hints-sec">
+			<p class="set-label">Desktop</p>
+			<div class="set-card">
+				<label class="set-row set-toggle"><span class="set-name">Session hints<small>Beside the message box, where the left and right arrows go</small></span><input type="checkbox" id="hints-on"></label>
 			</div>
 		</section>
 		<section class="set-sec">
