@@ -112,6 +112,22 @@ function unlockSpeech() {
 }
 document.addEventListener('pointerdown', () => { if (!carUnlocked) { carUnlocked = true; unlockSpeech(); wheelHold(); } }, { passive: true });
 
+// Short tone cues on the speech element (never the hold loop). Blob URLs are built once per kind.
+const cueUrls = {};
+function playCue(kind) {
+	return new Promise((resolve) => {
+		let done = false;
+		const finish = () => { if (done) return; done = true; clearTimeout(timer); speechAudio.removeEventListener('ended', finish); resolve(); };
+		const timer = setTimeout(finish, 600);
+		try {
+			if (!cueUrls[kind]) cueUrls[kind] = URL.createObjectURL(new Blob([cueWav(kind)], { type: 'audio/wav' }));
+			speechAudio.addEventListener('ended', finish);
+			speechAudio.src = cueUrls[kind];
+			speechAudio.play().catch((x) => { clog('cue play failed', kind, x.name); finish(); });
+		} catch (x) { clog('cue failed', kind, x.message); finish(); }
+	});
+}
+
 function speak(text) {
 	if (!text) return;
 	const said = speakable(text);
