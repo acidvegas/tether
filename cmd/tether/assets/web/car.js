@@ -69,6 +69,11 @@ let speechGen = 0; // bumped by stopSpeaking, so a clip or timer from before a s
 
 // Server voice audio plays in one audio element, which a tap unlocks for later (see below).
 const carAudio = new Audio();
+// On Android Chromium the silent hold loop keeps playing on carAudio and clips play on their own
+// element: a short clip replacing the loop makes the browser drop the page's media button session.
+const HANDSFREE = handsfreeOK(navigator.userAgent, 'mediaSession' in navigator, 'AudioWorkletNode' in window);
+const speechAudio = new Audio();
+const speechEl = HANDSFREE ? speechAudio : carAudio; // where clips play
 const SILENT_AUDIO = 'data:audio/mp4;base64,AAAAHGZ0eXBNNEEgAAACAE00QSBpc29taXNvMgAAAxNtb292AAAAbG12aGQAAAAAAAAAAAAAAAAAAAPoAAAAyAABAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAACPXRyYWsAAABcdGtoZAAAAAMAAAAAAAAAAAAAAAEAAAAAAAAAyAAAAAAAAAAAAAAAAQEAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAACRlZHRzAAAAHGVsc3QAAAAAAAAAAQAAAMgAAAQAAAEAAAAAAbVtZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAAF3AAAAWwFXEAAAAAAAtaGRscgAAAAAAAAAAc291bgAAAAAAAAAAAAAAAFNvdW5kSGFuZGxlcgAAAAFgbWluZgAAABBzbWhkAAAAAAAAAAAAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAAAAEAAAEkc3RibAAAAGpzdHNkAAAAAAAAAAEAAABabXA0YQAAAAAAAAABAAAAAAAAAAAAAQAQAAAAAF3AAAAAAAA2ZXNkcwAAAAADgICAJQABAASAgIAXQBUAAAAAAH0AAAAFRwWAgIAFEwhW5QAGgICAAQIAAAAgc3R0cwAAAAAAAAACAAAABQAABAAAAAABAAACwAAAABxzdHNjAAAAAAAAAAEAAAABAAAABgAAAAEAAAAsc3RzegAAAAAAAAAAAAAABgAAABUAAAAEAAAABAAAAAQAAAAEAAAABAAAABRzdGNvAAAAAAAAAAEAAAM/AAAAGnNncGQBAAAAcm9sbAAAAAIAAAAB//8AAAAcc2JncAAAAAByb2xsAAAAAQAAAAYAAAABAAAAYnVkdGEAAABabWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAtaWxzdAAAACWpdG9vAAAAHWRhdGEAAAABAAAAAExhdmY2MC4xNi4xMDAAAAAIZnJlZQAAADFtZGF03gIATGF2YzYwLjMxLjEwMgACMEAOARggBwEYIAcBGCAHARggBwEYIAc=';
 
 // Debug log for the steering wheel controls, sent to the server (see handleCarLog) while they're on,
@@ -90,6 +95,11 @@ window.addEventListener('blur', () => clog('page blur'));
 for (const ev of ['play', 'playing', 'pause', 'ended', 'error', 'stalled', 'waiting', 'emptied', 'suspend']) {
 	carAudio.addEventListener(ev, () => clog('audio', ev, carAudio.loop ? 'silent' : 'clip', `t=${carAudio.currentTime.toFixed(1)}`, carAudio.error ? `err=${carAudio.error.code}` : ''));
 }
+if (HANDSFREE) {
+	for (const ev of ['play', 'playing', 'pause', 'ended', 'error', 'stalled', 'waiting', 'emptied', 'suspend']) {
+		speechAudio.addEventListener(ev, () => clog('speech', ev, `t=${speechAudio.currentTime.toFixed(1)}`, speechAudio.error ? `err=${speechAudio.error.code}` : ''));
+	}
+}
 clog('load', navigator.userAgent.replace(/.*(iPhone OS [\d_]+|Android [\d.]+).*/, '$1'), `mediaSession=${'mediaSession' in navigator}`, `audioSession=${navigator.audioSession ? navigator.audioSession.type : 'none'}`);
 
 // Browsers only let a page make sound after a tap. Car mode stays on across reloads, so the first
@@ -97,6 +107,7 @@ clog('load', navigator.userAgent.replace(/.*(iPhone OS [\d_]+|Android [\d.]+).*/
 let carUnlocked = false;
 function unlockSpeech() {
 	if (!carAudio.src || carAudio.ended || carAudio.paused) { carAudio.src = SILENT_AUDIO; carAudio.play().catch(() => {}); }
+	if (HANDSFREE && (!speechAudio.src || speechAudio.ended || speechAudio.paused)) { speechAudio.src = SILENT_AUDIO; speechAudio.play().catch(() => {}); }
 	if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
 }
 document.addEventListener('pointerdown', () => { if (!carUnlocked) { carUnlocked = true; unlockSpeech(); wheelHold(); } }, { passive: true });
@@ -129,11 +140,11 @@ async function speakNext() {
 	const gen = speechGen;
 	const next = (gap) => () => { if (gen === speechGen) setTimeout(() => gen === speechGen && speakNext(), gap); };
 	if (item.clip) { // a server voice clip kept in memory (see keepClips)
-		carAudio.loop = false;
-		carAudio.src = item.clip;
-		carAudio.playbackRate = voiceRate() / 0.95;
-		carAudio.onended = carAudio.onerror = next(SERVER_GAP);
-		carAudio.play().catch(next(0));
+		speechEl.loop = false;
+		speechEl.src = item.clip;
+		speechEl.playbackRate = voiceRate() / 0.95;
+		speechEl.onended = speechEl.onerror = next(SERVER_GAP);
+		speechEl.play().catch(next(0));
 		return;
 	}
 	if (item.server) {
@@ -142,15 +153,15 @@ async function speakNext() {
 			const res = await fetch(url, { signal: AbortSignal.timeout(20000) }); // made first, so the player's own requests hit the server's cache
 			if (gen !== speechGen) return; // stopped while the clip was made
 			if (!res.ok) throw new Error(`HTTP ${res.status}`);
-			carAudio.loop = false;
-			carAudio.src = url;
-			carAudio.playbackRate = voiceRate() / 0.95;
-			carAudio.onended = carAudio.onerror = next(SERVER_GAP);
-			await carAudio.play();
+			speechEl.loop = false;
+			speechEl.src = url;
+			speechEl.playbackRate = voiceRate() / 0.95;
+			speechEl.onended = speechEl.onerror = next(SERVER_GAP);
+			await speechEl.play();
 			return;
 		} catch {
 			// the server voice failed: the phone's voice says it instead
-			carAudio.onended = carAudio.onerror = null;
+			speechEl.onended = speechEl.onerror = null;
 			if (gen !== speechGen) return;
 		}
 	}
@@ -288,8 +299,8 @@ function stopSpeaking() {
 	speechGen++;
 	speechQueue = [];
 	speaking = false;
-	if (!carAudio.loop) carAudio.pause(); // the silent track keeps playing: restarting it unsettles the phone's now playing
-	carAudio.onended = carAudio.onerror = null;
+	if (!speechEl.loop) speechEl.pause(); // the silent track keeps playing: restarting it unsettles the phone's now playing
+	speechEl.onended = speechEl.onerror = null;
 	wheelHold();
 	window.speechSynthesis?.cancel();
 }
@@ -445,10 +456,11 @@ function backToMusic() {
 		if (speechNow) speechQueue.unshift(speechNow);
 		speechGen++;
 		speaking = false;
-		carAudio.onended = carAudio.onerror = null;
+		speechEl.onended = speechEl.onerror = null;
 		window.speechSynthesis?.cancel();
 	}
-	carAudio.pause();
+	if (HANDSFREE) speechEl.pause(); // the hold loop stays up: pausing it drops the media button session
+	else carAudio.pause();
 	clog('back to music: audio stopped');
 	clearTimeout(resetTimer);
 	resetTimer = setTimeout(endReset, 1200);
