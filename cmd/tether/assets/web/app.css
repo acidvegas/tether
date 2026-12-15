@@ -471,7 +471,6 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .group > summary::before { content: ""; flex: none; width: 7px; height: 7px; border-right: 2px solid var(--text-3); border-bottom: 2px solid var(--text-3); transform: rotate(-45deg); transition: transform 0.15s; }
 .group[open] > summary::before { transform: rotate(45deg); }
 .group.running > summary::after { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); animation: pulse 1.2s ease-in-out infinite; }
-.group.compacting > summary::after { width: 12px; height: 12px; border: 2px solid var(--accent); border-right-color: transparent; background: none; animation: conn-spin 0.8s linear infinite; }
 .group-body { padding: 0 12px 10px; display: flex; flex-direction: column; gap: 10px; }
 .compact-body { padding: 0 12px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .think-head { display: flex; gap: 6px; align-items: baseline; list-style: none; cursor: pointer; overflow: hidden; color: var(--text-2); }
@@ -566,6 +565,7 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .status-stop svg { width: 14px; height: 14px; stroke-width: 2.4; }
 .status-stop:active { opacity: 0.75; }
 .chat-status.working::before { content: ""; flex: none; width: 24px; height: 6px; background: radial-gradient(circle, var(--text-2) 2.2px, transparent 2.7px) 0 0 / 8px 6px repeat-x; animation: typing 1.2s steps(3) infinite; }
+.chat-status.compacting::before { width: 12px; height: 12px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; background: none; animation: conn-spin 0.8s linear infinite; }
 .chat-status.waiting { background: var(--surface); border: 1px solid var(--danger); border-radius: 14px; padding: 12px; color: var(--text); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .chat-status.has-prompt { margin-top: 6px; }
 .chat-status.has-prompt .tool-head { margin-bottom: 8px; font-size: 0.92em; }

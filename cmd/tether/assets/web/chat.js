@@ -216,20 +216,10 @@ async function pollChat(v, now) {
 		const box = $('chat');
 		const nearBottom = !c.live || c.stuck !== false; // at the bottom as of your last scroll: follow new content
 		for (const e of data.events) renderEvent(v, e);
-		// nothing reaches the transcript while Claude compacts: show it from the status line until it does
-		const compacting = log.querySelector(':scope > .compacting');
-		if (data.state === 'working' && /^Compacting/.test(data.activity || '')) {
-			if (!compacting) {
-				endGroup(v);
-				const d = compactBlock('Compacting conversation…');
-				d.classList.add('compacting', 'running');
-				log.append(d);
-			}
-		} else if (data.state !== 'working') compacting?.remove();
 		showOutbox(v); // messages still waiting to be sent, at the bottom
 		c.offset = data.offset;
 		c.state = data.state;
-		if (data.state !== 'working') endGroup(v); // turn over: fold it
+		if (data.state !== 'working' || COMPACTING_RE.test(data.activity || '')) endGroup(v); // turn over, or compacting: fold it
 		else if (c.group && !c.group.opened) c.group.el.open = c.group.opened = true; // running: open once, so you see it work; closing it yourself sticks
 		const empty = log.querySelector(':scope > .chat-empty');
 		if (log.children.length > (empty ? 1 : 0)) empty?.remove();
@@ -707,13 +697,12 @@ function renderEvent(v, e) {
 	}
 	case 'compact': { // Claude Code compacted the conversation; its summary follows
 		endGroup(v);
-		log.querySelector(':scope > .compacting')?.remove();
 		log.append(compactBlock(e.ms ? `Compacted in ${Math.max(1, Math.round(e.ms / 1000))}s` : 'Compacted'));
 		break;
 	}
 	case 'summary': {
 		let d = log.lastElementChild;
-		if (!d?.classList.contains('compact') || d.classList.contains('compacting') || d.querySelector('.compact-body').textContent) {
+		if (!d?.classList.contains('compact') || d.querySelector('.compact-body').textContent) {
 			endGroup(v);
 			d = compactBlock('Compacted');
 			log.append(d);
@@ -951,6 +940,7 @@ const DESTRUCTIVE_RE = /\brm\s+(-\w*[rf]|--recursive|--force)|\bgit\s+push\b.*\s
 
 // The page is only told when the status words change, so it counts the seconds of "Thinking… (7s)" itself.
 let activityTimer = 0;
+const COMPACTING_RE = /^Compacting/; // its status line gets a spinner instead of the typing dots
 function showActivity(txt, activity) {
 	clearInterval(activityTimer);
 	txt.textContent = activity || 'Working…';
@@ -974,7 +964,8 @@ function chatStatus(v, state, activity, prompt, login) {
 	s.dataset.key = key;
 	// still working, only the timer moved: change the text and keep the stop button under the finger
 	const txt = s.querySelector('.status-text');
-	if (state === 'working' && s.classList.contains('working') && txt) { showActivity(txt, activity); return; }
+	const compacting = COMPACTING_RE.test(activity || '');
+	if (state === 'working' && s.classList.contains('working') && txt) { s.classList.toggle('compacting', compacting); showActivity(txt, activity); return; }
 	s.className = 'chat-status';
 	s.replaceChildren();
 	if (login) {
@@ -1042,6 +1033,7 @@ function chatStatus(v, state, activity, prompt, login) {
 		s.append(card);
 	} else if (state === 'working') {
 		s.classList.add('working');
+		s.classList.toggle('compacting', compacting);
 		const stop = el('button', 'status-stop');
 		stop.type = 'button';
 		stop.title = 'Stop Claude (Esc)';
