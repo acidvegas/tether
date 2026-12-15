@@ -45,7 +45,8 @@ function stepSession(d) {
 
 // Desktop: the sessions the arrows would open, dimly on either side of the compose box.
 // Each is named by its repo, or outside one by its folder and the folder that's in: "projects/example".
-const hintName = (s) => s.repo ? s.project : tilde(s.cwd).replace(/\u200e/g, '').split('/').filter(Boolean).slice(-2).join('/');
+// The home folder itself is written out, as a lone "~" says little.
+const hintName = (s) => s.repo ? s.project : tilde(s.cwd).replace(/\u200e/g, '').split('/').filter(Boolean).slice(-2).join('/').replace(/^~$/, s.cwd);
 const hintsOn = () => !touch && localStorage.getItem('tether.hints') !== '0';
 function navHints() {
 	const order = hintsOn() && view ? currentOrder() : [];
