@@ -44,6 +44,8 @@ function stepSession(d) {
 }
 
 // Desktop: the sessions the arrows would open, dimly on either side of the compose box.
+// Each is named by its repo, or outside one by its folder and the folder that's in: "projects/example".
+const hintName = (s) => s.repo ? s.project : tilde(s.cwd).replace(/\u200e/g, '').split('/').filter(Boolean).slice(-2).join('/');
 const hintsOn = () => !touch && localStorage.getItem('tether.hints') !== '0';
 function navHints() {
 	const order = hintsOn() && view ? currentOrder() : [];
@@ -53,7 +55,7 @@ function navHints() {
 		if ($(id).hidden) continue;
 		const unread = s.state === 'idle' && unreadCount(s) > 0;
 		const title = s.title || s.prompt || dirName(s.cwd);
-		setText($(id).querySelector('.hint-name'), title);
+		setText($(id).querySelector('.hint-name'), hintName(s));
 		$(id).querySelector('.hint-dot').className = `hint-dot ${unread ? 'unread-dot' : s.state}`;
 		$(id).title = `${title} (${unread ? 'new messages' : STATE_LABEL[s.state] || s.state})`;
 	}

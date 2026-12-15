@@ -268,6 +268,7 @@ type liveSession struct {
 	Attached   int       `json:"attached"`
 	Icon       string    `json:"icon,omitempty"` // version of the repo's icon, for /api/icon
 	Project    string    `json:"project"`        // the repo's folder name, or the folder's outside a repo
+	Repo       bool      `json:"repo"`           // Cwd is inside a git repo
 }
 
 func (s *server) live() ([]liveSession, map[string]bool, error) {
@@ -306,6 +307,7 @@ func scanLive() ([]liveSession, map[string]bool, error) {
 		ls := liveSession{Name: l.Name, State: sessionState(l, st), Cwd: l.Cwd, SessionID: st.SessionID, Created: l.Created, Attached: l.Attached}
 		_, ls.Icon, _ = repoIcon(l.Cwd)
 		ls.Project = projectName(l.Cwd)
+		_, _, ls.Repo = gitRoot(l.Cwd)
 		if t, ok := transcripts.byPath(st.Transcript); ok {
 			ls.Title, ls.Prompt, ls.Updated = t.Title, t.Prompt, t.Modified
 			ls.Replies = followTranscript(st.Transcript)
