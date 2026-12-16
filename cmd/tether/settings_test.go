@@ -40,7 +40,7 @@ func TestSettings(t *testing.T) {
 		auth, path = r.Header.Get("Authorization"), r.URL.Path
 		io.Copy(io.Discard, r.Body)
 		if strings.HasSuffix(r.URL.Path, "/transcriptions") {
-			w.Write([]byte(`{"text":""}`))
+			w.Write([]byte(`{"text":"hello there"}`))
 			return
 		}
 		w.Write([]byte("mp3"))
@@ -59,8 +59,8 @@ func TestSettings(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	s.handleSettings(w, httptest.NewRequest("GET", "/", nil))
-	if b := w.Body.String(); strings.Contains(b, "secret1") || !strings.Contains(b, `"set":["TTS_KEY"]`) {
-		t.Fatalf("settings = %s, want the key's name only", b)
+	if b := w.Body.String(); strings.Contains(b, "secret1") || !strings.Contains(b, `"set":{"TTS_KEY":7}`) {
+		t.Fatalf("settings = %s, want the key's length only", b)
 	}
 	// the saved key is used for the same server, and never for another one
 	if w := post(s.handleTestSettings, settingsChange{Group: "tts", Values: map[string]string{"TTS_VOICE": "w"}}); w.Code != 200 || w.Body.String() != "mp3" || auth != "Bearer secret1" {
@@ -91,7 +91,10 @@ func TestSettings(t *testing.T) {
 			t.Errorf("save %+v = %d, want 400", c, w.Code)
 		}
 	}
-	if w := post(s.handleTestSettings, settingsChange{Group: "stt", Values: map[string]string{"STT_URL": srv.URL}}); w.Code != 200 || path != "/audio/transcriptions" {
+	if w := post(s.handleTestSettings, settingsChange{Group: "stt", Values: map[string]string{"STT_URL": srv.URL}}); w.Code != 400 {
+		t.Fatalf("stt test without a recording = %d", w.Code)
+	}
+	if w := post(s.handleTestSettings, settingsChange{Group: "stt", Values: map[string]string{"STT_URL": srv.URL}, Audio: make([]byte, 200<<10), Ext: "webm"}); w.Code != 200 || path != "/audio/transcriptions" || !strings.Contains(w.Body.String(), "hello there") {
 		t.Fatalf("stt test = %d %s", w.Code, w.Body)
 	}
 	if w := post(s.handleTestSettings, settingsChange{Group: "ntfy", Values: map[string]string{"NTFY_URL": srv.URL, "NTFY_TOPIC": "t"}}); w.Code != 200 || pushConfig() != nil {
@@ -115,6 +118,34 @@ func TestSettings(t *testing.T) {
 	}
 }
 
+func TestVoices(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var asked string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.URL.Path + " " + r.Header.Get("xi-api-key")
+		if r.Header.Get("xi-api-key") != "k" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Write([]byte(`{"voices":[{"voice_id":"x1","name":"Sarah","labels":{"a":"b"}}]}`))
+	}))
+	defer srv.Close()
+	s := &server{}
+	ask := func(provider, key string) *httptest.ResponseRecorder {
+		return post(s.handleVoices, settingsChange{Values: map[string]string{"TTS_PROVIDER": provider, "TTS_URL": srv.URL + "/v1", "TTS_KEY": key}})
+	}
+	if w := ask("elevenlabs", "k"); w.Code != 200 || asked != "/v1/voices k" || !strings.Contains(w.Body.String(), `{"voice_id":"x1","name":"Sarah"}`) {
+		t.Fatalf("voices = %d %s, asked %q", w.Code, w.Body, asked)
+	}
+	if w := ask("elevenlabs", "bad"); w.Code != http.StatusBadGateway {
+		t.Fatalf("wrong key = %d", w.Code)
+	}
+	asked = ""
+	if w := ask("openai", "k"); w.Code != 400 || asked != "" {
+		t.Fatalf("a custom server was asked: %d %q", w.Code, asked)
+	}
+}
+
 func TestAddHooks(t *testing.T) {
 	for name, in := range map[string]string{
 		"no file":    "",
@@ -123,7 +154,7 @@ func TestAddHooks(t *testing.T) {
 		"some hooks": "{\n  \"z\": 1.50,\n  \"hooks\": {\n    \"Stop\": [\n      {\"hooks\": [{\"type\": \"command\", \"command\": \"mine ]}\"}]}\n    ],\n    \"PreToolUse\": [],\n    \"Notification\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"/x/tether hook\"}]}]\n  },\n  \"a\": [1, {\"b\": null}]\n}",
 		"tools only": `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "tether hook"}]}]}}`,
 	} {
-		out, err := addHooks([]byte(in))
+		out, err := addHooks([]byte(in), "/home/u/.local/bin/tether")
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
@@ -141,7 +172,7 @@ func TestAddHooks(t *testing.T) {
 			}
 			rest = rest[i+1:]
 		}
-		if again, _ := addHooks(out); string(again) != string(out) {
+		if again, _ := addHooks(out, "/home/u/.local/bin/tether"); string(again) != string(out) {
 			t.Errorf("%s: adding twice changed it", name)
 		}
 	}
@@ -149,7 +180,7 @@ func TestAddHooks(t *testing.T) {
 		t.Errorf("missing = %v", m)
 	}
 	for _, bad := range []string{`{"hooks": `, `{"hooks": null}`, `{"hooks": {"Stop": null}}`, "// c\n{}"} {
-		if out, err := addHooks([]byte(bad)); err == nil && !json.Valid(out) {
+		if out, err := addHooks([]byte(bad), "tether"); err == nil && !json.Valid(out) {
 			t.Errorf("%q gave broken JSON: %s", bad, out)
 		}
 	}

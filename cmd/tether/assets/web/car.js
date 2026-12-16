@@ -274,30 +274,27 @@ function stopSpeaking() {
 	window.speechSynthesis?.cancel();
 }
 
-// Settings: the server voice, the voices the browser offers, and the speed. Some browsers fill the
+// Settings: the voices the browser offers, and the speed. Some browsers fill the
 // list in late, so it is asked for again a few times.
+const voicePick = $('voice-pick'), voiceRow = $('voice-row'), voiceNote = $('voice-note'); // settings.js moves them into the Voice card
 function renderVoices(tries = 0) {
-	const note = $('voice-note');
 	const voices = 'speechSynthesis' in window ? speechSynthesis.getVoices().filter((x) => /^en/i.test(x.lang)).sort((a, b) => a.name.localeCompare(b.name)) : [];
 	if (!voices.length && tries < 8 && 'speechSynthesis' in window) setTimeout(() => renderVoices(tries + 1), 250);
 	const cur = localStorage.getItem('tether.voice') || '';
 	const opts = [new Option('Default voice', '')];
-	if (serverVoice) opts.push(new Option(`${serverVoice} (server)`, 'server', false, cur === 'server'));
 	opts.push(...voices.map((x) => new Option(`${x.name}${/premium/i.test(x.voiceURI) ? ' (Premium)' : /enhanced/i.test(x.voiceURI) ? ' (Enhanced)' : ''} · ${x.lang}`, x.voiceURI, false, !!cur && x.voiceURI === cur)));
-	$('voice-pick').replaceChildren(...opts);
-	$('voice-row').hidden = opts.length < 2;
-	note.hidden = opts.length > 1;
-	note.textContent = 'This browser offers tether no voices to choose from, so car mode uses its default voice.';
+	voicePick.replaceChildren(...opts);
+	voiceRow.hidden = opts.length < 2;
+	voiceNote.hidden = opts.length > 1;
+	voiceNote.textContent = 'This browser offers tether no voices to choose from, so car mode uses its default voice.';
 	$('narrate-on').checked = narrateOn();
 	$('wheel-on').checked = localStorage.getItem('tether.car.wheel') === '1';
 	$('wheel-row').hidden = !('mediaSession' in navigator);
 	$('voice-rate').value = voiceRate();
 	$('voice-rate-val').textContent = `${voiceRate().toFixed(2)}×`;
-	const name = useServerVoice() ? serverVoice : (cur && voices.find((x) => x.voiceURI === cur)?.name) || 'Default';
-	$('voice-val').textContent = name;
 }
 if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => { if (!$('settings').hidden) renderVoices(); };
-$('voice-pick').onchange = (e) => { e.target.value ? localStorage.setItem('tether.voice', e.target.value) : localStorage.removeItem('tether.voice'); renderVoices(8); };
+voicePick.onchange = (e) => { e.target.value ? localStorage.setItem('tether.voice', e.target.value) : localStorage.removeItem('tether.voice'); renderVoices(8); };
 $('voice-rate').oninput = (e) => { localStorage.setItem('tether.voice.rate', e.target.value); renderVoices(8); };
 if (wheelOn()) wheelButtons(); // with the setting off the phone's own play and pause stay in charge
 carAudio.addEventListener('playing', () => { if (wheelOn()) { wheelButtons(); clog('handlers set again'); } });

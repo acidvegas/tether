@@ -140,6 +140,38 @@ func ttsRequest(ctx context.Context, cfg map[string]string, text string) (*http.
 	return req, nil
 }
 
+type elevenVoice struct {
+	ID   string `json:"voice_id"`
+	Name string `json:"name"`
+}
+
+// elevenVoices lists the voices in an ElevenLabs account.
+func elevenVoices(ctx context.Context, cfg map[string]string) ([]elevenVoice, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(cfg["TTS_URL"], "/")+"/voices", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", pushUA)
+	req.Header.Set("xi-api-key", cfg["TTS_KEY"])
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, errors.New("can't reach ElevenLabs")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil, errors.New("ElevenLabs won't list voices with that key")
+	}
+	var out struct {
+		Voices []elevenVoice `json:"voices"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&out); err != nil || resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("ElevenLabs: %s", resp.Status)
+	}
+	return out.Voices, nil
+}
+
 var ttsCache = struct {
 	sync.Mutex
 	m map[[32]byte][]byte

@@ -137,6 +137,7 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	mux.HandleFunc("GET /api/settings", s.handleSettings)
 	mux.HandleFunc("POST /api/settings", s.handleSaveSettings)
 	mux.HandleFunc("POST /api/settings/test", s.handleTestSettings)
+	mux.HandleFunc("POST /api/settings/voices", s.handleVoices)
 	mux.HandleFunc("GET /api/setup", s.handleSetup)
 	mux.HandleFunc("POST /api/setup/hooks", s.handleAddHooks)
 	mux.HandleFunc("POST /api/explain", s.handleExplain)

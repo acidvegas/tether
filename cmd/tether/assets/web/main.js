@@ -114,6 +114,18 @@ document.addEventListener('visibilitychange', () => {
 	if (view && view.mode === 'chat') pollChat(view, true);
 });
 
+// A tap outside a popup closes it, like Cancel. It has to start outside too, so selecting text in a
+// box and letting go past its edge doesn't close it.
+for (const d of document.querySelectorAll('dialog')) {
+	const outside = (e) => {
+		const r = d.getBoundingClientRect();
+		return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+	};
+	let began = false;
+	d.addEventListener('pointerdown', (e) => { began = outside(e); });
+	d.addEventListener('click', (e) => { if (began && outside(e)) d.close(); });
+}
+
 window.addEventListener('online', () => { // signal back: catch up now instead of at the next tick
 	refresh();
 	flushOutbox();

@@ -103,21 +103,11 @@ function tones(notes) {
 	}
 }
 
-// Settings > Notifications: phone alerts (ntfy pushes for every session, kept on the server) and
-// this browser's notifications.
-async function renderNotify() {
-	let push = { ready: false, on: false };
-	try { push = await api('/api/push'); } catch { /* shown as not set up */ }
-	$('push-on').checked = push.ready && push.on;
-	$('push-row').hidden = !push.ready;
+// Settings > Notifications: this browser's notifications. Phone alerts are the Ntfy card in settings.js.
+function renderNotify() {
 	$('notify-on').checked = notifyOn();
-	$('notify-row').hidden = touch; // phones rely on the pushes above
+	$('notify-row').hidden = touch; // phones rely on the phone alerts
 }
-
-$('push-on').onchange = async () => {
-	try { await api('/api/push', { on: $('push-on').checked }); } catch (e) { toast(e.message); }
-	renderNotify();
-};
 
 $('notify-on').onchange = async () => {
 	if (!$('notify-on').checked) {

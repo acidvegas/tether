@@ -157,7 +157,7 @@ func (g envGroup) merge(values map[string]string) (map[string]string, error) {
 			}
 		}
 	}
-	return next, g.check(next)
+	return next, nil
 }
 
 // saveFile replaces a file's text, following a symlink to the real file and keeping its mode.
@@ -189,16 +189,16 @@ func (s *server) pinOK(w http.ResponseWriter, pin string) bool {
 	return true
 }
 
-// handleSettings returns the saved server settings, with only the names of the keys that are set.
+// handleSettings returns the saved server settings, with only the length of each saved key, for its dots.
 func (s *server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"pin": s.pin.current() != nil}
 	for name, g := range envGroups {
-		cfg, values, set := readEnv(g.path()), map[string]string{}, []string{}
+		cfg, values, set := readEnv(g.path()), map[string]string{}, map[string]int{}
 		for _, k := range g.keys {
 			if !slices.Contains(g.secrets, k) {
 				values[k] = cfg[k]
 			} else if cfg[k] != "" {
-				set = append(set, k)
+				set[k] = len(cfg[k])
 			}
 		}
 		out[name] = map[string]any{"on": cfg != nil && g.check(cfg) == nil, "values": values, "set": set}
@@ -211,6 +211,8 @@ type settingsChange struct {
 	Values map[string]string `json:"values"`
 	Remove bool              `json:"remove"`
 	PIN    string            `json:"pin"`
+	Audio  []byte            `json:"audio"` // a transcription test: what you said, as base64
+	Ext    string            `json:"ext"`
 }
 
 // handleSaveSettings writes one server's settings, or removes its file.
@@ -233,7 +235,11 @@ func (s *server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		if _, err := g.merge(req.Values); err != nil {
+		next, err := g.merge(req.Values)
+		if err == nil {
+			err = g.check(next)
+		}
+		if err != nil {
 			httpError(w, err, http.StatusBadRequest)
 			return
 		}
@@ -254,10 +260,11 @@ func (s *server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleTestSettings tries a server with the page's values before they are saved: the voice says a
-// line, which is sent back to play, transcription gets a second of silence, and ntfy an alert.
+// line, which is sent back to play, transcription gets what you said, and ntfy an alert.
 func (s *server) handleTestSettings(w http.ResponseWriter, r *http.Request) {
 	var req settingsChange
-	if !readJSON(w, r, &req) {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2*sttMaxAudio)).Decode(&req); err != nil { // room for a recording
+		httpError(w, errors.New("bad request"), http.StatusBadRequest)
 		return
 	}
 	g, ok := envGroups[req.Group]
@@ -269,6 +276,9 @@ func (s *server) handleTestSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg, err := g.merge(req.Values)
+	if err == nil {
+		err = g.check(cfg)
+	}
 	if err != nil {
 		httpError(w, err, http.StatusBadRequest)
 		return
@@ -282,7 +292,15 @@ func (s *server) handleTestSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "stt":
-		_, err = transcribe(r.Context(), sttDefaults(cfg), silentWAV(), "wav")
+		if len(req.Audio) == 0 || !slices.Contains([]string{"mp4", "webm", "ogg"}, req.Ext) {
+			httpError(w, errors.New("no recording to test with"), http.StatusBadRequest)
+			return
+		}
+		var text string
+		if text, err = transcribe(r.Context(), sttDefaults(cfg), req.Audio, req.Ext); err == nil {
+			writeJSON(w, map[string]string{"text": text})
+			return
+		}
 	case "ntfy":
 		err = publish(cfg, map[string]any{"title": "Tether", "message": "Phone alerts work.", "tags": []string{"robot"}})
 	}
@@ -293,11 +311,27 @@ func (s *server) handleTestSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
-// silentWAV is a second of silence, 16 kHz mono.
-func silentWAV() []byte {
-	const size = 32000
-	h := []byte("RIFF\x24\x7d\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00data\x00\x7d\x00\x00")
-	return append(h, make([]byte, size)...)
+// handleVoices lists the voices of the ElevenLabs account whose key is on the page or saved. It needs
+// no PIN: the key only goes to ElevenLabs, and only voice names come back.
+func (s *server) handleVoices(w http.ResponseWriter, r *http.Request) {
+	var req settingsChange
+	if !readJSON(w, r, &req) {
+		return
+	}
+	cfg, err := envGroups["tts"].merge(req.Values)
+	if err == nil && cfg["TTS_PROVIDER"] != "elevenlabs" {
+		err = errors.New("only ElevenLabs lists its voices")
+	}
+	if err != nil {
+		httpError(w, err, http.StatusBadRequest)
+		return
+	}
+	voices, err := elevenVoices(r.Context(), ttsDefaults(cfg))
+	if err != nil {
+		httpError(w, err, http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, map[string]any{"voices": voices})
 }
 
 // hookEvents are the Claude Code hooks `tether hook` has to be in.
@@ -343,13 +377,17 @@ func missingHooks(data []byte) ([]string, error) {
 	return missing, nil
 }
 
-// hookEntry is what goes into each event's list.
-func hookEntry(prefix, indent string) string {
+// thisBin is the path of the running tether.
+func thisBin() string {
 	self, err := os.Executable()
 	if err != nil {
-		self = "tether"
+		return "tether"
 	}
-	self = strings.TrimSuffix(self, " (deleted)") // Linux says so once an upgrade has replaced the file
+	return strings.TrimSuffix(self, " (deleted)") // Linux says so once an upgrade has replaced the file
+}
+
+// hookEntry is what goes into each event's list, running the tether at self.
+func hookEntry(self, prefix, indent string) string {
 	if strings.ContainsFunc(self, func(r rune) bool {
 		return !strings.ContainsRune("/._-+", r) && (r < '0' || r > '9') && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z')
 	}) {
@@ -364,9 +402,9 @@ func hookEntry(prefix, indent string) string {
 	return string(b)
 }
 
-// addHooks adds `tether hook` to the events missing it. It only inserts text, so the rest of the
+// addHooks adds `tether hook`, run from bin, to the events missing it. It only inserts text, so the rest of the
 // file keeps its order, spacing and secrets exactly as they were.
-func addHooks(data []byte) ([]byte, error) {
+func addHooks(data []byte, bin string) ([]byte, error) {
 	missing, err := missingHooks(data)
 	if err != nil {
 		return nil, err
@@ -389,7 +427,7 @@ func addHooks(data []byte) ([]byte, error) {
 	}
 	for _, ev := range missing {
 		if at, ok := jsonClose(data, "hooks", ev); ok {
-			insert(at, 2, hookEntry(pad(3), indent))
+			insert(at, 2, hookEntry(bin, pad(3), indent))
 			continue
 		}
 		if _, ok := jsonClose(data, "hooks"); !ok {
@@ -400,7 +438,7 @@ func addHooks(data []byte) ([]byte, error) {
 		if !ok {
 			break
 		}
-		insert(at, 1, `"`+ev+`": [`+"\n"+pad(3)+hookEntry(pad(3), indent)+"\n"+pad(2)+"]")
+		insert(at, 1, `"`+ev+`": [`+"\n"+pad(3)+hookEntry(bin, pad(3), indent)+"\n"+pad(2)+"]")
 	}
 	if left, err := missingHooks(data); err != nil || len(left) > 0 {
 		return nil, errors.New("settings.json has an unusual layout, so the hooks have to be added by hand")
@@ -450,6 +488,23 @@ func jsonClose(data []byte, keys ...string) (int, bool) {
 
 func fileSum(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
 
+// tmuxCheck says whether tmux is there and new enough, with its version or what's wrong.
+func tmuxCheck(ctx context.Context) (bool, string) {
+	out, err := exec.CommandContext(ctx, "tmux", "-V").Output()
+	if err != nil {
+		return false, "Not found: install tmux 3.4 or newer"
+	}
+	text := strings.TrimSpace(string(out))
+	if m := regexp.MustCompile(`(\d+)\.(\d+)`).FindStringSubmatch(text); m != nil {
+		major, _ := strconv.Atoi(m[1])
+		minor, _ := strconv.Atoi(m[2])
+		if major > 3 || major == 3 && minor >= 4 {
+			return true, text
+		}
+	}
+	return false, text + " is too old: tether needs 3.4 or newer"
+}
+
 // handleSetup checks what tether needs on this machine.
 func (s *server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	type check struct {
@@ -459,17 +514,8 @@ func (s *server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
-	tm := check{Text: "Not found: install tmux 3.4 or newer"}
-	if out, err := exec.CommandContext(ctx, "tmux", "-V").Output(); err == nil {
-		tm.Text = strings.TrimSpace(string(out))
-		if m := regexp.MustCompile(`(\d+)\.(\d+)`).FindStringSubmatch(tm.Text); m != nil {
-			major, _ := strconv.Atoi(m[1])
-			minor, _ := strconv.Atoi(m[2])
-			if tm.OK = major > 3 || major == 3 && minor >= 4; !tm.OK {
-				tm.Text += " is too old: tether needs 3.4 or newer"
-			}
-		}
-	}
+	var tm check
+	tm.OK, tm.Text = tmuxCheck(ctx)
 
 	cl := check{Text: "Couldn't check the sign-in"}
 	cmd := exec.CommandContext(ctx, s.claude[0], "auth", "status")
@@ -487,7 +533,7 @@ func (s *server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	hooks := map[string]any{"ok": false, "path": claudeSettingsPath(), "entry": hookEntry("", "  ")}
+	hooks := map[string]any{"ok": false, "path": claudeSettingsPath(), "entry": hookEntry(thisBin(), "", "  ")}
 	data, err := os.ReadFile(claudeSettingsPath())
 	if err == nil || os.IsNotExist(err) {
 		var missing []string
@@ -518,7 +564,7 @@ func (s *server) handleAddHooks(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("settings.json changed in the meantime: check again and retry"), http.StatusConflict)
 		return
 	}
-	if data, err = addHooks(data); err == nil {
+	if data, err = addHooks(data, thisBin()); err == nil {
 		err = saveFile(claudeSettingsPath(), data)
 	}
 	if err != nil {
