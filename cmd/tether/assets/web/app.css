@@ -674,6 +674,7 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .compose-img button svg { width: 10px; height: 10px; stroke-width: 3; }
 .round-btn.attach { background: none; color: var(--text-2); display: none; }
 .round-btn.attach:hover { color: var(--text); }
+.view[data-mode="term"] #compose-attach { display: none; }
 /* desktop chat: attach sits at the left of the message box instead of in the header */
 @media (hover: hover) and (pointer: fine) {
 	.view[data-mode="chat"] .round-btn.attach { display: inline-flex; }
