@@ -1,4 +1,8 @@
+// tether - Developed by acidvegas in JavaScript (https://github.com/acidvegas)
+// cmd/tether/assets/web/car-core.js
 // Pure helpers for car mode. A classic script in the browser, a module under node --test.
+
+'use strict';
 
 // Hands-free car mode needs Android Chromium: the media button session, and an audio worklet for the mic.
 function handsfreeOK(ua, hasMediaSession, hasWorklet) {
@@ -51,7 +55,8 @@ function createLevelDetector(opts = DETECT) {
 
 // Neural detector tuning (Silero v5 through vad-web, see car-vad.js). The model scores each 32 ms frame
 // (512 samples at 16 kHz) from 0 to 1: speech starts at 0.6 held for 3 frames, and ends after 1.5 s below 0.35.
-// If it can't load and start in 3 s, the level detector takes over for the rest of the visit.
+// If it isn't ready in 3 s that listen uses the level detector and the next one tries again; if it fails
+// to load, the level detector takes over for the rest of the visit.
 const NEURAL = { model: 'v5', frameMs: 32, positiveSpeechThreshold: 0.6, negativeSpeechThreshold: 0.35, minSpeechFrames: 3, redemptionMs: 1500, loadMs: 3000 };
 
 // The settings vad-web's MicVAD takes, in its own names: it counts the minimum speech in ms, not frames.
@@ -161,14 +166,21 @@ function pickMic(inputs, saved) {
 }
 
 // A mic name short enough for a chip. Android Chromium reports "Default | Speakerphone | Headset earpiece
-// | Bluetooth headset", so only a label that says AirPods is called that.
+// | Bluetooth headset", so each of those reads differently; any other name is cut to fit.
+const MIC_CHIP_MAX = 16;
 function shortMicLabel(label) {
-	const l = String(label || '');
+	const l = String(label || '').trim();
 	if (/airpods/i.test(l)) return 'AirPods';
-	if (/bluetooth|headset/i.test(l)) return 'Headset';
-	return 'Phone';
+	if (/bluetooth/i.test(l)) return 'Bluetooth';
+	if (/earpiece/i.test(l)) return 'Earpiece';
+	if (/speaker/i.test(l)) return 'Speaker';
+	if (!l || /^default|built-in|iphone/i.test(l)) return 'Phone';
+	return l.length > MIC_CHIP_MAX ? `${l.slice(0, MIC_CHIP_MAX - 1).trim()}…` : l;
 }
 
 const micChipText = (pick, saved) => (pick.missing ? `Phone (${shortMicLabel(saved && saved.label)} not connected)` : shortMicLabel(pick.label));
 
-if (typeof module === 'object') module.exports = { pickMic, shortMicLabel, micChipText, handsfreeOK, DETECT, rmsDb, createLevelDetector, NEURAL, neuralOptions, detectorModeOf, createNeuralGate, isJunk, cueWav, listenEnd, detectorEnd, shouldSend };
+// A Bluetooth mic puts the headset in call audio while it listens, where its own buttons may not reach tether.
+const callAudioMic = (label) => /bluetooth|airpods/i.test(String(label || ''));
+
+if (typeof module === 'object') module.exports = { pickMic, shortMicLabel, micChipText, callAudioMic, handsfreeOK, DETECT, rmsDb, createLevelDetector, NEURAL, neuralOptions, detectorModeOf, createNeuralGate, isJunk, cueWav, listenEnd, detectorEnd, shouldSend };

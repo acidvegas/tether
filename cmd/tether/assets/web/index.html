@@ -113,7 +113,7 @@
 		<div id="srv-stt"></div>
 		<div class="set-card">
 			<label class="set-row set-toggle"><span class="set-name">Narrate while working<small>Says what Claude is thinking as it works</small></span><input type="checkbox" id="narrate-on"></label>
-			<div class="set-row set-choice" id="detector-row" role="radiogroup" aria-labelledby="detector-name"><span class="set-name" id="detector-name">Speech detection<small>How hands-free listening hears that you stopped talking. Auto uses a speech model, falling back to Basic if it can't load.</small></span><span class="set-seg"><label><input type="radio" name="detector" value="auto">Auto (neural)</label><label><input type="radio" name="detector" value="basic">Basic</label></span></div>
+			<div class="set-row set-choice" id="detector-row" role="radiogroup" aria-labelledby="detector-name" aria-describedby="detector-desc" hidden><span class="set-name"><span id="detector-name">Speech detection</span><small id="detector-desc">How hands-free listening hears that you stopped talking. Auto uses a speech model, falling back to Basic if it can't load.</small></span><span class="set-seg"><label><input type="radio" name="detector" value="auto">Auto (neural)</label><label><input type="radio" name="detector" value="basic">Basic</label></span></div>
 			<label class="set-row set-toggle" id="wheel-row"><span class="set-name">Steering wheel controls<small>Experimental. Next track talks and sends when you stop; previous says again. Pauses your music.</small></span><input type="checkbox" id="wheel-on"></label>
 		</div>
 	</section>
@@ -211,7 +211,7 @@
 				<button type="button" id="car-send" class="car-side send" aria-label="Send" title="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg></button>
 			</span>
 		</div>
-		<div class="car-microw">
+		<div id="car-microw" class="car-microw" hidden>
 			<button type="button" id="car-micpick" class="car-chip" aria-label="Microphone: Phone, tap to change" hidden>Phone</button>
 			<p id="car-mic-hint" class="car-mic-hint"></p>
 		</div>

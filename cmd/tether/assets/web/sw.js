@@ -77,8 +77,16 @@ async function vadFile(e) {
 	const hit = await cache.match(e.request);
 	if (hit) return hit;
 	const res = await fetch(e.request);
-	if (res.status === 200 && res.type === 'basic') e.waitUntil(cache.put(e.request, res.clone()));
+	if (vadKeepable(res)) e.waitUntil(cache.put(e.request, res.clone()));
 	return res;
+}
+
+// Only the file itself is kept forever: with a PIN set, a request before signing in gets the sign-in
+// page (200, HTML, no-store), which would otherwise stand in for the file until the cache is bumped.
+function vadKeepable(res) {
+	return res.status === 200 && res.type === 'basic'
+		&& !/text\/html/i.test(res.headers.get('Content-Type') || '')
+		&& !/no-store/i.test(res.headers.get('Cache-Control') || '');
 }
 
 // The app's own files never change within a version, so the kept copy is the right one.
