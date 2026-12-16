@@ -777,6 +777,19 @@ func TestParsePrompt(t *testing.T) {
 	if !ok || len(p.Options) != 3 || p.Options[1].Label != "Yes, and don't ask again for git * commands in /home/user/dev/project" || p.Options[2].Label != "No" {
 		t.Fatalf("wrapped option = %+v %v", p, ok)
 	}
+	// taller than the pane: the title and the rule above it are scrolled off
+	p, ok = parsePrompt([]string{
+		" │ echo 20",
+		" │ git push",
+		" Do you want to proceed?",
+		" ❯ 1. Yes",
+		"   2. No",
+		" ↑ 10 more lines",
+		" tab to amend · esc to cancel",
+	})
+	if !ok || p.Title != "" || p.Body != "│ echo 20\n│ git push" || !p.cancel {
+		t.Fatalf("cut prompt = %+v %v", p, ok)
+	}
 	if p, ok := parsePrompt([]string{"Steps:", "1. build", "2. test", "", "✻ Working…"}); !ok || p.cancel {
 		t.Fatalf("a numbered list in a reply = %+v %v, want parsed without the cancel hint", p, ok)
 	}
@@ -785,6 +798,29 @@ func TestParsePrompt(t *testing.T) {
 	}
 	if _, ok := parsePrompt([]string{"──────────", "❯ "}); ok {
 		t.Fatal("parsed an idle prompt as a menu")
+	}
+}
+
+func TestPromptTool(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	call := func(id, cmd string) string {
+		return `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"` + id + `","name":"Bash","input":{"command":"` + cmd + `"}}]}}` + "\n"
+	}
+	p := Prompt{Body: "Push the repo\n│ git push origin\n│ main"}
+	push := toolEvent("a", "Bash", []byte(`{"command":"git push origin main"}`))
+	if got := promptTool(p, path, &push); got == nil || got.ID != "a" {
+		t.Fatalf("no transcript yet = %+v, want the hook's call", got)
+	}
+	os.WriteFile(path, []byte(call("a", "git push origin main")+call("b", "uptime")), 0o600)
+	if got := promptTool(p, path, nil); got == nil || got.ID != "a" {
+		t.Fatalf("parallel calls = %+v, want the one on screen", got)
+	}
+	if got := promptTool(Prompt{}, path, &push); got == nil || got.ID != "a" {
+		t.Fatalf("nothing on screen = %+v, want the hook's call", got)
+	}
+	os.WriteFile(path, []byte(call("a", "git push origin main")+`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"ok"}]}}`+"\n"), 0o600)
+	if got := promptTool(p, path, &push); got != nil {
+		t.Fatalf("answered call = %+v, want none", got)
 	}
 }
 

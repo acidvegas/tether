@@ -641,6 +641,7 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 				resp["state"] = "waiting"
 				break
 			}
+			p.Tool = promptTool(p, path, readStates()[l.Name].Tool)
 			resp["state"], resp["prompt"] = "waiting", p
 			break
 		}
@@ -648,6 +649,7 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	case "waiting":
 		if _, asking := pendingAsk(path); !asking {
 			if p, ok := panePrompt(l.Name); ok {
+				p.Tool = promptTool(p, path, readStates()[l.Name].Tool)
 				resp["prompt"] = p
 			} else if readStates()[l.Name].Event == "PreToolUse" {
 				// the question or plan was just answered and Claude carries on; the hook saying so lags

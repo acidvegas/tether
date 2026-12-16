@@ -297,16 +297,7 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 			json.Unmarshal(b.Input, &in)
 			events = append(events, ChatEvent{K: "ask", ID: b.ID, Questions: in.Questions})
 		case b.Type == "tool_use":
-			code, lang := toolCode(b.Name, b.Input)
-			ev := ChatEvent{K: "tool", ID: b.ID, Name: b.Name, Summary: toolSummary(b.Name, b.Input), Code: code, Lang: lang}
-			if lang == "diff" { // an edit: the file's language colours the code inside the diff
-				var in struct {
-					FilePath string `json:"file_path"`
-				}
-				json.Unmarshal(b.Input, &in)
-				ev.FileLang = langForPath(in.FilePath)
-			}
-			events = append(events, ev)
+			events = append(events, toolEvent(b.ID, b.Name, b.Input))
 		case b.Type == "tool_result":
 			ev := ChatEvent{K: "result", ID: b.ToolUseID, Text: clip(resultText(b.Content), chatResultMax), Error: b.IsError}
 			if part := firstImagePart(b.Content); part >= 0 {
@@ -335,6 +326,20 @@ func appendUser(events []ChatEvent, e ChatEvent) []ChatEvent {
 		return events
 	}
 	return append(events, e)
+}
+
+// toolEvent is a tool call as the chat shows it.
+func toolEvent(id, name string, input json.RawMessage) ChatEvent {
+	code, lang := toolCode(name, input)
+	ev := ChatEvent{K: "tool", ID: id, Name: name, Summary: toolSummary(name, input), Code: code, Lang: lang}
+	if lang == "diff" { // an edit: the file's language colours the code inside the diff
+		var in struct {
+			FilePath string `json:"file_path"`
+		}
+		json.Unmarshal(input, &in)
+		ev.FileLang = langForPath(in.FilePath)
+	}
+	return ev
 }
 
 // toolCode is the body shown inside a tool call: the command for Bash, the file content for Write
@@ -786,6 +791,43 @@ func pendingTool(path string) (string, bool) {
 	return "", false
 }
 
+// promptTool returns the tool call a permission prompt is asking about: the one the PreToolUse hook
+// last reported, or one in the transcript with no result yet. With several calls waiting, it is the
+// one that has the most of the screen's lines in it.
+func promptTool(p Prompt, path string, hook *ChatEvent) *ChatEvent {
+	events, _, _ := readChat(path, -1)
+	answered := map[string]bool{}
+	for _, e := range events {
+		if e.K == "result" {
+			answered[e.ID] = true
+		}
+	}
+	var calls []ChatEvent
+	if hook != nil && !answered[hook.ID] {
+		calls = append(calls, *hook)
+	}
+	for i := len(events) - 1; i >= 0; i-- {
+		if e := events[i]; e.K == "tool" && !answered[e.ID] {
+			calls = append(calls, e)
+		}
+	}
+	squash := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	var best *ChatEvent
+	most := -1
+	for i, c := range calls {
+		text, n := squash(c.Summary+"\n"+c.Code), 0
+		for _, l := range strings.Split(p.Body, "\n") {
+			if l = squash(strings.TrimPrefix(strings.TrimSpace(l), "│")); l != "" && strings.Contains(text, l) {
+				n++
+			}
+		}
+		if n > most {
+			best, most = &calls[i], n
+		}
+	}
+	return best
+}
+
 // Answer is the reply to one question: 1-based option numbers, or free text for a single-select question.
 type Answer struct {
 	Choices []int  `json:"choices"`
@@ -965,6 +1007,7 @@ type Prompt struct {
 	Question string         `json:"question"`
 	Body     string         `json:"body,omitempty"` // what it asks about, like the command, between the title and the question
 	Options  []PromptOption `json:"options"`
+	Tool     *ChatEvent     `json:"tool,omitempty"` // the tool call it asks about, whole: the screen's copy is cut to the pane
 	trust    bool           // the folder trust screen
 	cancel   bool           // the line under the options is Claude Code's "Esc to cancel" hint
 }
@@ -978,6 +1021,7 @@ type PromptOption struct {
 var (
 	promptOptionRe = regexp.MustCompile(`^\s*(?:❯\s*)?([1-9])\.\s+(.+?)\s*$`)
 	promptRuleRe   = regexp.MustCompile(`^\s*[─━]{10,}\s*$`)
+	promptCutRe    = regexp.MustCompile(`^\s*↑ \d+ more lines?\s*$`) // under the options of a prompt taller than the pane
 )
 
 // draftHint is the line Claude Code shows under a menu while its message box has text in it: the
@@ -1145,7 +1189,14 @@ func parsePrompt(lines []string) (Prompt, bool) {
 			break
 		}
 	}
-	for i := start - 1; i >= 0; i-- {
+	rest := lines[end+1:]
+	for len(rest) > 0 && (strings.TrimSpace(rest[0]) == "" || promptCutRe.MatchString(rest[0])) {
+		if promptCutRe.MatchString(rest[0]) { // its title and rule are above the pane: what's left of the body
+			p.Body = promptBody(lines[:max(q, 0)])
+		}
+		rest = rest[1:]
+	}
+	for i := start - 1; i >= 0 && p.Body == ""; i-- {
 		if promptRuleRe.MatchString(lines[i]) {
 			for j := i + 1; j < start; j++ {
 				if t := strings.TrimSpace(lines[j]); t != "" {
@@ -1160,12 +1211,7 @@ func parsePrompt(lines []string) (Prompt, bool) {
 	if len(p.Options) < 2 || p.Question == "" {
 		return Prompt{}, false
 	}
-	for _, l := range lines[end+1:] {
-		if t := strings.TrimSpace(l); t != "" {
-			p.cancel = strings.Contains(strings.ToLower(t), "esc to cancel")
-			break
-		}
-	}
+	p.cancel = len(rest) > 0 && strings.Contains(strings.ToLower(rest[0]), "esc to cancel")
 	return p, true
 }
 

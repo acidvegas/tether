@@ -762,10 +762,9 @@ async function warmVoice() {
 
 // The words for a prompt on screen: what Claude wants to do, then the choice.
 function promptSpeech(v, prompt) {
-	const tool = [...v.chat.tools.values()].reverse().find((t) => (t.item || t.card).classList.contains('running'));
-	const head = tool && (tool.item || tool.card).querySelector('.tool-head');
-	const name = head?.querySelector('.tool-name')?.textContent || '';
-	const sum = (head?.querySelector('.tool-sum')?.textContent || '').replace(/^ · /, '');
+	const tool = prompt.tool;
+	const name = tool?.name || '';
+	const sum = tool?.summary || '';
 	if (!tool) return `${prompt.question} ${prompt.options.map((o) => o.label).join(', or ')}?`;
 	const cmd = (tool.code || '').replace(/\s+/g, ' ').trim();
 	const isCmd = !sum || (cmd && cmd.startsWith(sum.replace(/…$/, '').slice(0, 30))); // no description: the summary is the command itself
@@ -789,8 +788,7 @@ async function carUpdate(v, data, wasLive) {
 	}
 	const openAsk = [...c.asks.values()].some((a) => !a.classList.contains('done')); // read out above, from the transcript
 	if (data.state === 'waiting' && data.prompt && !openAsk) {
-		const running = [...c.tools].reverse().find(([, t]) => (t.item || t.card).classList.contains('running'));
-		const key = JSON.stringify([data.prompt.question, data.prompt.options.map((o) => o.label), running?.[0] || '']);
+		const key = JSON.stringify([data.prompt.question, data.prompt.options.map((o) => o.label), data.prompt.tool?.id || '']);
 		if (key !== car.prompt) { car.prompt = key; carSay(car, { text: promptSpeech(v, data.prompt) }, here); }
 	} else car.prompt = '';
 	if (data.state !== 'waiting') car.pending = null; // answered, here or elsewhere

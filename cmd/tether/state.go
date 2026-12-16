@@ -23,12 +23,13 @@ const idleAfter = 45 * time.Second
 
 // HookState is what the Claude Code hooks last reported for a session.
 type HookState struct {
-	State      string `json:"state"` // working, waiting, idle
-	Event      string `json:"event"`
-	SessionID  string `json:"session_id"`
-	Transcript string `json:"transcript"`
-	Cwd        string `json:"cwd"`
-	Updated    int64  `json:"updated"`
+	State      string     `json:"state"` // working, waiting, idle
+	Event      string     `json:"event"`
+	SessionID  string     `json:"session_id"`
+	Transcript string     `json:"transcript"`
+	Cwd        string     `json:"cwd"`
+	Updated    int64      `json:"updated"`
+	Tool       *ChatEvent `json:"tool,omitempty"` // the call PreToolUse reported, kept while a prompt asks about it
 }
 
 func sessionsDir() string { return filepath.Join(stateDir(), "sessions") }
@@ -189,6 +190,7 @@ func cmdHook() {
 		Cwd              string          `json:"cwd"`
 		Tool             string          `json:"tool_name"`
 		ToolInput        json.RawMessage `json:"tool_input"`
+		ToolUseID        string          `json:"tool_use_id"`
 		NotificationType string          `json:"notification_type"`
 		Message          string          `json:"message"`
 		Source           string          `json:"source"`  // SessionStart: startup, resume, clear, compact
@@ -210,7 +212,15 @@ func cmdHook() {
 	if st == "" {
 		return
 	}
-	writeState(name, HookState{State: st, Event: in.Event, SessionID: in.SessionID, Transcript: in.Transcript, Cwd: in.Cwd, Updated: time.Now().Unix()})
+	var tool *ChatEvent
+	switch {
+	case in.Event == "PreToolUse" && in.Tool != "AskUserQuestion":
+		ev := toolEvent(in.ToolUseID, in.Tool, in.ToolInput)
+		tool = &ev
+	case in.Event == "Notification":
+		tool = last.Tool
+	}
+	writeState(name, HookState{State: st, Event: in.Event, SessionID: in.SessionID, Transcript: in.Transcript, Cwd: in.Cwd, Updated: time.Now().Unix(), Tool: tool})
 	if _, ok := pendingRename(name); ok && st == "idle" {
 		if self, err := os.Executable(); err == nil {
 			cmd := exec.Command(self, "rename", name)

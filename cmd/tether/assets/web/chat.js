@@ -737,7 +737,7 @@ function renderEvent(v, e) {
 		follow(c, item);
 		g.tools.push(e.name);
 		g.running++;
-		c.tools.set(e.id, { item, g, code: e.code, lang: e.lang });
+		c.tools.set(e.id, { item, g });
 		groupSummary(g);
 		break;
 	}
@@ -975,15 +975,13 @@ function chatStatus(v, state, activity, prompt, login) {
 		s.classList.add('has-prompt');
 		const card = el('div', 'ask');
 		if (prompt.title) card.append(el('div', 'ask-head', prompt.title.toUpperCase()));
-		// the tool call it asks about, whole and coloured from the transcript; the screen's copy is cut to the pane
-		const [toolId, tool] = [...v.chat.tools].reverse().find(([, t]) => (t.item || t.card).classList.contains('running')) || [];
-		if (tool?.card) card.append(editBody(tool.e)); // a file edit: the change itself
+		const tool = prompt.tool; // the tool call it asks about, whole; the screen's copy is cut to the pane
+		if (EDIT_TOOLS.has(tool?.name)) card.append(editBody(tool)); // a file edit: the change itself
 		else if (tool?.code) {
 			if (tool.lang === 'bash' && DESTRUCTIVE_RE.test(tool.code)) card.append(el('div', 'ask-danger', 'destructive'));
-			else if (/^mcp__/.test(tool.item?.toolName || '')) card.append(el('div', 'ask-tool', toolLabel(tool.item.toolName))); // its input alone doesn't say what it runs
-			if (tool.code !== '{}' && tool.item?.toolName !== 'ExitPlanMode') card.append(codeBlock(tool.code, tool.lang, 'ask-body')); // a plan already shows above the card
+			else if (/^mcp__/.test(tool.name)) card.append(el('div', 'ask-tool', toolLabel(tool.name))); // its input alone doesn't say what it runs
+			if (tool.code !== '{}' && tool.name !== 'ExitPlanMode') card.append(codeBlock(tool.code, tool.lang, 'ask-body')); // a plan already shows above the card
 		} else if (prompt.body) card.append(el('pre', 'ask-body', prompt.body));
-		else if (tool) card.append((tool.item || tool.card).querySelector('.tool-head').cloneNode(true));
 		card.append(askText(prompt.question));
 		const why = el('div', 'ask-explain');
 		why.hidden = true;
@@ -1010,7 +1008,7 @@ function chatStatus(v, state, activity, prompt, login) {
 		const term = el('button', 'btn', 'Open terminal');
 		term.onclick = () => setMode(v, 'term');
 		const foot = el('div', 'ask-foot');
-		if (toolId) { // Claude Haiku explains the call in a sentence or two
+		if (tool) { // Claude Haiku explains the call in a sentence or two
 			const ex = el('button', 'btn ghost', 'What does this do?');
 			ex.onclick = async () => {
 				ex.disabled = true;
@@ -1018,7 +1016,7 @@ function chatStatus(v, state, activity, prompt, login) {
 				why.classList.remove('err');
 				why.textContent = 'Asking Haiku…';
 				try {
-					why.textContent = (await api('/api/explain', { name: v.name, id: toolId })).text;
+					why.textContent = (await api('/api/explain', { name: v.name, id: tool.id })).text;
 					ex.remove();
 				} catch (x) {
 					why.classList.add('err');
