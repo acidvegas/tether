@@ -12,6 +12,6 @@ done
 
 [ -x .venv/bin/python ] || python3 -m venv .venv
 .venv/bin/pip install --quiet --disable-pip-version-check -r tests/requirements.txt
-.venv/bin/playwright install webkit > /dev/null
+PLAYWRIGHT_SKIP_BROWSER_GC=1 .venv/bin/playwright install webkit > /dev/null # without it, the browsers of your other projects can get deleted
 
 exec .venv/bin/python -B tests/offline.py "$@"

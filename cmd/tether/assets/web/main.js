@@ -10,6 +10,8 @@ function go(name) {
 
 function route() {
 	const m = location.hash.match(/^#\/s\/([a-z0-9_-]+)$/);
+	const doc = location.hash.match(/^#\/docs(?:\/([a-z0-9-]+))?$/);
+	if (!doc) $('docs').hidden = true;
 	if (m) {
 		if (!view || view.name !== m[1]) openView(m[1]);
 		return;
@@ -26,6 +28,12 @@ function route() {
 		return;
 	}
 	closeSettings();
+	if (doc) {
+		$('home').hidden = true;
+		openDocs(doc[1]);
+		startPolling();
+		return;
+	}
 	$('home').hidden = false;
 	renderLive();
 	renderRecent();
@@ -52,7 +60,7 @@ function nextStep(d) {
 	if (d > 0) {
 		const again = (s) => priority(s) < 2 && priority(s) < leftAt.get(s.name);
 		let s = order.find((x) => !back.includes(x.name) || again(x));
-		if (!s) { back = []; s = order[0]; }
+		if (!s) { s = order.find((x) => x.name !== back[back.length - 1]) || order[0]; back = []; } // over again, but not straight back to the last one
 		back = [...back.filter((n) => n !== s.name), ...here];
 		return { name: s.name, trail: [...back, s.name], at: back.length };
 	}
@@ -81,7 +89,7 @@ function navHints() {
 	for (const [id, d] of [['hint-prev', -1], ['hint-next', 1]]) {
 		const step = on && nextStep(d);
 		const s = step && live.find((x) => x.name === step.name);
-		$(id).hidden = !s;
+		$(id).hidden = !s || (d < 0 && step.name === nextStep(1)?.name); // both ways lead to the same one: shown once, on the right
 		if ($(id).hidden) continue;
 		const unread = s.state === 'idle' && unreadCount(s) > 0;
 		const title = s.title || s.prompt || dirName(s.cwd);
@@ -93,13 +101,18 @@ function navHints() {
 $('hint-prev').onclick = () => stepSession(-1);
 $('hint-next').onclick = () => stepSession(1);
 $('hints-sec').hidden = touch;
+// Desktop: a wider chat and message box
+const wideMode = () => document.documentElement.classList.toggle('wide', $('wide-on').checked);
+$('wide-on').checked = localStorage.getItem('tether.wide') === '1';
+$('wide-on').onchange = (e) => { localStorage.setItem('tether.wide', e.target.checked ? '1' : '0'); wideMode(); };
+wideMode();
 $('hints-on').checked = hintsOn();
 $('hints-on').onchange = (e) => localStorage.setItem('tether.hints', e.target.checked ? '1' : '0');
 
 document.addEventListener('keydown', (e) => {
 	if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
 	const t = e.target;
-	if (t.closest?.('.xterm, dialog') || !$('viewer').hidden || !$('settings').hidden || document.querySelector('dialog[open]')) return; // the terminal and dialogs keep their arrows
+	if (t.closest?.('.xterm, dialog') || !$('viewer').hidden || !$('settings').hidden || !$('docs').hidden || document.querySelector('dialog[open]')) return; // the terminal and dialogs keep their arrows
 	if ((t.matches?.('input, textarea') && t.value) || t.isContentEditable) return; // moving the cursor in typed text
 	e.preventDefault();
 	stepSession(e.key === 'ArrowRight' ? 1 : -1);

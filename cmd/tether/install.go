@@ -26,8 +26,9 @@ import (
 )
 
 // `tether install` sets tether up for this user: the binary in ~/.local/bin, a service that runs the
-// web UI from boot, and the Claude Code hooks. `tether uninstall` takes the three out again. Neither
-// touches running sessions, or a service file that is already there.
+// web UI from boot, the Claude Code hooks, and a line in the shell's startup file (see shell.go).
+// `tether uninstall` takes them out again. Neither touches running sessions, or a service file that
+// is already there.
 
 const systemdUnit = `# tether web UI, written by "tether install"
 
@@ -126,7 +127,15 @@ func serviceFile(bin string, args []string) (string, error) {
 // listenRe finds the address in a service file, also one written by hand.
 var listenRe = regexp.MustCompile(`-listen[ =]([^\s'"<]+)`)
 
-// confirm asks a yes or no question on the terminal; Enter is yes.
+// ask asks a yes or no question on the terminal; Enter is yes.
+func ask(question string) bool {
+	fmt.Print("\n" + question + " [Y/n] ")
+	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	a := strings.ToLower(strings.TrimSpace(line))
+	return line != "" && (a == "" || a == "y" || a == "yes")
+}
+
+// confirm asks whether to go on, unless yes was given already.
 func confirm(yes bool) error {
 	if yes {
 		return nil
@@ -134,9 +143,7 @@ func confirm(yes bool) error {
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		return errors.New("run it in a terminal, or add -yes")
 	}
-	fmt.Print("\nContinue? [Y/n] ")
-	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-	if a := strings.ToLower(strings.TrimSpace(line)); line == "" || (a != "" && a != "y" && a != "yes") {
+	if !ask("Continue?") {
 		return errors.New("nothing was changed")
 	}
 	return nil
@@ -229,6 +236,12 @@ func cmdInstall(args []string) error {
 	if err != nil {
 		return err
 	}
+	rc := shellFile(os.Getenv("SHELL"))
+	rcData, err := os.ReadFile(rc)
+	if err != nil && rc != "" && !os.IsNotExist(err) {
+		return err
+	}
+	hasLine, ownClaude := strings.Contains(string(rcData), shellLine), ownClaudeRe.Match(rcData)
 
 	fmt.Println("This will:")
 	if copyBin {
@@ -244,6 +257,10 @@ func cmdInstall(args []string) error {
 	}
 	if err := confirm(*yes); err != nil {
 		return err
+	}
+	addLine := rc != "" && !hasLine && !ownClaude
+	if addLine && !*yes {
+		addLine = ask(fmt.Sprintf("Should typing claude in a terminal open it in Tether? That adds this line to %s:\n\n      %s\n\nAdd it?", rc, shellLine))
 	}
 	fmt.Println()
 
@@ -264,6 +281,11 @@ func cmdInstall(args []string) error {
 			return err
 		}
 		if err := saveFile(settings, withHooks); err != nil {
+			return err
+		}
+	}
+	if addLine {
+		if err := saveFile(rc, addShellLine(rcData)); err != nil {
 			return err
 		}
 	}
@@ -294,7 +316,15 @@ func cmdInstall(args []string) error {
 	if !slices.Contains(filepath.SplitList(os.Getenv("PATH")), filepath.Dir(bin)) {
 		fmt.Printf("Add %s to your PATH to use the tether command.\n", filepath.Dir(bin))
 	}
-	fmt.Println("Phone access and running claude in Tether from a terminal: https://tether.acid.vegas/docs.html")
+	switch {
+	case addLine:
+		fmt.Println("Typing claude in a new terminal now opens it in Tether.")
+	case ownClaude:
+		fmt.Printf("%s has a claude function or alias of its own, so it was left alone. This line can replace it:\n\n  %s\n\n", rc, shellLine)
+	case !hasLine:
+		fmt.Println("To open Claude in Tether from a terminal, use: tether run")
+	}
+	fmt.Println("Phone access and everything else: https://tether.acid.vegas/docs.html")
 	return nil
 }
 
@@ -363,9 +393,16 @@ func cmdUninstall(args []string) error {
 	if err != nil {
 		return err
 	}
+	rcs := map[string][]byte{} // startup files with tether's line, and their text without it
+	for _, shell := range []string{"zsh", "bash"} {
+		rc := shellFile(shell)
+		if text, err := os.ReadFile(rc); err == nil && !bytes.Equal(removeShellLine(text), text) {
+			rcs[rc] = removeShellLine(text)
+		}
+	}
 	_, binErr := os.Lstat(bin)
 	_, serviceErr := os.Stat(service)
-	if binErr != nil && serviceErr != nil && bytes.Equal(without, data) {
+	if binErr != nil && serviceErr != nil && bytes.Equal(without, data) && len(rcs) == 0 {
 		return errors.New("tether isn't installed")
 	}
 
@@ -375,6 +412,9 @@ func cmdUninstall(args []string) error {
 	}
 	if !bytes.Equal(without, data) {
 		fmt.Printf("  - take tether's hooks out of %s\n", settings)
+	}
+	for rc := range rcs {
+		fmt.Printf("  - take the claude line out of %s\n", rc)
 	}
 	if binErr == nil {
 		fmt.Printf("  - delete %s\n", bin)
@@ -399,6 +439,11 @@ func cmdUninstall(args []string) error {
 	}
 	if !bytes.Equal(without, data) {
 		if err := saveFile(settings, without); err != nil {
+			return err
+		}
+	}
+	for rc, text := range rcs {
+		if err := saveFile(rc, text); err != nil {
 			return err
 		}
 	}

@@ -42,7 +42,7 @@
 	<aside class="side">
 		<p>Getting started</p>
 		<a href="#install">Install</a>
-		<a href="#wrapper">zsh wrapper</a>
+		<a href="#wrapper">Claude in a terminal</a>
 		<a href="#hooks">Hooks</a>
 		<a href="#service">Web UI service</a>
 		<a href="#commands">Commands</a>
@@ -68,7 +68,7 @@
 
 	<article class="content">
 		<h1>Documentation</h1>
-		<p>Tether starts every interactive Claude Code session in its own tmux session and serves a web UI that lists them. You need Linux or macOS, zsh, tmux 3.4 or newer and Claude Code.</p>
+		<p>Tether starts every interactive Claude Code session in its own tmux session and serves a web UI that lists them. You need Linux or macOS, tmux 3.4 or newer and Claude Code.</p>
 
 		<h2 id="install">Install</h2>
 		<p>Download the binary for your system from the <a href="https://github.com/acidvegas/tether/releases/latest">latest release</a> and check it against <code>SHA256SUMS</code>, or build it with Go 1.27:</p>
@@ -80,25 +80,14 @@
 			<li>runs the web UI from boot, on <code>http://127.0.0.1:3000</code></li>
 			<li>adds the <a href="#hooks">hooks</a> to Claude Code's settings</li>
 		</ul>
-		<p><code>-listen</code> sets another address, <code>-root</code> the folder new sessions can start in, and <code>-yes</code> skips the question. Run it again with a newer binary to upgrade; a service file that's already there is kept as it is. <code>tether uninstall</code> undoes all three and leaves running sessions alone.</p>
+		<p><code>-listen</code> sets another address, <code>-root</code> the folder new sessions can start in, and <code>-yes</code> skips the question. Run it again with a newer binary to upgrade; a service file that's already there is kept as it is. <code>tether uninstall</code> undoes it all and leaves running sessions alone.</p>
 		<p>The binary embeds the web UI, fonts and libraries. Nothing loads from a CDN.</p>
 
-		<h2 id="wrapper">zsh wrapper</h2>
-		<p>Add this to your <code>.zshrc</code> so an interactive <code>claude</code> runs inside Tether:</p>
-<pre><code>function claude {
-	local a sub
-	for a in "$@"; do
-		[[ $a == (-p|--print|-v|--version|-h|--help) ]] &amp;&amp; { command claude "$@"; return; }
-		[[ -z $sub &amp;&amp; $a != -* ]] &amp;&amp; sub=$a
-	done
-	if [[ -n $TETHER_SESSION || $TETHER == 0 || ! -t 0 || ! -t 1 ]] || (( ! $+commands[tether] )) \
-		|| [[ $sub == (agents|attach|auth|auto-mode|doctor|gateway|import|install|kill|logs|mcp|plugin|plugins|purge|respawn|rm|setup-token|stop|ultrareview|update|upgrade) ]]; then
-		command claude "$@"
-		return
-	fi
-	tether run -- "$@"
-}</code></pre>
-		<p>Print mode, <code>--version</code>, <code>--help</code>, subcommands, pipes and anything already inside a Tether session run <code>claude</code> directly. <code>TETHER=0 claude ...</code> skips the wrapper. <code>claude --resume</code> and <code>claude -c</code> work as usual, and resuming a conversation that is already live attaches to it instead of starting a second copy.</p>
+		<h2 id="wrapper">Claude in a terminal</h2>
+		<p><code>tether install</code> offers to make <code>claude</code> open in Tether when you type it. That's one line in your <code>.zshrc</code> or <code>.bashrc</code> (<code>.bash_profile</code> on macOS), which you can also add yourself:</p>
+<pre><code>command -v tether &gt;/dev/null &amp;&amp; function claude { tether claude "$@"; } # claude opens in tether</code></pre>
+		<p>Print mode, <code>--version</code>, <code>--help</code>, commands like <code>claude update</code>, pipes and anything already inside a Tether session go straight to Claude Code. <code>TETHER=0 claude ...</code> does too. <code>claude --resume</code> and <code>claude -c</code> work as usual, and resuming a conversation that is already live attaches to it instead of starting a second copy.</p>
+		<p>Install leaves a <code>claude</code> function or alias you already have alone, such as the longer zsh wrapper these docs used to give, which the line can replace. In other shells, use <code>tether run</code>.</p>
 		<p>Detach in a terminal with <code>Ctrl-b d</code>; Claude keeps running. Claude Code uses <code>Ctrl-b</code> too, so press it twice to send it through.</p>
 
 		<h2 id="hooks">Hooks</h2>
@@ -127,6 +116,7 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 		<table>
 			<tr><th>Command</th><th>Description</th></tr>
 			<tr><td><code>tether install</code></td><td>set Tether up, or upgrade it; <code>tether uninstall</code> undoes it</td></tr>
+			<tr><td><code>tether claude [args]</code></td><td>what typing <code>claude</code> runs: <code>tether run</code>, or Claude Code itself for commands like <code>claude update</code></td></tr>
 			<tr><td><code>tether run [--] [args]</code></td><td>start <code>claude [args]</code> in a new session and attach</td></tr>
 			<tr><td><code>tether ls</code></td><td>list live sessions with state, viewers, age and folder</td></tr>
 			<tr><td><code>tether attach &lt;name&gt;</code></td><td>attach to a live session from a terminal</td></tr>
@@ -144,7 +134,7 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 			<li><b>New session:</b> the + button picks a folder under the root. Typing searches every git repo under it.</li>
 			<li><b>Recent:</b> conversations from the last 7 days that aren't live. Tap one to resume it.</li>
 			<li><b>Search:</b> press Enter in the search box to search the last 30 days of what you and Claude wrote.</li>
-			<li><b>Switching:</b> the arrow keys, or a swipe across the chat on a phone, step through live sessions. Right opens the most pressing one you haven't been to yet: waiting on you, then unread, working and idle. Left goes back. On a wide desktop window, dim hints beside the message box show the repo (or the last two folders of the path, outside a repo) of the sessions left and right would open, with a dot for their state (red waiting on you, the theme accent for unread, green working, gray idle). Click one to go there, or turn them off in Settings → Desktop.</li>
+			<li><b>Switching:</b> the arrow keys, or a swipe across the chat on a phone, step through live sessions. Right opens the most pressing one you haven't been to yet: waiting on you, then unread, working and idle. Left goes back. On a wide desktop window, dim hints beside the message box show the repo (or the last two folders of the path, outside a repo) of the sessions left and right would open, with a dot for their state (pulsing red when it needs you, glowing in the theme accent for unread, green working, gray idle). Click one to go there, or turn them off in Settings → Desktop.</li>
 			<li><b>Repo logos:</b> a repo with <code>.git/logo.*</code>, <code>logo.*</code>, <code>.screens/logo.*</code> or <code>docs/logo.*</code> (png, svg, jpg or webp) shows it instead of a letter avatar.</li>
 		</ul>
 
@@ -177,8 +167,9 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 			<li><b>Setup:</b> checks tmux, Claude Code's sign-in and the hooks, and adds missing hooks. It only shows while something needs a fix.</li>
 			<li><b>Theme:</b> 25 dark themes, per device, with the browser tab's icon to match, and the home screen icon if you add the app after picking it (it stays blue with a theme per session), and a switch that gives each session a different one so you can tell them apart.</li>
 			<li><b>Servers:</b> <a href="#ntfy">phone alerts</a>, the <a href="#voice">server voice</a> and <a href="#stt">speech to text</a>. <b>Test</b> tries the values before you save them.</li>
-			<li><b>The rest:</b> car mode voice and speed, browser notifications and the desktop session hints.</li>
+			<li><b>The rest:</b> car mode voice and speed, browser notifications, and on desktop the session hints and a wide mode for the chat and message box.</li>
 		</ul>
+		<p>The <b>?</b> beside the gear opens these docs inside Tether, as they were for the version you run.</p>
 		<p>Servers are saved in the <code>.env</code> files described below, which you can also edit by hand. Saved keys never go back to the browser and aren't sent to a different server if you change the address. With a <a href="#pin">PIN</a> set, saving or testing a server asks for it again.</p>
 		<p>Tether checks GitHub for new releases every 6 hours and shows an alert icon with the release notes when one is out. Install it to your home screen on iOS or Android; the screen stays on while a session is open.</p>
 

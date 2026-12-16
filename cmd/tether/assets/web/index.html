@@ -35,6 +35,9 @@
 			<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/></svg>
 		</button>
 		<div id="limits" class="limits" hidden></div>
+		<button id="docs-btn" class="settings-btn" type="button" aria-label="Docs" title="Docs">
+			<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9.2 9.4a2.8 2.8 0 1 1 4.1 2.5c-.8.45-1.3 1-1.3 1.9M12 17h.01"/></svg>
+		</button>
 		<button id="settings-btn" class="settings-btn" type="button" aria-label="Settings" title="Settings">
 			<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
 		</button>
@@ -76,6 +79,14 @@
 	<a class="error-btn" href="#">Back to sessions</a>
 </main>
 
+<main id="docs" class="docs" hidden>
+	<header class="set-head">
+		<button type="button" class="icon-btn" id="docs-back" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+		<h1 class="set-title">Docs</h1>
+	</header>
+	<div id="docs-body" class="docs-body"></div>
+</main>
+
 <main id="settings" class="settings" hidden>
 	<header class="set-head">
 		<button type="button" class="icon-btn" id="settings-back" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
@@ -110,6 +121,7 @@
 	<section class="set-sec" id="hints-sec">
 		<h2 class="set-label">Desktop</h2>
 		<div class="set-card">
+			<label class="set-row set-toggle"><span class="set-name">Wide mode<small>A wider chat and message box</small></span><input type="checkbox" id="wide-on"></label>
 			<label class="set-row set-toggle"><span class="set-name">Session hints<small>Beside the message box, where the left and right arrows go</small></span><input type="checkbox" id="hints-on"></label>
 		</div>
 	</section>
@@ -282,6 +294,7 @@
 <script src="/alerts.js"></script>
 <script src="/car.js"></script>
 <script src="/settings.js"></script>
+<script src="/docs.js"></script>
 <script src="/main.js"></script>
 </body>
 </html>

@@ -32,6 +32,8 @@ import (
 	"syscall"
 	"time"
 
+	"tether/docs"
+
 	"github.com/coder/websocket"
 	"github.com/creack/pty"
 )
@@ -116,6 +118,7 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 		errorPage(w, http.StatusOK, "Can't reach tether", "This device can't reach the server. tether may be restarting, or this device is off the network.")
 	})
 	mux.HandleFunc("GET /api/sessions", s.handleSessions)
+	mux.HandleFunc("GET /api/docs", handleDocs)
 	mux.HandleFunc("GET /api/dirs", s.handleDirs)
 	mux.HandleFunc("GET /api/icon", s.handleIcon)
 	mux.HandleFunc("GET /api/ls", s.handleLs)
@@ -358,6 +361,14 @@ func (s *server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, map[string]any{"live": live, "recent": recent, "limits": planLimits(), "version": version, "updates": availableUpdates(), "loginExpires": loginExpiring(loginWarning)})
+}
+
+// handleDocs returns the contents list and text of the website's documentation page, for the page's own.
+func handleDocs(w http.ResponseWriter, r *http.Request) {
+	_, text, _ := strings.Cut(docs.HTML, `<div class="wrap docs">`)
+	text, _, _ = strings.Cut(text, "</article>")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	io.WriteString(w, text+"</article>")
 }
 
 // handleDirs lists what the new session sheet offers, as paths relative to the root: folders with

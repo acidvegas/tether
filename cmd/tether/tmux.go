@@ -56,13 +56,14 @@ func stateDir() string {
 func confPath() string { return filepath.Join(stateDir(), "tmux.conf") }
 
 // tmuxArgs prefixes args with the socket and config. The config is only read when the
-// server starts, so it is (re)written here before any server can be started.
+// server starts, so it is (re)written here before any server can be started. -u: without a UTF-8
+// locale, as on many servers, tmux prints tabs and other characters as "_" and no session is found.
 func tmuxArgs(args ...string) []string {
 	if cur, err := os.ReadFile(confPath()); err != nil || !bytes.Equal(cur, tmuxConf) {
 		os.MkdirAll(stateDir(), 0o700)
 		os.WriteFile(confPath(), tmuxConf, 0o600)
 	}
-	return append([]string{"-L", socketName(), "-f", confPath()}, args...)
+	return append([]string{"-u", "-L", socketName(), "-f", confPath()}, args...)
 }
 
 func tmux(args ...string) (string, error) {

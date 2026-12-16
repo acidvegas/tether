@@ -20,9 +20,11 @@ import (
 const usage = `usage: tether <command> [args]
 
   install [-listen addr] [-root dir] [-skip-permissions] [-yes]
-                           set tether up: the command, a service that runs the web UI, Claude Code's hooks
+                           set tether up: the command, a service that runs the web UI, Claude Code's
+                           hooks, and claude opening in tether when you type it
   uninstall [-yes]         take those out again
   run [--] [claude args]   start claude in a new tmux session and attach
+  claude [claude args]     what typing claude runs: "run", or Claude Code itself for commands like claude update
   ls                       list live sessions
   attach <name>            attach to a live session
   kill <name>              end a live session
@@ -47,6 +49,8 @@ func main() {
 		err = cmdUninstall(os.Args[2:])
 	case "run":
 		err = cmdRun(os.Args[2:])
+	case "claude":
+		err = cmdClaude(os.Args[2:])
 	case "ls":
 		err = cmdLs()
 	case "attach":
@@ -272,7 +276,7 @@ func claudeArgv(claude string, args ...string) []string {
 	return append([]string{claude, "--settings", claudeSettings}, args...)
 }
 
-// claudePath finds the real claude binary (the zsh wrapper is a function, so PATH lookup skips it).
+// claudePath finds the real claude binary (typing claude runs a shell function, which PATH lookup skips).
 func claudePath() (string, error) {
 	if p := os.Getenv("TETHER_CLAUDE"); p != "" {
 		return p, nil

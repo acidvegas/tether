@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -1848,5 +1849,43 @@ func TestAppIcon(t *testing.T) {
 	}
 	if w := get("/icons/nope.png?c=7a4be8"); w.Code != 404 {
 		t.Errorf("missing icon: %d", w.Code)
+	}
+}
+
+// The page finds the docs by these marks in docs.html, and each entry of the contents list needs its section.
+func TestDocs(t *testing.T) {
+	w := httptest.NewRecorder()
+	handleDocs(w, httptest.NewRequest("GET", "/api/docs", nil))
+	body := w.Body.String()
+	if !strings.HasPrefix(strings.TrimSpace(body), "<aside") || !strings.HasSuffix(body, "</article>") || strings.Contains(body, "<script") || strings.Contains(body, "<footer") {
+		t.Fatalf("not just the docs: %.80q ... %q", body, body[max(0, len(body)-40):])
+	}
+	links := regexp.MustCompile(`href="#([^"]+)"`).FindAllStringSubmatch(body, -1)
+	if len(links) < 20 {
+		t.Errorf("only %d contents links", len(links))
+	}
+	for _, l := range links {
+		if !strings.Contains(body, `id="`+l[1]+`"`) {
+			t.Errorf("no section for #%s", l[1])
+		}
+	}
+}
+
+// A server often has no locale set.
+func TestSessionsWithoutLocale(t *testing.T) {
+	for _, k := range []string{"LANG", "LC_CTYPE"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("LC_ALL", "C")
+	t.Setenv("TETHER_TMUX_SOCKET", "tether-gotest-locale")
+	t.Setenv("TMUX_TMPDIR", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	defer tmux("kill-server")
+	name, err := newSession(t.TempDir(), []string{"sleep", "60"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list, err := listSessions(); err != nil || len(list) != 1 || list[0].Name != name {
+		t.Fatalf("listSessions = %+v, %v, want %s", list, err, name)
 	}
 }

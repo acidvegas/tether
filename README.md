@@ -55,7 +55,7 @@ To build it yourself: `go build -o tether ./cmd/tether && ./tether install`
 ## Setup
 
 - **From your phone**: install with `-listen unix:$HOME/.local/state/tether/tether.sock` and put an HTTPS reverse proxy in front of that socket. [Tailscale Serve](https://tailscale.com/kb/1312/serve) is recommended, since it keeps tether off the public internet. Anyone who can reach tether can type into Claude, so set a PIN with `tether pin` if others can reach the proxy.
-- **From a terminal**: add the [zsh wrapper](https://tether.acid.vegas/docs.html#wrapper) to your `.zshrc` so `claude` starts inside tether, or use `tether run`.
+- **From a terminal**: `claude` starts inside tether if you said yes to that in `tether install`, for zsh and bash. Or use `tether run`.
 
 Everything else *(car mode voices, phone alerts, commands, files, security)* is in the [docs](https://tether.acid.vegas/docs.html).
 
