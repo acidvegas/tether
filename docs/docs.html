@@ -51,6 +51,7 @@
 		<p>Using it</p>
 		<a href="#sessions">Sessions</a>
 		<a href="#chat">Chat</a>
+		<a href="#model">Model and effort</a>
 		<a href="#prompts">Prompts and questions</a>
 		<a href="#terminal">Terminal</a>
 		<a href="#browse">Files</a>
@@ -130,11 +131,11 @@ systemd=true</code></pre>
 		<p><code>tether install</code> adds these. If any go missing, <b>Add hooks</b> under Setup in Settings shows what it adds to Claude Code's settings and puts it in. To do it by hand, add this entry to the <code>SessionStart</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>, <code>Notification</code>, <code>PreCompact</code>, <code>Stop</code> and <code>StopFailure</code> hook lists in <code>~/.claude/settings.json</code>:</p>
 <pre><code>{ "hooks": [{ "type": "command", "command": "/home/you/.local/bin/tether hook", "timeout": 5 }] }</code></pre>
 		<p>The hook exits at once outside Tether sessions, so it costs nothing elsewhere.</p>
-		<h3>Usage bars (optional)</h3>
-		<p>Claude Code only gives plan and context usage to the status line, so pass it on from your status line script:</p>
+		<h3>Usage bars and the model chip (optional)</h3>
+		<p>Claude Code only gives plan and context usage, and each chat's model and effort, to the status line, so pass it on from your status line script:</p>
 <pre><code>input=$(cat)
 command -v tether &gt;/dev/null &amp;&amp; tether limits &lt;&lt;&lt;"$input"</code></pre>
-		<p>If you have no status line, use <code>"statusLine": {"type": "command", "command": "tether limits"}</code>. It prints nothing.</p>
+		<p>If you have no status line, <code>tether install</code> sets <code>"statusLine": {"type": "command", "command": "tether limits"}</code>, and <code>tether uninstall</code> takes it out again. It prints nothing. A status line of your own is left alone.</p>
 
 		<h2 id="service">Web UI service</h2>
 		<p><code>tether install</code> sets this up. To do it by hand on Linux, as a systemd user service:</p>
@@ -173,7 +174,7 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 			<li><b>Recent:</b> conversations from the last 7 days that aren't live. Tap one to resume it.</li>
 			<li><b>Search:</b> press Enter in the search box to search the last 30 days of what you and Claude wrote.</li>
 			<li><b>Switching:</b> the arrow keys, or a swipe across the chat on a phone, step through live sessions. Right opens the most pressing one you haven't been to yet: waiting on you, then unread, working and idle. Left goes back. On a wide desktop window, dim hints beside the message box show the repo (or the last two folders of the path, outside a repo) of the sessions left and right would open, with a dot for their state (pulsing red when it needs you, glowing in the theme accent for unread, green working, gray idle). Click one to go there, or turn them off in Settings → Desktop.</li>
-			<li><b>Keyboard:</b> outside a text box, N on the home screen starts a new session, 1-9 in the chat pick that option on an open prompt card (not the folder trust card), Esc stops Claude while it's working (from the message box too), Shift-Delete (Shift-delete on a Mac) asks to end the open session, and H goes back home. These and the arrow keys can be <a href="#hotkeys">changed</a>. On a desktop the message box has the cursor when a session opens: Tab leaves it so these keys work, and Enter goes back in. On the home screen, Up/Down or Tab pick a session, Enter opens it, and typing goes into the search box. In the new session sheet, Up/Down or Tab move through the folders, Right opens one, Left or Backspace go back up, and Enter starts there.</li>
+			<li><b>Keyboard:</b> outside a text box, N on the home screen starts a new session, 1-9 in the chat pick that option on an open prompt card (not the folder trust card), Esc stops Claude while it's working (from the message box too), Shift-Delete (Shift-delete on a Mac) asks to end the open session, and H goes back home. These and the arrow keys can be <a href="#hotkeys">changed</a>. On a desktop the message box has the cursor when a session opens: Tab leaves it so these keys work, and Enter goes back in. On the home screen, Up/Down or Tab pick a session, Enter opens it, and typing goes into the search box. In the new session sheet, Up/Down or Tab move through the folders, Right opens one, Left or Backspace go back up, and Enter starts there. Past the last folder they go on to <b>Model and effort</b>: Up/Down move between its rows, Left/Right pick, Space toggles ultracode, and Enter still starts.</li>
 			<li><b>Repo logos:</b> a repo with <code>.git/logo.*</code>, <code>logo.*</code>, <code>.screens/logo.*</code> or <code>docs/logo.*</code> (png, svg, jpg or webp) shows it instead of a letter avatar.</li>
 		</ul>
 
@@ -188,7 +189,19 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 			<li>Photos are made smaller before they're uploaded, to 2576 pixels, so they go through on a slow connection. An upload that fails is tried again once there's a connection, or when you tap it.</li>
 			<li>Attach photos or files from the ⋮ menu (or the paperclip on desktop). They're kept for 7 days.</li>
 			<li>Without a connection you can still read the chats you opened last, and messages wait and go out in order once it's back, each one once. That also survives closing the app. A message that can't be sent stays in the chat with <b>Try again</b> and <b>Delete</b>.</li>
+			<li>Type <code>/</code> for a list of slash commands with descriptions: Claude Code's built-ins, your skills and commands, those of your enabled plugins, synced ones and the project's. On a keyboard, the arrows move, Enter or Tab picks and Escape closes. On a phone, tap a row; the keyboard stays up. <code>/model</code> and <code>/effort</code> open the <a href="#model">model sheet</a>.</li>
 			<li>On desktop a bar shows how full the context window is, with a mark where Claude auto-compacts. A warning sign shows beside it once 75% of your 5-hour or weekly limit is used; on phones it's in the header, and a tap says how much.</li>
+		</ul>
+
+		<h2 id="model">Model and effort</h2>
+		<p>The chip in the chat header shows the chat's model, effort and <b>ultracode</b>. Tap it to change them for that chat only. The same sheet opens when you send <code>/model</code> or <code>/effort</code>, and the new-session screen has a model and effort picker too.</p>
+		<ul>
+			<li>Before you apply, the sheet lists what the switch will cost or interrupt: the first reply being slower and using more of your limit (the prompt cache), a chat that is already past the new model's auto-compact point, Claude still replying, a question waiting for you, background work still running, session permissions and <code>/add-dir</code> folders being reset, and, for ultracode, how much of your 5-hour limit you have already used. A waiting question blocks the switch until you answer it.</li>
+			<li>Tether waits until Claude is idle, then reopens the chat on the same conversation with the new launch flags. Toggling ultracode alone doesn't restart anything; Tether types it in.</li>
+			<li>Messages you send during a switch are held and sent, in order, once it is done. <b>Cancel</b> drops a switch that hasn't started.</li>
+			<li><b>Make this my default</b> sets Claude Code's own default model and effort for new chats, as <code>/model</code> and <code>/effort</code> do. Ultracode isn't saved as a default.</li>
+			<li>Your choice is kept per chat and applied again when you resume it.</li>
+			<li>Ultracode replaces the effort level and needs a model that supports xhigh effort; the sheet says when it can't be used. If Tether can't read a chat's command line safely, it refuses the switch and tells you, rather than guessing. Start that chat again from Tether.</li>
 		</ul>
 
 		<h2 id="prompts">Prompts and questions</h2>
@@ -235,7 +248,10 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 			<li>Only the tab you are using speaks: Tether on screen on a phone, the focused window on a desktop. Coming back to a tab says only the latest thing you missed, the open prompt or question, or else the last reply's summary.</li>
 			<li>Answering a card, answering by voice or sending a message stops what it was saying. On a card of several questions, each next question is read out as you answer.</li>
 			<li>If the connection drops for more than a few seconds, it says "Our signal is a little choppy. Give me a minute.", and "And we're back online." when it returns. After that, drops in the next 2 minutes say nothing, so spotty signal doesn't repeat the pair. A server voice's clips are fetched ahead, so this works with no signal.</li>
-			<li><b>Steering wheel controls</b> (experimental; Settings → Car mode, off by default): the car's next track button starts the mic and sends about 2 seconds after you stop talking. With a <a href="#stt">transcription server</a> set up it records with the phone's own mic, so the car stays in music mode and keeps sending its buttons; without one the phone's speech recognition uses the car's mic, which puts many cars in call mode until you switch them back to Bluetooth audio, and previous track says the last line again. Play and pause are ignored, since cars send them by themselves when the phone switches between call and music audio. The car's screen shows each spoken sentence, and your words as you talk, as the track title, with the project and its state as the artist. Tether has to own the phone's "now playing" for this, so it pauses your music while car mode is open. The hang-up button can't be used: it's a phone call control, which web pages never get.</li>
+			<li><b>Steering wheel controls</b> (experimental; Settings → Car mode, off by default): the car's next track button starts the mic and sends about 2 seconds after you stop talking (hands-free on Android, below). With a <a href="#stt">transcription server</a> set up it records with the phone's own mic, so the car stays in music mode and keeps sending its buttons; without one the phone's speech recognition uses the car's mic, which puts many cars in call mode until you switch them back to Bluetooth audio, and previous track says the last line again. Play and pause are ignored, since cars send them by themselves when the phone switches between call and music audio. The car's screen shows each spoken sentence, and your words as you talk, as the track title, with the project and its state as the artist. Tether has to own the phone's "now playing" for this, so it pauses your music while car mode is open. The hang-up button can't be used: it's a phone call control, which web pages never get.</li>
+			<li><b>Hands-free on Android Chromium browsers</b> (Chrome, Vanadium, …) needs a <a href="#stt">transcription server</a>, and the headset presses need <b>Steering wheel controls</b> on in Settings → Car mode. Without a server it behaves as before. A headset's double-press starts listening and works while Claude is speaking, because replies play through a separate player that doesn't take the media buttons. A second double-press sends. So does silence, found by a noise-tolerant level detector plus, by default, a neural speech detector. A triple-press cancels while listening. It listens for 60 seconds at most, and drops the recording if nothing is heard for 10. With a server, tap-to-talk sends on its own too.</li>
+			<li>Short tones say what happened: one when listening starts, one when the message is sent, a low one when nothing was heard. One-word results are dropped as noise, unless you're answering an open prompt or question.</li>
+			<li>A mic chip (Phone, Speaker, Earpiece, Bluetooth, AirPods) picks the microphone. A Bluetooth headset's mic switches it to call audio, so its buttons may not work while listening; the chip says so. Settings → Car mode → <b>Speech detection</b> is Auto (neural) or Basic. The screen stays on while car mode is on. iPhone and desktop behave as before.</li>
 			<li>Numbers, symbols, abbreviations and tech words are said the way people say them: "Python3" is "Python three", "PR #42" "P R number forty-two", "e.g." "for example", tmux "tee mux".</li>
 		</ul>
 		<p>For a speaking style, write it in plain words in <code>~/.config/tether/voice-style.md</code>, like "talk like a laid-back friend". Edits apply at once.</p>
@@ -281,6 +297,7 @@ KEY_STOP=Escape
 KEY_END=Shift+Delete
 # back to the home screen
 KEY_HOME=h</code></pre>
+		<p>While the <code>/</code> command list is open over the message box, its keys come first: the arrows move, Enter or Tab picks and Escape closes the list, so none of the shortcuts above act on them then. Once it's closed they work as usual.</p>
 		<p>A key is its name as the browser gives it (<code>a</code>, <code>Delete</code>, <code>Escape</code>, <code>F2</code>, <code>ArrowUp</code>, <code>Space</code>), with any of <code>Ctrl+</code>, <code>Alt+</code>, <code>Shift+</code> and <code>Meta+</code> (or <code>Cmd+</code>) in front. The browser keeps its own shortcuts, like Ctrl+W or Ctrl+T, before the page sees them, so those can't be used. On a Mac, <code>Delete</code> also matches the delete key, which the browser calls <code>Backspace</code>.</p>
 
 		<h2 id="ntfy">Phone alerts</h2>
@@ -325,6 +342,8 @@ NTFY_REPLY_TOKEN=tk_...</code></pre>
 			<li><code>tether run</code> starts <code>claude</code> as the only process of a tmux session named <code>claude-&lt;dir&gt;-&lt;n&gt;</code> on its own tmux server (<code>tmux -L tether</code>). When Claude exits, the session ends with it.</li>
 			<li>The hooks record each session's state (working, waiting, idle) in <code>~/.local/state/tether/sessions/</code>.</li>
 			<li><code>tether serve</code> reads the chat from the transcript and pushes changes over a WebSocket. The terminal is a <code>tmux attach</code> relayed to <a href="https://xtermjs.org/">xterm.js</a>.</li>
+			<li>The status line hook (<code>tether limits</code>) also records each chat's model and effort. A model switch restarts <code>claude</code> in the same tmux session with <code>--resume</code> and the new flags.</li>
+			<li>Car mode's neural speech detector (vad-web 0.0.31, onnxruntime-web 1.22.0 and the Silero v5 model, about 13.5 MB, in <code>assets/web/vendor/vad/</code>) is served by Tether, never from a CDN. The browser fetches it when car mode comes on with a transcription server and Speech detection on Auto, never on Basic or without a server, and the service worker keeps it. Versions and checksums are in that folder's README. To leave it out of a build, remove the folder and its checksum test; car mode then uses the basic detector. Without rebuilding, choose Basic in Settings.</li>
 			<li>Restarting or upgrading Tether doesn't affect running sessions. Open tabs reconnect on their own.</li>
 		</ul>
 
@@ -332,7 +351,7 @@ NTFY_REPLY_TOKEN=tk_...</code></pre>
 		<ul>
 			<li>The web UI only listens on the computer itself, or on a mode-600 Unix socket. On a TCP port, unknown <code>Host</code> headers are refused to block DNS rebinding, and an address other machines can reach needs a PIN (<code>-insecure</code> skips that).</li>
 			<li>API calls, POSTs and WebSockets must come from the same origin, so another page in your browser can't drive a session.</li>
-			<li>Strict Content Security Policy and no third-party assets. Session names are validated and tmux runs without a shell.</li>
+			<li>Strict Content Security Policy and no third-party assets. It allows <code>'wasm-unsafe-eval'</code> so the speech detector can run WebAssembly; plain <code>eval</code> stays blocked. Session names are validated and tmux runs without a shell.</li>
 			<li>New sessions get a clean environment, without the parent's tmux, Claude Code or <code>GPG_TTY</code> variables.</li>
 			<li>The session list and the last 8 chats you opened are kept in the browser, for when there's no connection. They go when the device is signed out, which needs a PIN.</li>
 		</ul>
@@ -344,6 +363,10 @@ NTFY_REPLY_TOKEN=tk_...</code></pre>
 			<tr><td><code>~/.local/state/tether/sessions/</code></td><td>session state from the hooks</td></tr>
 			<tr><td><code>~/.local/state/tether/uploads/</code></td><td>attached files, removed after 7 days or with the session</td></tr>
 			<tr><td><code>~/.local/state/tether/voice/</code></td><td>server voice clips, the 1,000 most recent</td></tr>
+			<tr><td><code>~/.local/state/tether/argv/</code></td><td>the command line each session was started with, used to switch its model</td></tr>
+			<tr><td><code>~/.local/state/tether/model/</code></td><td>each session's model and effort from <code>tether limits</code></td></tr>
+			<tr><td><code>~/.local/state/tether/choices/</code></td><td>each chat's chosen model, effort and ultracode, reapplied on resume</td></tr>
+			<tr><td><code>~/.local/state/tether/held/</code></td><td>a model switch under way and the messages held for it</td></tr>
 			<tr><td><code>~/.local/state/tether/limits.json</code></td><td>plan usage from <code>tether limits</code></td></tr>
 			<tr><td><code>~/.local/state/tether/watching/</code></td><td>sessions a focused page is looking at, so their phone alerts are held</td></tr>
 			<tr><td><code>~/.local/state/tether/pushed/</code></td><td>sessions whose phone alert is still out, deleted once answered</td></tr>
@@ -358,7 +381,8 @@ NTFY_REPLY_TOKEN=tk_...</code></pre>
 		</table>
 
 		<h2 id="tests">Tests</h2>
-<pre><code>go test ./cmd/tether</code></pre>
+<pre><code>go test ./cmd/tether
+node --test tests/js/</code></pre>
 		<p>Unit and integration tests, including a real tmux server on a private socket. <code>tests/e2e.py</code> drives the web UI in WebKit with an iPhone profile against real Claude; see the file for setup.</p>
 <pre><code>./tests/run.sh</code></pre>
 		<p>Run this one after a Claude Code update. Tether reads prompts, the status line and the sign-in menu off Claude Code's screen, so new wording can break it. It drives the Claude Code you have installed against a fake API, in its own home folder and tmux server: no login, no usage, and your sessions aren't touched. It takes a few minutes and needs Go, Python, tmux and Claude Code. Add names to run only some checks, like <code>./tests/run.sh retry login</code>.</p>

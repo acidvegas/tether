@@ -1,6 +1,6 @@
 Speech detection for car mode (detector B, see car-vad.js). Served by tether from this folder only;
-nothing is loaded from a CDN. car-vad.js loads these files the first time car mode listens with
-"Speech detection: Auto", never before.
+nothing is loaded from a CDN. car-vad.js loads these files when car mode comes on with a transcription
+server and "Speech detection: Auto", never on Basic or without a server.
 
 Packages (fetched with `npm pack`, no install scripts run; npm integrity checked):
 
