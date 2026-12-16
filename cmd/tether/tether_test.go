@@ -381,7 +381,9 @@ func TestActivityText(t *testing.T) {
 		"* Causing problems… (7s · ↓ 207 tokens)":                       "Causing problems… (7s)",
 		"✻ Losing my mind… (14m 2s · ↓ 1.5k tokens · esc to interrupt)": "Losing my mind… (14m 2s)",
 		"✢ Thinking… (3s)":   "Thinking… (3s)",
+		"✶ Wandering…":       "Wandering…",
 		"> some prompt text": "",
+		"● Still loading…":   "",
 	}
 	for in, want := range cases {
 		if got := activityText(in); got != want {
@@ -608,11 +610,15 @@ func TestCleanEnv(t *testing.T) {
 	t.Setenv("TMUX", "/tmp/x,1,0")
 	t.Setenv("GPG_TTY", "/dev/pts/9")
 	t.Setenv("TETHER_KEEP", "yes")
+	t.Setenv("CLAUDE_CONFIG_DIR", "/moved")
 	env := strings.Join(cleanEnv(), "\n")
 	for _, k := range []string{"CLAUDECODE=", "CLAUDE_CODE_ENTRYPOINT=", "TMUX=", "GPG_TTY="} {
 		if strings.Contains(env, k) {
 			t.Errorf("cleanEnv kept %s", k)
 		}
+	}
+	if !strings.Contains(env, "CLAUDE_CONFIG_DIR=/moved") {
+		t.Error("cleanEnv dropped CLAUDE_CONFIG_DIR, where tether looks for the chats")
 	}
 	if !strings.Contains(env, "TETHER_KEEP=yes") {
 		t.Error("cleanEnv dropped an unrelated var")

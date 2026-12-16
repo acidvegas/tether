@@ -292,7 +292,7 @@ func cleanEnv() []string {
 		k, _, _ := strings.Cut(kv, "=")
 		switch {
 		case k == "TMUX", k == "TMUX_PANE", k == "TERM", strings.HasPrefix(k, "TERM_PROGRAM"),
-			k == "GPG_TTY", k == "CLAUDECODE", strings.HasPrefix(k, "CLAUDE_"), k == "AI_AGENT",
+			k == "GPG_TTY", k == "CLAUDECODE", strings.HasPrefix(k, "CLAUDE_") && k != "CLAUDE_CONFIG_DIR", k == "AI_AGENT", // the config dir is yours, and tether reads the chats there
 			k == "TETHER_SESSION":
 			continue
 		}

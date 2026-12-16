@@ -1031,13 +1031,19 @@ func sendText(name, text string, now bool) error {
 // capturing the words and the elapsed time; token counts and hints after a "·" are dropped.
 var activityRe = regexp.MustCompile(`^\S\s(.+…)\s*\((\d+[smh][^·)]*?)\s*(?:·[^)]*)?\)\s*$`)
 
-// activityText returns "Causing problems… (7s)" for a status line, or "".
+// activityBareRe matches the status line before Claude Code adds the time, which takes it a while.
+var activityBareRe = regexp.MustCompile(`^[·✢✳✶✻✽*]\s(\S.*…)$`)
+
+// activityText returns "Causing problems… (7s)" for a status line, without the time until it has one, or "".
 func activityText(line string) string {
-	m := activityRe.FindStringSubmatch(strings.TrimSpace(line))
-	if m == nil {
-		return ""
+	line = strings.TrimSpace(line)
+	if m := activityRe.FindStringSubmatch(line); m != nil {
+		return m[1] + " (" + m[2] + ")"
 	}
-	return m[1] + " (" + m[2] + ")"
+	if m := activityBareRe.FindStringSubmatch(line); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 // retryRe matches the status line while Claude Code retries a failed request, like

@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -1068,10 +1069,10 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 		for i := len(lines) - 1; i >= 0 && i >= len(lines)-20 && st.State != "idle"; i-- {
 			if m := activityRe.FindStringSubmatch(strings.TrimSpace(lines[i])); m != nil {
-				sig += m[1]
+				sig += m[1] + " (" // the time has come up
 				break
 			}
-			if a := retryText(lines[i:]); a != "" {
+			if a := cmp.Or(activityText(lines[i]), retryText(lines[i:])); a != "" {
 				sig += a
 				break
 			}
@@ -1118,6 +1119,7 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 				}
 				if sig := chatSig(); sig != lastChat {
 					lastChat = sig
+					s.forgetLive() // the page asks at once, and a kept list may still have the state from before
 					if !send("chat") {
 						return
 					}
