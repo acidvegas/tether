@@ -4,8 +4,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -87,10 +90,59 @@ var sentenceRe = regexp.MustCompile(`(?s).+?(?:[.!?]+["')\]]*(?:\s+|$)|$)`)
 func sayText(s string) string {
 	s = sayAbbrevs(s)
 	s = saySymbols(s)
+	s = sayPaths(s)
+	s = sayRead(s)
 	s = techRe.ReplaceAllStringFunc(s, func(m string) string { return techWords[strings.ToLower(m)] })
 	s = acronymRe.ReplaceAllStringFunc(s, func(m string) string { return acronyms[m] })
+	s = camelRe.ReplaceAllStringFunc(s, func(m string) string { return humpRe.ReplaceAllString(m, "$1 $2") })
 	return sayNumbers(s)
 }
+
+// sayPaths says file names and links as people do, where voices swallow the dot and garble what's
+// after it: "src/app.ts" "app dot T S", ".gitignore" "dot git ignore", "https://example.com/x"
+// "example dot com", "/health" "slash health".
+func sayPaths(s string) string {
+	s = linkRe.ReplaceAllString(s, "$1")
+	s = dirRe.ReplaceAllString(s, "$1")
+	s = dotfileRe.ReplaceAllString(s, "${1}dot $2")
+	s = extRe.ReplaceAllStringFunc(s, func(m string) string {
+		ext := strings.ToLower(m[1:])
+		return " dot " + cmp.Or(extWords[ext], ext)
+	})
+	return slashRe.ReplaceAllString(s, "${1}slash $2")
+}
+
+// sayRead tells the two ways to say "read" apart where the words around it leave no doubt.
+func sayRead(s string) string {
+	s = readOnlyRe.ReplaceAllString(s, "reed$1") // before "is read"
+	s = redRe.ReplaceAllString(s, "$1 red")
+	return reedRe.ReplaceAllString(s, "$1 reed")
+}
+
+// How the endings of file names and addresses are said; one with no word here is said as it's written.
+var (
+	extWords = map[string]string{
+		"avif": "", "bash": "", "bat": "", "com": "", "conf": "", "config": "", "cpp": "C P P", "css": "C S S", "csv": "C S V", "db": "D B", "dev": "",
+		"env": "E N V", "example": "", "gif": "", "go": "", "html": "H T M L", "ini": "", "io": "I O", "java": "", "jpg": "J P G", "js": "J S", "json": "jason",
+		"jsx": "J S X", "key": "", "local": "", "lock": "", "log": "", "lua": "", "md": "M D", "mod": "", "mp3": "M P three", "mp4": "M P four", "net": "", "org": "",
+		"pdf": "P D F", "pem": "", "php": "P H P", "plist": "P list", "png": "P N G", "py": "P Y", "rb": "R B", "rs": "R S", "scss": "S C S S", "service": "",
+		"sh": "S H", "spec": "", "sql": "sequel", "sum": "", "svg": "S V G", "swift": "", "test": "", "toml": "tom-ull", "ts": "T S", "tsx": "T S X", "txt": "text",
+		"vue": "view", "webp": "web P", "xml": "X M L", "yaml": "yammel", "yml": "Y M L", "zip": "", "zsh": "Z S H",
+	}
+	extAlt = func() string {
+		return strings.Join(slices.SortedFunc(maps.Keys(extWords), func(a, b string) int { return len(b) - len(a) }), "|")
+	}()
+	extRe      = regexp.MustCompile(`\.(?:MD|` + extAlt + `)\b`)
+	linkRe     = regexp.MustCompile(`\bhttps?://(?:www\.)?([\w.-]*\w)(?:[:/?#][^\s)]*[\w/])?`)
+	dirRe      = regexp.MustCompile(`(?:~?/)?(?:[\w.@-]+/)+([\w.-]+\.(?:MD|` + extAlt + `))\b`)
+	dotfileRe  = regexp.MustCompile(`(^|[\s(/"'])\.([a-zA-Z]\w+)`)
+	slashRe    = regexp.MustCompile(`(^|[\s("'])/([a-z][\w-]+)`)
+	camelRe    = regexp.MustCompile(`\b[a-z]{2,}(?:[A-Z][a-z]*)+\b`)
+	humpRe     = regexp.MustCompile(`([a-z])([A-Z])`)
+	redRe      = regexp.MustCompile(`(?i)\b(have|has|had|having|I've|you've|we've|was|were|been|being|is|are|gets|got|already|just) read\b`)
+	reedRe     = regexp.MustCompile(`(?i)\b(to|will|I'll|can|can't|cannot|could|couldn't|should|must|may|might|would|let me|do|don't|does|doesn't|did|didn't|please) read\b`)
+	readOnlyRe = regexp.MustCompile(`(?i)\bread([- ](?:only|access|permissions?|and write|write))\b`)
+)
 
 // sayAbbrevs spells out abbreviations, which also keeps the period in "e.g." from ending a sentence.
 func sayAbbrevs(s string) string {
@@ -170,19 +222,21 @@ var (
 // Words voices say wrong, matched in any case. Acronyms said letter by letter match only in capitals.
 var (
 	techWords = map[string]string{
-		"tmux": "tee mux", "nginx": "engine X", "readme": "read me", "systemd": "system D", "systemctl": "system control",
+		"tmux": "tee mux", "nginx": "engine X", "readme": "reed me", "gitignore": "git ignore", "dockerfile": "docker file", "systemd": "system D", "systemctl": "system control",
 		"journalctl": "journal control", "kubectl": "cube control", "zsh": "Z shell", "gofmt": "go format",
-		"stdout": "standard out", "stderr": "standard error", "stdin": "standard in", "sudo": "sue do", "regex": "rej ex",
+		"stdout": "standard out", "stderr": "standard error", "stdin": "standard in", "sudo": "sue do", "regex": "reg ex",
 		"json": "jason", "yaml": "yammel", "k8s": "kubernetes", "i18n": "internationalization", "a11y": "accessibility",
-		"sqlite": "sequel light", "postgresql": "postgres", "mysql": "my sequel", "oauth": "oh auth", "macos": "mac O S",
-		"ios": "eye O S", "pypi": "pie P I", "venv": "vee env", "async": "ay sink", "amd64": "A M D 64", "vlan": "vee lan", "vlans": "vee lans",
+		"sqlite": "sequel light", "postgresql": "post gress", "postgres": "post gress", "mysql": "my sequel", "oauth": "oh auth", "macos": "mac O S",
+		"ios": "eye O S", "pypi": "pie P I", "venv": "vee env", "async": "ay-sink", "boolean": "boolian", "chmod": "change mod", "chown": "change owner", "cron": "kron", "deps": "dependencies",
+		"enum": "ee num", "env": "E N V", "mongodb": "mongo D B", "ntfy": "notify", "redis": "reddis", "rsync": "R sync", "toml": "tom-ull",
+		"vars": "variables", "vite": "veet", "vue": "view", "amd64": "A M D 64", "vlan": "vee lan", "vlans": "vee lans",
 	}
 	techRe   = wordsRe(techWords, "(?i)")
 	acronyms = map[string]string{
 		"CLI": "C L I", "API": "A P I", "APIs": "A P Is", "URL": "U R L", "URLs": "U R Ls", "SSH": "S S H", "CSS": "C S S",
 		"HTML": "H T M L", "UI": "U I", "PR": "P R", "PRs": "P Rs", "CI": "C I", "TTS": "T T S", "STT": "S T T",
 		"UUID": "U U I D", "SQL": "sequel", "GPU": "G P U", "CPU": "C P U", "VM": "V M", "DNS": "D N S", "TLS": "T L S",
-		"HTTP": "H T T P", "HTTPS": "H T T P S", "GUI": "gooey", "npm": "N P M",
+		"HTTP": "H T T P", "HTTPS": "H T T P S", "GUI": "gooey", "npm": "N P M", "pnpm": "P N P M", "JWT": "J W T", "PNG": "P N G", "XML": "X M L",
 	}
 	acronymRe = wordsRe(acronyms, "")
 )

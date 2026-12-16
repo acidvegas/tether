@@ -247,23 +247,39 @@ function renderStats() {
 }
 
 let sessions = { etag: '', data: {} }; // the last session list: an unchanged one isn't sent again
+let refreshing = null; // the request for it, while there is one
 
-async function refresh() {
+async function refresh(now) {
+	if (refreshing) {
+		if (!now) return;
+		refreshing.abort();
+	}
 	lastRefresh = Date.now();
-	let data;
+	const ctl = refreshing = new AbortController();
+	let r;
 	try {
-		const res = await fetch('/api/sessions', sessions.etag ? { headers: { 'If-None-Match': sessions.etag } } : {});
-		if (res.status === 401) { location.reload(); return; } // signed out: the reload shows the PIN page
-		if (res.status !== 304) {
-			if (!res.ok) throw new Error(`HTTP ${res.status}`);
-			sessions = { etag: res.headers.get('ETag'), data: await res.json() };
-		}
-		data = sessions.data;
-	} catch { connection(false); return; } // offline for a moment: the next tick retries
+		r = await ask('/api/sessions', { etag: sessions.etag, ctl, slow: true });
+		if (r.status !== 304 && !r.ok) throw new Error(`HTTP ${r.status}`);
+	} catch { // offline for a moment: the next tick retries
+		if (refreshing === ctl) { refreshing = null; connection(false); }
+		return;
+	}
+	if (refreshing !== ctl) return;
+	refreshing = null;
 	connection(true);
+	if (r.status !== 304) {
+		sessions = { etag: r.etag, data: r.data };
+		writeSaved('sessions', sessions);
+	}
+	showSessions(true);
+	newBuild(sessions.data.build);
+}
+
+function showSessions(current) {
+	const data = sessions.data;
 	try {
 		live = data.live || [];
-		checkAlerts();
+		if (current) checkAlerts();
 		recent = data.recent || [];
 		renderStats();
 		renderLimits(data.limits);
@@ -274,6 +290,14 @@ async function refresh() {
 		if (view) updateViewState();
 		else { renderLive(); renderRecent(); }
 	} catch { /* the next tick retries */ }
+}
+
+// The list as this device last had it, until the server answers.
+async function savedSessions() {
+	const kept = await readSaved('sessions');
+	if (!kept || sessions.etag) return;
+	sessions = kept;
+	showSessions(false);
 }
 
 function startPolling() {
@@ -291,7 +315,7 @@ function startPolling() {
 // The events socket: the server sends "live" when the session list changed and "chat" when the
 // open session did, so the page fetches then instead of on a timer. Reopened for each view.
 let lastRefresh = 0;
-const events = { ws: null, ok: false, retry: 0, timer: 0 };
+const events = { ws: null, ok: false, retry: 0, timer: 0, heard: 0 }; // heard: when the server last said anything
 function watchEvents() {
 	clearTimeout(events.timer);
 	if (events.ws) { events.ws.onclose = null; events.ws.close(1000); }
@@ -299,8 +323,10 @@ function watchEvents() {
 	const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/events?name=${encodeURIComponent(name)}`);
 	events.ws = ws;
 	events.ok = false;
-	ws.onopen = () => { events.ok = true; events.retry = 0; };
+	events.heard = Date.now();
+	ws.onopen = () => { events.ok = true; events.retry = 0; events.heard = Date.now(); };
 	ws.onmessage = (e) => {
+		events.heard = Date.now();
 		if (e.data === 'live' && (!document.hidden || notifyOn() || soundOn())) refresh();
 		else if (e.data === 'chat' && view && view.name === name && view.mode === 'chat') pollChat(view);
 		else if (e.data === 'chat' && view && view.name === name && view.mode === 'files') filesNudge();

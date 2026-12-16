@@ -1,24 +1,42 @@
 // tether - Developed by acidvegas in JavaScript (https://github.com/acidvegas)
 // cmd/tether/assets/web/sw.js
-// Shows the offline page when a page load can't reach tether: no network, or the HTTPS proxy
-// answering 502 because tether is down. Keeps a copy of the app's own files, so one that hasn't
-// changed isn't downloaded again. API calls go straight to the network. Also opens the session for
-// a tapped notification.
+// Keeps the app's own files on the device, so it opens right away on a slow connection and also
+// without one. tether puts a hash of those files in here: when it changes the browser installs this
+// again, which fetches the ones that are new. API calls go straight to the network. Other pages show
+// the offline page when they can't be reached. Also opens the session for a tapped notification.
 
 'use strict';
 
-const CACHE = 'tether-offline-1';
+const CACHE = 'tether-app-BUILD_ID';
+const CHATS = 'tether-chats'; // kept by saved.js
 const OFFLINE = '/offline.html';
-const FILES = [OFFLINE, '/fonts/JetBrainsMono-Bold.woff2', '/icons/favicon.svg'];
+const MORE = [OFFLINE, '/vendor/file-icons.js', '/fonts/JetBrainsMono-Regular.woff2', '/fonts/JetBrainsMono-Bold.woff2', '/fonts/Unbounded-title.woff2', '/icons/favicon.svg'];
+
+// Puts a file in the cache, without downloading it again when the last version's copy is the same.
+async function keep(cache, url) {
+	const old = await caches.match(url);
+	const etag = old?.headers.get('ETag');
+	const res = await fetch(url, etag ? { headers: { 'If-None-Match': etag } } : {});
+	if (res.status === 304) return cache.put(url, old);
+	if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+	return cache.put(url, res);
+}
 
 self.addEventListener('install', (e) => {
-	e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)));
-	self.skipWaiting();
+	e.waitUntil((async () => {
+		const page = await fetch('/');
+		if (!page.ok || !page.headers.get('X-Tether-App')) throw new Error('not the app'); // signed out: tried again on the next visit
+		const cache = await caches.open(CACHE);
+		const files = [...(await page.clone().text()).matchAll(/(?:src|href)="(\/[^"#]+)"/g)].map((m) => m[1]);
+		await Promise.all([...new Set([...files, ...MORE])].map((url) => keep(cache, url)));
+		await cache.put('/', page);
+		self.skipWaiting();
+	})());
 });
 
 self.addEventListener('activate', (e) => {
 	e.waitUntil(caches.keys()
-		.then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+		.then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== CHATS).map((k) => caches.delete(k))))
 		.then(() => self.clients.claim()));
 });
 
@@ -34,31 +52,25 @@ self.addEventListener('notificationclick', (e) => {
 });
 
 self.addEventListener('fetch', (e) => {
-	const r = e.request;
+	const r = e.request, url = new URL(r.url);
+	if (r.method !== 'GET' || url.origin !== location.origin) return;
 	if (r.mode === 'navigate') {
-		e.respondWith(fetch(r)
-			.then((res) => (res.status >= 502 && res.status <= 504 ? caches.match(OFFLINE).then((o) => o || res) : res))
-			.catch(() => caches.match(OFFLINE)));
+		if (url.pathname === '/' && !url.searchParams.has('signin')) e.respondWith(appFile('/').catch(() => offline()));
+		else e.respondWith(fetch(r).then((res) => (res.status >= 502 && res.status <= 504 ? offline(res) : res), () => offline()));
 		return;
 	}
-	const url = new URL(r.url);
-	if (r.method === 'GET' && url.origin === location.origin && !/^\/(api\/|ws$)/.test(url.pathname)) e.respondWith(appFile(e));
+	if (!/^\/(api\/|ws$|sw\.js$)/.test(url.pathname)) e.respondWith(appFile(r));
 });
 
-// Safari doesn't use its own cache for pages with a service worker, so ask tether here whether the
-// kept copy is still current.
-async function appFile(e) {
+const offline = async (res) => (await caches.match(OFFLINE)) || res || Response.error();
+
+// The app's own files never change within a version, so the kept copy is the right one.
+async function appFile(r) {
 	const cache = await caches.open(CACHE);
-	const kept = await cache.match(e.request);
-	const etag = kept?.headers.get('ETag');
-	let res;
-	try {
-		res = await fetch(e.request.url, etag ? { headers: { 'If-None-Match': etag } } : {});
-	} catch (err) {
-		if (kept) return kept;
-		throw err;
-	}
-	if (res.status === 304) return kept;
-	if (res.ok) e.waitUntil(cache.put(e.request.url, res.clone()));
+	const kept = await cache.match(r);
+	if (kept) return kept;
+	const res = await fetch(r);
+	if (r === '/') return res.status >= 502 && res.status <= 504 ? offline(res) : res; // maybe the sign-in page: not kept
+	if (res.ok) await cache.put(r, res.clone()).catch(() => {});
 	return res;
 }

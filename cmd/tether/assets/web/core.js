@@ -86,24 +86,114 @@ function connection(ok) {
 	carConnection(ok); // car mode says when the signal drops
 	if (!ok) {
 		offlineSince ||= Date.now();
-		const n = outbox().length;
-		$('conn').textContent = n ? `Reconnecting… ${n} message${n === 1 ? '' : 's'} queued` : 'Reconnecting…';
+		const n = outbox().filter((i) => !i.failed).length;
+		const why = navigator.onLine === false ? 'No signal' : 'Reconnecting…';
+		$('conn').textContent = n ? `${why} ${n} message${n === 1 ? '' : 's'} waiting` : why;
 		return;
 	}
+	flushOutbox();
+	retryUploads();
+	hearLater();
 	if (!offlineSince) return;
 	const away = Math.round((Date.now() - offlineSince) / 1000);
 	offlineSince = 0;
 	if (away >= 180) api('/api/online', { name: view?.name || '', away, queued: outbox().length }).catch(() => {});
-	flushOutbox();
 }
 
-async function api(path, body) {
-	const opts = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
-	const res = await fetch(path, opts);
-	if (res.status === 401) { location.reload(); throw new Error('sign in'); } // signed out: the reload shows the PIN page
-	const data = await res.json().catch(() => ({}));
-	if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-	return data;
+const newID = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
+
+// Every request to tether. On a bad connection one can hang forever without an error, so it's given up
+// after wait ms in which nothing came in; a slow one that's still getting somewhere isn't. With an id,
+// the server runs it once however often it arrives. Throws only when there was no answer.
+async function ask(path, { body, id, etag, wait = 15000, ctl = new AbortController(), slow = false } = {}) {
+	let timer;
+	const arm = () => { clearTimeout(timer); timer = setTimeout(() => ctl.abort(), wait); };
+	const late = slow && setTimeout(() => { if ($('conn').hidden) { $('conn').textContent = 'Slow connection…'; $('conn').hidden = false; } }, 6000);
+	const headers = {};
+	if (body !== undefined) headers['Content-Type'] = 'application/json';
+	if (id) headers['X-Once'] = id;
+	if (etag) headers['If-None-Match'] = etag;
+	arm();
+	try {
+		const res = await fetch(path, { method: body === undefined ? 'GET' : 'POST', headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal });
+		const parts = [];
+		for (const reader = res.body?.getReader(); reader;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			arm();
+			parts.push(value);
+		}
+		if (res.status === 401) { signIn(); throw new Error('signed out'); }
+		const r = { ok: res.ok, status: res.status, etag: res.headers.get('ETag'), data: {} };
+		const gone = res.status >= 502 && res.status <= 504; // the proxy is up, tether isn't
+		if (res.status !== 304) {
+			try { r.data = JSON.parse(await new Blob(parts).text()); } catch { if (res.ok || gone) throw new Error('not tether'); }
+			if (gone && !r.data.error) throw new Error('not tether');
+		}
+		return r;
+	} catch {
+		const err = new Error("Can't reach tether");
+		err.offline = true;
+		throw err;
+	} finally {
+		clearTimeout(timer);
+		clearTimeout(late);
+	}
+}
+
+async function api(path, body, wait = body === undefined ? 15000 : 60000) {
+	const r = await ask(path, { body, id: body === undefined ? '' : newID(), wait });
+	if (!r.ok) throw new Error(r.data.error || `HTTP ${r.status}`);
+	return r.data;
+}
+
+// Uploads a file or recording and returns the answer. onpct hears how far it is. Given up after 20
+// seconds without progress, or reply ms without an answer once it's all there.
+function upload(path, blob, onpct = () => {}, reply = 30000) {
+	return new Promise((done, fail) => {
+		const x = new XMLHttpRequest();
+		let timer;
+		const arm = (ms) => { clearTimeout(timer); timer = setTimeout(() => x.abort(), ms); };
+		x.open('POST', path);
+		x.setRequestHeader('Content-Type', 'application/octet-stream');
+		x.upload.onprogress = (e) => { arm(20000); onpct(e.total ? Math.round(e.loaded * 100 / e.total) : 0); };
+		x.upload.onload = () => arm(reply);
+		x.onload = () => {
+			let data = null;
+			try { data = JSON.parse(x.responseText); } catch { /* a proxy's page */ }
+			if (x.status === 200 && data) { done(data); return; }
+			const err = new Error(data?.error || (data ? `HTTP ${x.status}` : "Can't reach tether"));
+			err.offline = !data;
+			if (x.status === 401) signIn();
+			fail(err);
+		};
+		x.onerror = x.onabort = () => { const err = new Error("Can't reach tether"); err.offline = true; fail(err); };
+		x.onloadend = () => clearTimeout(timer);
+		arm(20000);
+		x.send(blob);
+	});
+}
+
+// Signed out: the chats kept on this device go, and the sign-in page comes from the server, not from
+// the app's own kept copy.
+let signingIn = false;
+function signIn() {
+	if (signingIn) return;
+	signingIn = true;
+	forgetSaved().finally(() => location.replace(`/?signin=${Date.now()}${location.hash}`));
+}
+
+// Loads a script the app only needs now and then, once.
+const scripts = new Map();
+function script(src) {
+	if (!scripts.has(src)) scripts.set(src, new Promise((done, fail) => {
+		const s = el('script');
+		s.src = src;
+		s.onload = done;
+		s.onerror = () => { scripts.delete(src); s.remove(); fail(new Error("Can't reach tether")); };
+		document.head.append(s);
+	}));
+	return scripts.get(src);
 }
 
 function badge(node, state, base = 'state-chip', label = STATE_LABEL[state] || state) {

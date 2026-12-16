@@ -30,7 +30,8 @@ import (
 
 // The optional PIN lock. Off until `tether pin` sets one; then every page, API call and socket
 // needs a sign-in cookie, which lasts 30 days from the last use on that device. Five wrong PINs
-// lock sign-in for 15 minutes. `tether pin --clear` removes the PIN, `tether pin --signout` signs
+// lock sign-in for 15 minutes, and twice as long each time it happens again before the right one,
+// up to 4 hours. `tether pin --clear` removes the PIN, `tether pin --signout` signs
 // every device out.
 const (
 	pinIter      = 600_000
@@ -39,6 +40,7 @@ const (
 	authRenew    = 24 * time.Hour // a cookie older than this is renewed on use
 	pinTries     = 5
 	pinLockout   = 15 * time.Minute
+	pinLockMax   = 4 * time.Hour
 	pinMinDigits = 4
 	pinMaxDigits = 12
 )
@@ -77,6 +79,7 @@ type pinLock struct {
 	info   os.FileInfo // the file pin was read from; tether pin writes a new file (see writeAtomic)
 	pin    *pinFile
 	fails  int
+	locks  int // lockouts since the last right PIN
 	locked time.Time
 }
 
@@ -105,6 +108,9 @@ func (l *pinLock) current() *pinFile {
 	if err != nil || json.Unmarshal(data, p) != nil || len(p.Hash) == 0 || len(p.Key) == 0 {
 		p = brokenPIN
 	}
+	if l.pin != nil { // set again on the machine, the way out of a lockout
+		l.fails, l.locks, l.locked = 0, 0, time.Time{}
+	}
 	l.pin, l.info = p, info
 	return l.pin
 }
@@ -121,20 +127,37 @@ func (l *pinLock) check(p *pinFile, pin string) error {
 	if time.Now().Before(l.locked) {
 		wait := time.Until(l.locked).Round(time.Minute)
 		l.mu.Unlock()
-		return fmt.Errorf("too many wrong PINs: try again in %v", max(wait, time.Minute))
+		return fmt.Errorf("too many wrong PINs: try again in %s", lockText(max(wait, time.Minute)))
 	}
 	l.mu.Unlock()
 	h, err := pbkdf2.Key(sha256.New, pin, p.Salt, p.Iter, len(p.Hash))
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if err != nil || subtle.ConstantTimeCompare(h, p.Hash) != 1 {
-		if l.fails++; l.fails >= pinTries {
-			l.fails, l.locked = 0, time.Now().Add(pinLockout)
+		l.fails++
+		log.Printf("wrong PIN (%d of %d)", l.fails, pinTries)
+		if l.fails >= pinTries {
+			wait := min(pinLockout<<min(l.locks, 10), pinLockMax)
+			l.fails, l.locks, l.locked = 0, l.locks+1, time.Now().Add(wait)
+			log.Printf("sign-in is locked for %v", wait)
+			startPush(pushPIN, "", "Wrong PINs", fmt.Sprintf("Someone entered %d wrong PINs in a row. Signing in is locked for %s.", pinTries, lockText(wait)), false)
 		}
 		return errors.New("wrong PIN")
 	}
-	l.fails = 0
+	l.fails, l.locks = 0, 0
 	return nil
+}
+
+// lockText is a wait in words, like "15 minutes" or "2 hours".
+func lockText(d time.Duration) string {
+	n, unit := int(d.Minutes()), "minute"
+	if d >= time.Hour && d%time.Hour == 0 {
+		n, unit = int(d.Hours()), "hour"
+	}
+	if n != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s", n, unit)
 }
 
 // savePIN stores a new PIN with a new signing key, or removes the PIN when pin is "".
@@ -210,6 +233,17 @@ func signedIn(r *http.Request, p *pinFile) (time.Time, bool) {
 	return cookieIssued(p.Key, c.Value)
 }
 
+// mayStay reports whether an open socket's sign-in is still good: no PIN, or the cookie it came with
+// hasn't been signed out since.
+func (s *server) mayStay(r *http.Request) bool {
+	p := s.pin.current()
+	if p == nil {
+		return !s.exposed
+	}
+	_, ok := signedIn(r, p)
+	return ok
+}
+
 // openPaths are served without signing in: the sign-in page's own files.
 func openPath(p string) bool {
 	return p == "/login.js" || p == "/api/login" || p == "/offline.html" || p == "/sw.js" || p == "/manifest.webmanifest" ||
@@ -225,6 +259,10 @@ var loginTmpl = template.Must(template.New("login").Parse(loginHTML))
 func (s *server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := s.pin.current()
+		if p == nil && s.exposed { // removed while running
+			errorPage(w, http.StatusForbidden, "No PIN is set", "tether is open to the network, so it needs one. Run tether pin on the machine.")
+			return
+		}
 		if p == nil || openPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return

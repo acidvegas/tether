@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,6 +59,7 @@ type server struct {
 	newRoot  string   // the only tree new sessions can be started in from the web UI
 	hostname string
 	unix     bool            // listening on a private socket: only the HTTPS proxy in front can connect
+	exposed  bool            // listening where other machines can connect, so a PIN has to be set
 	root     context.Context // canceled on shutdown, ends every viewer
 	viewers  sync.WaitGroup
 
@@ -74,7 +76,7 @@ type server struct {
 	car sync.Map // session name: when a page in car mode last fetched its chat
 }
 
-func serve(listen string, skipPermissions bool, newRoot string) error {
+func serve(listen string, skipPermissions, insecure bool, newRoot string) error {
 	claude, err := claudePath()
 	if err != nil {
 		return err
@@ -94,7 +96,11 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	}
 	go checkUpdates(root)
 	movePIN()
-	s := &server{claude: argv, newRoot: filepath.Clean(newRoot), hostname: strings.ToLower(hostname), root: root, unix: strings.HasPrefix(listen, "unix:")}
+	exposed := !insecure && openToNetwork(listen)
+	if exposed && new(pinLock).current() == nil {
+		return errNoPIN(listen)
+	}
+	s := &server{exposed: exposed, claude: argv, newRoot: filepath.Clean(newRoot), hostname: strings.ToLower(hostname), root: root, unix: strings.HasPrefix(listen, "unix:")}
 	go s.watchReplies(root)
 	go watchLogin(root)
 
@@ -106,11 +112,19 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 		if name == "" {
 			name = "."
 		}
+		if name == "." {
+			w.Header().Set("X-Tether-App", buildID()) // the app itself, not the sign-in page or a proxy's
+		}
 		if _, err := fs.Stat(static, name); err != nil && !isAPI(r) {
 			errorPage(w, http.StatusNotFound, "Page not found", "There's nothing at this address.")
 			return
 		}
 		files.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("GET /sw.js", func(w http.ResponseWriter, r *http.Request) {
+		data, _ := fs.ReadFile(static, "sw.js")
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Write(bytes.Replace(data, []byte("BUILD_ID"), []byte(buildID()), 1))
 	})
 	mux.HandleFunc("GET /icons/", handleAppIcon(files))
 	mux.HandleFunc("GET /manifest.webmanifest", handleAppIcon(files))
@@ -132,20 +146,20 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	mux.HandleFunc("GET /api/dirs", s.handleDirs)
 	mux.HandleFunc("GET /api/icon", s.handleIcon)
 	mux.HandleFunc("GET /api/ls", s.handleLs)
-	mux.HandleFunc("POST /api/new", s.handleNew)
-	mux.HandleFunc("POST /api/resume", s.handleResume)
+	mux.HandleFunc("POST /api/new", once(s.handleNew))
+	mux.HandleFunc("POST /api/resume", once(s.handleResume))
 	mux.HandleFunc("POST /api/kill", s.handleKill)
 	mux.HandleFunc("GET /ws", s.handleWS)
 	mux.HandleFunc("GET /api/events", s.handleEvents)
 	mux.HandleFunc("GET /api/search", s.handleSearch)
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("GET /api/chat", s.handleChat)
-	mux.HandleFunc("POST /api/send", s.handleSend)
+	mux.HandleFunc("POST /api/send", once(s.handleSend))
 	mux.HandleFunc("POST /api/online", s.handleOnline)
 	mux.HandleFunc("POST /api/rename", s.handleRename)
-	mux.HandleFunc("POST /api/answer", s.handleAnswer)
+	mux.HandleFunc("POST /api/answer", once(s.handleAnswer))
 	mux.HandleFunc("POST /api/key", s.handleKey)
-	mux.HandleFunc("POST /api/prompt", s.handlePrompt)
+	mux.HandleFunc("POST /api/prompt", once(s.handlePrompt))
 	mux.HandleFunc("POST /api/claude-login", s.handleClaudeLogin)
 	mux.HandleFunc("POST /api/claude-login-code", s.handleClaudeLoginCode)
 	mux.HandleFunc("POST /api/transcribe", s.handleTranscribe)
@@ -190,6 +204,21 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	return nil
 }
 
+// openToNetwork reports whether other machines can connect to a listen address: a TCP one that isn't
+// only this machine's.
+func openToNetwork(listen string) bool {
+	host, _, err := net.SplitHostPort(listen)
+	if strings.HasPrefix(listen, "unix:") || err != nil || host == "localhost" {
+		return false // an address that can't be read fails to listen
+	}
+	ip := net.ParseIP(host)
+	return ip == nil || !ip.IsLoopback()
+}
+
+func errNoPIN(listen string) error {
+	return fmt.Errorf("%s is open to the network, and anyone who can reach it could control this computer: set a PIN first with \"%s pin\", or add -insecure if you're sure", listen, os.Args[0])
+}
+
 // listenOn opens a TCP address, or a Unix socket for "unix:/path". The socket is made private to
 // this user (a proxy running as root can still reach it), so no other local process or
 // container can talk to tether the way it could to a loopback port.
@@ -207,6 +236,22 @@ func listenOn(addr string) (net.Listener, error) {
 	syscall.Umask(old)
 	return ln, err
 }
+
+// buildID is a hash of the web UI's files: a page keeps its own copy of them, and gets new ones when
+// this changes.
+var buildID = sync.OnceValue(func() string {
+	h := sha256.New()
+	fs.WalkDir(webFS, "assets/web", func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			data, _ := webFS.ReadFile(path)
+			fmt.Fprintf(h, "%s %d\n", path, len(data))
+			h.Write(data)
+		}
+		return nil
+	})
+	fmt.Fprint(h, errorHTML)
+	return hex.EncodeToString(h.Sum(nil)[:8])
+})
 
 // guard rejects requests for unknown Host names (DNS rebinding) and cross-site writes,
 // and sets the security headers.
@@ -372,7 +417,7 @@ func (s *server) handleSessions(w http.ResponseWriter, r *http.Request) {
 			recent = append(recent, t)
 		}
 	}
-	writeJSON(w, map[string]any{"live": live, "recent": recent, "limits": planLimits(), "version": version, "updates": availableUpdates(), "loginExpires": loginExpiring(loginWarning)})
+	writeJSON(w, map[string]any{"live": live, "recent": recent, "limits": planLimits(), "version": version, "build": buildID(), "updates": availableUpdates(), "loginExpires": loginExpiring(loginWarning)})
 }
 
 // handleDocs returns the contents list and text of the website's documentation page, for the page's own.
@@ -632,7 +677,7 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 			httpError(w, errors.New("unknown transcript"), http.StatusNotFound)
 			return
 		}
-		events, start, _, err := readChatFrom(path, -1, b)
+		events, start, _, err := readChatFrom(path, -1, b, chatPageBytes)
 		if err != nil {
 			httpError(w, err, http.StatusInternalServerError)
 			return
@@ -648,7 +693,7 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	if o, err := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64); err == nil && r.URL.Query().Get("transcript") == l.SessionID {
 		offset = o
 	}
-	events, start, next, err := readChatFrom(path, offset, -1)
+	events, start, next, err := readChatFrom(path, offset, -1, chatPageBytes)
 	if err != nil {
 		httpError(w, err, http.StatusInternalServerError)
 		return
@@ -684,6 +729,7 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			p.Tool = promptTool(p, path, readStates()[l.Name].Tool)
+			p.Key = p.key()
 			resp["state"], resp["prompt"] = "waiting", p
 			break
 		}
@@ -692,6 +738,7 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 		if _, asking := pendingAsk(path); !asking {
 			if p, ok := panePrompt(l.Name); ok {
 				p.Tool = promptTool(p, path, readStates()[l.Name].Tool)
+				p.Key = p.key()
 				resp["prompt"] = p
 			} else if readStates()[l.Name].Event == "PreToolUse" {
 				// the question or plan was just answered and Claude carries on; the hook saying so lags
@@ -759,7 +806,6 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 		Name string `json:"name"`
 		Text string `json:"text"`
 		Now  bool   `json:"now"` // send now instead of queueing behind Claude's turn
-		ID   string `json:"id"`  // set by the browser, so a retry after a lost reply doesn't send twice
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -774,10 +820,6 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if sentBefore(req.ID) {
-		writeJSON(w, map[string]bool{"ok": true})
-		return
-	}
 	if p, ok := panePrompt(req.Name); ok && p.Title == pluginPrompt { // it would swallow the message
 		sendKeys(req.Name, []string{"Escape"})
 		waitCleared(2*time.Second, func() bool { p, ok := panePrompt(req.Name); return !ok || p.Title != pluginPrompt })
@@ -786,40 +828,72 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err, http.StatusInternalServerError)
 		return
 	}
-	markSent(req.ID)
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
-// Message IDs sent in the last 10 minutes. A browser that lost the reply to a send retries it with
-// the same ID, and that retry must not type the message into Claude a second time.
-var sentIDs = struct {
-	sync.Mutex
-	m map[string]time.Time
-}{m: map[string]time.Time{}}
-
-func sentBefore(id string) bool {
-	if id == "" {
-		return false
-	}
-	sentIDs.Lock()
-	defer sentIDs.Unlock()
-	_, ok := sentIDs.m[id]
-	return ok
-}
-
-func markSent(id string) {
-	if id == "" || len(id) > 64 {
-		return
-	}
-	sentIDs.Lock()
-	defer sentIDs.Unlock()
-	for k, t := range sentIDs.m {
-		if time.Since(t) > 10*time.Minute {
-			delete(sentIDs.m, k)
+// once runs a request a page may have to repeat, because it lost the answer on a bad connection, only
+// one time: the page gives each one an ID, and a repeat gets the answer of the first, also while that
+// one is still going. One that failed can be tried again.
+func once(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get("X-Once")
+		if id == "" || len(id) > 64 {
+			next(w, r)
+			return
 		}
+		id = r.URL.Path + " " + id
+		onces.Lock()
+		for k, c := range onces.m {
+			if time.Since(c.at) > onceKept {
+				delete(onces.m, k)
+			}
+		}
+		c, again := onces.m[id]
+		if !again {
+			c = &onceCall{at: time.Now(), done: make(chan struct{}), status: http.StatusInternalServerError}
+			onces.m[id] = c
+		}
+		onces.Unlock()
+		if again {
+			select {
+			case <-c.done:
+			case <-r.Context().Done():
+				return
+			}
+		} else {
+			func() {
+				defer func() { // also when it panics
+					if c.status != http.StatusOK {
+						onces.Lock()
+						delete(onces.m, id)
+						onces.Unlock()
+					}
+					close(c.done)
+				}()
+				b := &buffered{ResponseWriter: w, status: http.StatusOK}
+				next(b, r)
+				c.status, c.body = b.status, b.body.Bytes()
+			}()
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(c.status)
+		w.Write(c.body)
 	}
-	sentIDs.m[id] = time.Now()
 }
+
+const onceKept = 24 * time.Hour // a phone can be without signal for a while
+
+type onceCall struct {
+	at     time.Time
+	done   chan struct{}
+	status int
+	body   []byte
+}
+
+var onces = struct {
+	sync.Mutex
+	m map[string]*onceCall
+}{m: map[string]*onceCall{}}
 
 // handleOnline is called by a browser that just reconnected. After 3 minutes or more without a
 // connection it sends an ntfy alert, so a phone left in a pocket says it's back.
@@ -946,6 +1020,7 @@ func (s *server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name     string `json:"name"`
 		Question string `json:"question"`
+		Key      string `json:"key"`
 		N        int    `json:"n"`
 	}
 	if !readJSON(w, r, &req) {
@@ -959,6 +1034,13 @@ func (s *server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	if !ok || p.Question != req.Question || req.N < 1 || req.N > len(p.Options) {
 		httpError(w, errors.New("that prompt is no longer showing"), http.StatusConflict)
 		return
+	}
+	// every command asks the same question, so it also has to be about the same one
+	if path, ok := sessionTranscript(req.Name); ok && req.Key != "" && req.Key != p.key() {
+		if p.Tool = promptTool(p, path, readStates()[req.Name].Tool); req.Key != p.key() {
+			httpError(w, errors.New("Claude is asking about something else now"), http.StatusConflict)
+			return
+		}
 	}
 	if err := s.pickOption(req.Name, p, req.N); err != nil {
 		httpError(w, err, http.StatusBadGateway)
@@ -1142,11 +1224,15 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			pctx, cancel := context.WithTimeout(ctx, pingTimeout)
 			err := c.Ping(pctx)
 			cancel()
-			if err != nil {
+			if err != nil || !send("ping") { // a page can't see the ping itself, and has to notice a dead connection too
 				return
 			}
 		case <-tick.C:
 			if n%4 == 0 {
+				if !s.mayStay(r) {
+					c.Close(websocket.StatusPolicyViolation, "signed out")
+					return
+				}
 				if sig := liveSig(); sig != lastLive {
 					lastLive = sig
 					if !send("live") {
@@ -1245,15 +1331,25 @@ func (s *server) handleWS(w http.ResponseWriter, r *http.Request) {
 
 	// Keepalive: a phone that sleeps leaves a dead socket; this notices and frees the viewer.
 	go func() {
-		t := time.NewTicker(pingEvery)
+		t, signin := time.NewTicker(pingEvery), time.NewTicker(2*time.Second)
 		defer t.Stop()
+		defer signin.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
+			case <-signin.C:
+				if !s.mayStay(r) {
+					c.Close(websocket.StatusPolicyViolation, "signed out")
+					cancel()
+					return
+				}
 			case <-t.C:
 				pctx, pcancel := context.WithTimeout(ctx, pingTimeout)
 				err := c.Ping(pctx)
+				if err == nil {
+					err = c.Write(pctx, websocket.MessageText, []byte(`{"t":"ping"}`)) // for the page, which can't see the ping itself
+				}
 				pcancel()
 				if err != nil {
 					cancel()

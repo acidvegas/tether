@@ -53,7 +53,7 @@ const SERVERS = {
 };
 
 // The kinds of alert, as the server names them.
-const ALERT_KINDS = [['needs', 'Claude needs you'], ['done', 'Claude finished'], ['error', 'Claude stopped on an error'], ['login', 'Login expired or about to'], ['online', 'Tether is back online']];
+const ALERT_KINDS = [['needs', 'Claude needs you'], ['done', 'Claude finished'], ['error', 'Claude stopped on an error'], ['login', 'Login expired or about to'], ['online', 'Tether is back online'], ['pin', 'Too many wrong PINs']];
 
 // A switch per kind of alert; each applies at once.
 function alertKinds(data) {
@@ -70,6 +70,7 @@ function alertKinds(data) {
 		row.append(el('span', null, text), on);
 		box.append(row);
 	}
+	if (data.values.NTFY_REPLY_TOPIC) box.append(el('p', 'srv-note warn', 'Anyone who can read this topic can press Approve, so keep it private.'));
 	return box;
 }
 
@@ -93,7 +94,7 @@ async function settingsPost(path, body, pin) {
 	const given = await askPIN(pin);
 	if (given === null) return null;
 	const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, pin: given }) });
-	if (res.status === 401) { location.reload(); return null; }
+	if (res.status === 401) { signIn(); return null; }
 	if (res.ok) return res;
 	if (res.status === 403) settingsPIN = ''; // wrong PIN: ask again next time
 	throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);

@@ -23,11 +23,12 @@ import (
 )
 
 const (
-	chatInitialBytes = 2 << 20 // first load shows what fits in the transcript's last 2MB
-	chatMaxBytes     = 8 << 20 // most read per request; the client keeps polling for the rest
-	chatResultMax    = 3000    // characters of a tool result shown in the chat
-	chatInputMax     = 1500    // characters of a tool call's input shown in the chat
-	chatCodeMax      = 8000    // characters of a command, written file or edit shown in the chat
+	chatInitialBytes = 2 << 20   // how far back tether itself looks for what's going on
+	chatPageBytes    = 512 << 10 // what a page loads at first, and each time it scrolls back
+	chatMaxBytes     = 8 << 20   // most read per request; the client keeps polling for the rest
+	chatResultMax    = 3000      // characters of a tool result shown in the chat
+	chatInputMax     = 1500      // characters of a tool call's input shown in the chat
+	chatCodeMax      = 8000      // characters of a command, written file or edit shown in the chat
 	keyGap           = 350 * time.Millisecond
 	diffCellsMax     = 1 << 20 // old × new lines an edit diff compares at most (a table of that many ints)
 	patchLinesMax    = 400     // lines of a recorded patch sent to the chat
@@ -76,13 +77,13 @@ type Question struct {
 // past the end) and returns the events plus the offset to continue from. Only complete lines
 // are consumed, so a line Claude is still writing is picked up on the next call.
 func readChat(path string, offset int64) ([]ChatEvent, int64, error) {
-	events, _, next, err := readChatFrom(path, offset, -1)
+	events, _, next, err := readChatFrom(path, offset, -1, chatInitialBytes)
 	return events, next, err
 }
 
 // readChatFrom is readChat that also returns where the events start, and with before >= 0 reads
-// the chatInitialBytes of history just before that offset instead, for scrolling further back.
-func readChatFrom(path string, offset, before int64) ([]ChatEvent, int64, int64, error) {
+// the window of bytes of history just before that offset instead, for scrolling further back.
+func readChatFrom(path string, offset, before, window int64) ([]ChatEvent, int64, int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, 0, 0, err
@@ -99,7 +100,7 @@ func readChatFrom(path string, offset, before int64) ([]ChatEvent, int64, int64,
 		end, start = min(before, size), -1
 	}
 	if start < 0 || start > size {
-		start = max(0, end-chatInitialBytes)
+		start = max(0, end-window)
 	}
 	if before >= 0 {
 		// back up to the line's start: skipping a partial line longer than the window would
@@ -1151,8 +1152,17 @@ type Prompt struct {
 	Body     string         `json:"body,omitempty"` // what it asks about, like the command, between the title and the question
 	Options  []PromptOption `json:"options"`
 	Tool     *ChatEvent     `json:"tool,omitempty"` // the tool call it asks about, whole: the screen's copy is cut to the pane
+	Key      string         `json:"key,omitempty"`  // which prompt this is, sent back with the answer
 	trust    bool           // the folder trust screen
 	cancel   bool           // the line under the options is Claude Code's "Esc to cancel" hint
+}
+
+// key tells prompts with the same question apart: the tool call it's about, or else what's on screen.
+func (p Prompt) key() string {
+	if p.Tool != nil && p.Tool.ID != "" {
+		return p.Tool.ID
+	}
+	return labelHash(p.Title + strings.Join(strings.Fields(p.Body), ""))
 }
 
 type PromptOption struct {

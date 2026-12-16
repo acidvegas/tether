@@ -147,8 +147,9 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 			<li>Messages sent while Claude works show as <b>Queued</b>. Hold the send button to send now instead of after the turn.</li>
 			<li>While a command runs it's open in the chat, with a <b>Run in background</b> button that lets Claude go on without waiting for it. Tap <b>1 shell</b> in the header to see what such commands print and to stop them; Claude is told you did.</li>
 			<li>An error that stops Claude has buttons for what helps: try again, edit the message, or switch this session's model.</li>
+			<li>Photos are made smaller before they're uploaded, to 2576 pixels, so they go through on a slow connection. An upload that fails is tried again once there's a connection, or when you tap it.</li>
 			<li>Attach photos or files from the ⋮ menu (or the paperclip on desktop). They're kept for 7 days.</li>
-			<li>If Tether can't be reached, messages wait and go out in order once it's back, never twice.</li>
+			<li>Without a connection you can still read the chats you opened last, and messages wait and go out in order once it's back, each one once. That also survives closing the app. A message that can't be sent stays in the chat with <b>Try again</b> and <b>Delete</b>.</li>
 			<li>On desktop a bar shows how full the context window is, with a mark where Claude auto-compacts. A warning sign shows beside it once 75% of your 5-hour or weekly limit is used; on phones it's in the header, and a tap says how much.</li>
 		</ul>
 
@@ -235,12 +236,12 @@ TETHER_URL=https://tether.example.com
 # optional: answer buttons, with a write-only token for the reply topic
 NTFY_REPLY_TOPIC=tether-reply
 NTFY_REPLY_TOKEN=tk_...</code></pre>
-		<p>With a reply topic, alerts get <b>Approve</b>, <b>Always</b> and <b>Deny</b> buttons, or the first options of a question. Tether reads the reply topic over its own outbound connection, so nothing has to reach Tether from the phone. Replies are signed and only act on the exact prompt that is still waiting. Give <code>NTFY_TOKEN</code> read access to the reply topic, and keep <code>NTFY_REPLY_TOKEN</code> write-only, since it travels inside every alert.</p>
+		<p>With a reply topic, alerts get <b>Approve</b>, <b>Always</b> and <b>Deny</b> buttons, or the first options of a question. Tether reads the reply topic over its own outbound connection, so nothing has to reach Tether from the phone. Replies are signed and only act on the exact prompt that is still waiting. Give <code>NTFY_TOKEN</code> read access to the reply topic, and keep <code>NTFY_REPLY_TOKEN</code> write-only, since it travels inside every alert. Anyone who can read the alerts can press their buttons, so use a topic only you can read, not an open one on a public server.</p>
 		<p>No alert is sent for a session you are looking at right now (Tether on screen on a phone, or the focused window on a desktop). Once a prompt is answered, from Tether, the alert buttons or the terminal, its alert is deleted from the topic and the phone; this needs ntfy server 2.16 or later. A newer alert for the same session replaces the older one.</p>
 		<p>The switch next to Reset in Settings → Notifications → Ntfy turns them all off without touching the file, and <b>Send me</b> picks which kinds you get.</p>
 
 		<h2 id="pin">PIN lock</h2>
-		<p>Run <code>tether pin</code> to set a 4-12 digit PIN. Each device enters it once and stays signed in for 30 days of use. Five wrong PINs lock sign-in for 15 minutes. <code>tether pin --clear</code> turns it off and <code>tether pin --signout</code> signs every device out. Only a salted hash is stored; if that file can't be read, sign-in is refused rather than the lock turning off.</p>
+		<p>Run <code>tether pin</code> to set a 4-12 digit PIN. Each device enters it once and stays signed in for 30 days of use. Five wrong PINs lock sign-in for 15 minutes, then for twice as long each time it happens again, up to 4 hours, and send a phone alert. Setting the PIN again on the machine ends a lockout. <code>tether pin --clear</code> turns it off and <code>tether pin --signout</code> signs every device out. Only a salted hash is stored; if that file can't be read, sign-in is refused rather than the lock turning off.</p>
 
 		<h2 id="how">How it works</h2>
 		<ul>
@@ -252,10 +253,11 @@ NTFY_REPLY_TOKEN=tk_...</code></pre>
 
 		<h2 id="security">Security</h2>
 		<ul>
-			<li>The web UI listens on a mode-600 Unix socket. On a TCP port, unknown <code>Host</code> headers are refused to block DNS rebinding.</li>
+			<li>The web UI listens on a mode-600 Unix socket. On a TCP port, unknown <code>Host</code> headers are refused to block DNS rebinding, and an address other machines can reach needs a PIN (<code>-insecure</code> skips that).</li>
 			<li>API calls, POSTs and WebSockets must come from the same origin, so another page in your browser can't drive a session.</li>
 			<li>Strict Content Security Policy and no third-party assets. Session names are validated and tmux runs without a shell.</li>
 			<li>New sessions get a clean environment, without the parent's tmux, Claude Code or <code>GPG_TTY</code> variables.</li>
+			<li>The session list and the last 8 chats you opened are kept in the browser, for when there's no connection. They go when the device is signed out, which needs a PIN.</li>
 		</ul>
 
 		<h2 id="files">Files</h2>

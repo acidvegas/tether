@@ -1,8 +1,8 @@
 /* tether - Developed by acidvegas in CSS (https://github.com/acidvegas) */
 /* cmd/tether/assets/web/app.css */
 
-@font-face { font-family: "JetBrains Mono"; src: url(/fonts/JetBrainsMono-Regular.woff2) format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
-@font-face { font-family: "JetBrains Mono"; src: url(/fonts/JetBrainsMono-Bold.woff2) format("woff2"); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: "JetBrains Mono"; src: url(/fonts/JetBrainsMono-Regular.woff2) format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url(/fonts/JetBrainsMono-Bold.woff2) format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
 @font-face { font-family: "JetBrains Mono"; src: url(/fonts/JetBrainsMono-Italic.woff2) format("woff2"); font-weight: 400; font-style: italic; font-display: block; }
 @font-face { font-family: "JetBrains Mono"; src: url(/fonts/JetBrainsMono-BoldItalic.woff2) format("woff2"); font-weight: 700; font-style: italic; font-display: block; }
 /* Unbounded Bold, cut down to the letters of "tether": it only draws the home-screen title */
@@ -235,6 +235,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .srv-note:empty, .srv-form [hidden] { display: none; }
 .srv-note.ok { color: var(--ok); }
 .srv-note.err { color: var(--danger); }
+.srv-note.warn { color: var(--warn); }
 .srv-note audio { display: block; width: 100%; height: 40px; margin-top: 8px; }
 .srv-foot { display: flex; gap: 8px; margin-top: 16px; }
 .srv-middle { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; min-height: 40px; }
@@ -261,7 +262,6 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .set-name small { display: block; margin-top: 3px; font-size: 13px; color: var(--text-3); }
 .set-value { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .set-chev { flex: none; width: 18px; height: 18px; margin-left: -6px; fill: none; stroke: var(--text-3); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.set-note { font-size: 14px; color: var(--text-2); }
 .srv-speed { display: flex; align-items: center; gap: 12px; }
 #voice-speed { margin-top: 12px; }
 .settings .set-rate input { flex: 1; min-width: 0; padding: 0; border: 0; background: none; accent-color: var(--accent); }
@@ -585,6 +585,8 @@ a.file-row:active { background: var(--surface-2); }
 	.msg-row-hover .msg-copy, .msg-copy:focus-visible { opacity: 1; }
 }
 .msg-user-wrap.queued .msg-user { opacity: 0.6; }
+.msg-user-wrap.unsent .msg-user { opacity: 1; background: color-mix(in srgb, var(--danger) 55%, var(--bg)); }
+.unsent-btn { margin-left: 8px; padding: 4px 10px; border: 0; border-radius: 999px; background: rgb(255 255 255 / 0.18); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
 
 .msg-ai {
 	align-self: flex-start;
@@ -808,6 +810,11 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .compose-img { position: relative; flex: none; width: 64px; height: 64px; }
 .compose-img img { width: 100%; height: 100%; object-fit: cover; border-radius: 12px; display: block; }
 .compose-img button { position: absolute; top: -4px; right: -4px; width: 22px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 2px solid var(--surface-2); border-radius: 50%; background: #000; color: #fff; cursor: pointer; }
+.compose-img.loading img, .compose-img.failed img { opacity: 0.4; }
+.compose-img.failed { cursor: pointer; }
+.compose-img-note { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; color: #fff; text-shadow: 0 1px 4px #000; pointer-events: none; }
+.compose-img.failed .compose-img-note { color: var(--danger); }
+.compose-file-name { display: block; width: 100%; height: 100%; padding: 6px; overflow: hidden; border-radius: 12px; background: var(--surface-2); color: var(--text-3); font-size: 11px; line-height: 1.2; word-break: break-all; }
 .compose-img button svg { width: 10px; height: 10px; stroke-width: 3; }
 .round-btn.attach { background: none; color: var(--text-2); display: none; }
 .round-btn.attach:hover { color: var(--text); }
@@ -903,7 +910,7 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .pick-live { color: var(--ok); font-size: 0.8em; }
 .pick-open { flex: none; width: 40px; height: 36px; font-size: 22px; color: var(--text-2); background: var(--surface-2); border: none; border-radius: 10px; cursor: pointer; touch-action: manipulation; }
 
-.conn { position: fixed; left: 50%; top: calc(64px + var(--safe-t)); transform: translateX(-50%); z-index: 300; display: flex; align-items: center; gap: 8px; padding: 8px 14px; background: var(--surface-2); color: var(--warn); font-size: 14px; font-weight: 600; border-radius: 999px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+.conn { white-space: nowrap; position: fixed; left: 50%; top: calc(64px + var(--safe-t)); transform: translateX(-50%); z-index: 300; display: flex; align-items: center; gap: 8px; padding: 8px 14px; background: var(--surface-2); color: var(--warn); font-size: 14px; font-weight: 600; border-radius: 999px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
 .conn::before { content: ""; width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: conn-spin 0.8s linear infinite; }
 .conn[hidden] { display: none; }
 @keyframes conn-spin { to { transform: rotate(360deg); } }

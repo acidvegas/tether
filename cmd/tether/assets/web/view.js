@@ -40,15 +40,35 @@ async function openView(name) {
 	applyTheme(themeId(name));
 	viewHeader(name, 'running');
 	$('compose-input').value = localStorage.getItem(draftKey(name)) || '';
-	renderComposeImages();
+	renderAttached();
 	contextBar(null); // until this session's first poll
 	growCompose();
 	$('jump').hidden = true;
 
+	const v = { name, term: null, fit: null, ws: null, heard: 0, ctrl: false, ended: false, retry: 0, retryTimer: null, ro: null, gone: new AbortController(), mode: '', chat: null };
+	view = v;
+	keepAwake();
+	updateViewState();
+	startPolling();
+	showMode(v);
+}
+
+// Loads the terminal and its fonts, and puts it on the page: not before it's shown, as it's most of
+// what there is to download.
+async function makeTerminal(v) {
+	const fine = window.matchMedia('(pointer: fine)').matches;
+	if (!document.querySelector('link[href="/vendor/xterm.css"]')) {
+		const css = el('link');
+		css.rel = 'stylesheet';
+		css.href = '/vendor/xterm.css';
+		document.head.prepend(css); // before app.css, which changes some of it
+	}
+	await script('/vendor/xterm.js');
+	await Promise.all(['fit', 'unicode11', ...(fine ? ['webgl'] : [])].map((n) => script(`/vendor/addon-${n}.js`)));
 	await document.fonts.load(`${fontSize()}px "JetBrains Mono"`).catch(() => {});
 	await document.fonts.load(`bold ${fontSize()}px "JetBrains Mono"`).catch(() => {});
-
-	const term = new Terminal({
+	if (v !== view || v.term) return;
+	const term = v.term = new Terminal({
 		fontFamily: '"JetBrains Mono", ui-monospace, monospace',
 		fontSize: fontSize(),
 		lineHeight: 1.1,
@@ -56,30 +76,26 @@ async function openView(name) {
 		cursorStyle: 'block',
 		allowProposedApi: true,
 		scrollback: 2000,
-		theme: termTheme(name),
+		theme: termTheme(v.name),
 		macOptionIsMeta: true,
 		rightClickSelectsWord: true,
 		drawBoldTextInBrightColors: false,
 		minimumContrastRatio: 1,
 	});
-	const fit = new FitAddon.FitAddon();
+	const fit = v.fit = new FitAddon.FitAddon();
 	term.loadAddon(fit);
 	term.loadAddon(new Unicode11Addon.Unicode11Addon());
 	term.unicode.activeVersion = '11';
 	term.open($('term'));
 	// WebGL on desktop only: at phone pixel ratios (3x) its glyphs rendered 3x too large in
 	// testing, while the DOM renderer is correct there and fast enough for a phone screen.
-	if (window.matchMedia('(pointer: fine)').matches) {
+	if (fine) {
 		try {
 			const webgl = new WebglAddon.WebglAddon();
 			webgl.onContextLoss(() => webgl.dispose());
 			term.loadAddon(webgl);
 		} catch { /* DOM renderer fallback */ }
 	}
-	const v = { name, term, fit, ws: null, ctrl: false, ended: false, retry: 0, retryTimer: null, ro: null, mode: '', chat: null };
-	view = v;
-	keepAwake();
-
 	term.onData((d) => {
 		if (v.ctrl && d.length === 1) {
 			const c = d.toUpperCase().charCodeAt(0);
@@ -90,14 +106,24 @@ async function openView(name) {
 	});
 	term.onBinary((d) => send(Uint8Array.from(d, (ch) => ch.charCodeAt(0))));
 	term.onResize(({ cols, rows }) => sendJSON({ t: 'resize', cols, rows }));
-
 	let fitTimer;
 	v.ro = new ResizeObserver(() => { clearTimeout(fitTimer); fitTimer = setTimeout(() => { if (v.mode === 'term') fit.fit(); }, 60); });
 	v.ro.observe($('term'));
 	touchScroll(v);
-	updateViewState();
-	startPolling();
-	showMode(v);
+}
+
+function showTerminal(v) {
+	if (!v.term) msg(['Loading the terminal…']);
+	makeTerminal(v).then(() => {
+		if (v !== view || v.mode !== 'term') return;
+		msg(null);
+		requestAnimationFrame(() => { if (v !== view || v.mode !== 'term') return; v.fit.fit(); if (!v.ended) connect(v); });
+		if (window.matchMedia('(pointer: fine)').matches) v.term.focus();
+	}, () => { // no connection: again in a moment
+		if (v !== view || v.mode !== 'term') return;
+		msg(['Reconnecting…']);
+		v.retryTimer = setTimeout(() => { if (v === view && v.mode === 'term') showTerminal(v); }, 3000);
+	});
 }
 
 // The address says when it's the file browser; otherwise it's the chat or the terminal, whichever was last.
@@ -128,9 +154,7 @@ function setMode(v, mode) {
 	applyFont(v);
 	if (mode === 'term') {
 		stopChat(v);
-		msg(null);
-		requestAnimationFrame(() => { v.fit.fit(); if (!v.ended) connect(v); });
-		if (window.matchMedia('(pointer: fine)').matches) v.term.focus();
+		showTerminal(v);
 	} else {
 		clearTimeout(v.retryTimer);
 		if (v.ws) { v.ws.onclose = null; v.ws.close(1000); v.ws = null; }
@@ -144,6 +168,7 @@ function connect(v) {
 	const ws = new WebSocket(wsURL(v.name, v.term.cols, v.term.rows));
 	ws.binaryType = 'arraybuffer';
 	v.ws = ws;
+	v.heard = Date.now();
 	ws.onopen = () => {
 		v.retry = 0;
 		msg(null);
@@ -151,6 +176,7 @@ function connect(v) {
 		sendJSON({ t: 'resize', cols: v.term.cols, rows: v.term.rows });
 	};
 	ws.onmessage = (e) => {
+		v.heard = Date.now();
 		if (typeof e.data !== 'string') { v.term.write(new Uint8Array(e.data)); v.seenAt = v.seenAt || setTimeout(() => { v.seenAt = 0; markSeen(v.name); }, 2000); return; }
 		try { if (JSON.parse(e.data).t === 'exit') ended(v); } catch { /* ignore */ }
 	};
@@ -165,9 +191,9 @@ function connect(v) {
 }
 
 function reconnect(v) {
-	if (v !== view || v.ended || v.mode !== 'term') return;
+	if (v !== view || v.ended || v.mode !== 'term' || !v.term) return;
 	clearTimeout(v.retryTimer);
-	if (v.ws) { v.ws.onclose = null; v.ws.close(); }
+	if (v.ws) { v.ws.onclose = null; v.ws.onmessage = null; v.ws.close(); }
 	v.term.reset();
 	connect(v);
 }
@@ -177,6 +203,7 @@ function ended(v) {
 	v.ended = true;
 	badge($('view-state'), 'ended', 'view-state');
 	localStorage.removeItem(draftKey(v.name));
+	dropSaved(v.name);
 	stopChat(v);
 	if (v.mode === 'term') msg(['Session ended'], true);
 	else chatStatus(v, 'ended');
@@ -203,9 +230,10 @@ function closeView() {
 	letSleep();
 	clearTimeout(v.retryTimer);
 	stopChat(v);
-	v.ro.disconnect();
+	v.gone.abort();
+	v.ro?.disconnect();
 	if (v.ws) { v.ws.onclose = null; v.ws.close(1000); }
-	v.term.dispose();
+	v.term?.dispose();
 	$('term').replaceChildren();
 	$('chat-log').replaceChildren();
 	$('chat-log').classList.remove('loading');
@@ -286,7 +314,7 @@ function setCtrl(on) {
 // tether starts with wheel acceleration off, so each event scrolls exactly one line and the view stays
 // under the finger. A flick keeps going with momentum; touching the screen stops it.
 function touchScroll(v) {
-	const screen = $('term');
+	const screen = $('term'), signal = v.gone.signal; // the element stays when the session closes
 	let lastY = null;
 	let lastT = 0;
 	let vel = 0; // px per ms, positive = finger moving down = older output
@@ -318,7 +346,7 @@ function touchScroll(v) {
 		lastT = e.timeStamp;
 		vel = 0;
 		acc = 0;
-	}, { passive: true, capture: true });
+	}, { passive: true, capture: true, signal });
 
 	screen.addEventListener('touchmove', (e) => {
 		if (lastY === null || e.touches.length !== 1) return;
@@ -331,7 +359,7 @@ function touchScroll(v) {
 		lastY = cy;
 		lastT = e.timeStamp;
 		take();
-	}, { passive: false, capture: true });
+	}, { passive: false, capture: true, signal });
 
 	screen.addEventListener('touchend', (e) => {
 		if (lastY === null) return;
@@ -348,13 +376,13 @@ function touchScroll(v) {
 			if (Math.abs(vel) > 0.03) fling = requestAnimationFrame(tick);
 		};
 		fling = requestAnimationFrame(tick);
-	}, { passive: true, capture: true });
+	}, { passive: true, capture: true, signal });
 }
 
 // Key bar: act on pointerdown and cancel it, so the phone keyboard and terminal focus stay put.
 $('keybar').addEventListener('pointerdown', (e) => {
 	const b = e.target.closest('button');
-	if (!b || !view) return;
+	if (!b || !view?.term) return;
 	e.preventDefault();
 	const k = b.dataset.key;
 	if (k === 'ctrl') { setCtrl(!view.ctrl); return; }
@@ -390,110 +418,115 @@ let sendNow = false;
 	btn.addEventListener('contextmenu', (e) => e.preventDefault()); // no long-press menu on phones
 }
 
-$('compose').onsubmit = async (e) => {
+$('compose').onsubmit = (e) => {
 	e.preventDefault();
 	const now = sendNow;
 	sendNow = false;
 	if (!view) return;
-	const input = $('compose-input');
-	const imgs = composeImages.get(view.name) || [];
+	const v = view, input = $('compose-input');
+	const files = attached.get(v.name) || [];
+	if (files.some((f) => !f.path)) {
+		toast(files.some((f) => f.failed) ? "An attachment isn't uploaded yet: tap it to try again, or remove it." : 'Still uploading…');
+		return;
+	}
 	stopSpeaking(); // you sent something: what car mode was saying is moot
-	const typed = input.value;
-	const text = imgs.length ? `${typed.trimEnd()} ${imgs.map((i) => i.path).join(' ')}`.trim() : typed;
+	const text = files.length ? `${input.value.trimEnd()} ${files.map((i) => i.path).join(' ')}`.trim() : input.value;
+	const item = { id: newID(), name: v.name, text, now, at: Date.now() };
+	try { saveOutbox([...outbox(), item]); } catch { toast("This device's storage is full: the message wasn't sent."); return; }
 	input.value = '';
-	composeImages.delete(view.name);
-	renderComposeImages();
+	attached.delete(v.name);
+	renderAttached();
 	if (window.matchMedia('(pointer: coarse)').matches) input.blur(); // close the phone keyboard
 	saveDraft();
 	growCompose();
-	const v = view;
-	const sent = v.mode === 'chat' ? showSent(v, text) : null;
-	if (sent) $('chat').scrollTop = $('chat').scrollHeight;
-	const item = { id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`, name: v.name, text, now };
-	try {
-		if (!await postSend(item)) { queueSend(v, item, sent); return; } // no connection: kept and retried
-		if (view.mode === 'chat') { $('chat').scrollTop = $('chat').scrollHeight; pollChat(view, true); }
-	} catch (err) {
-		unshowSent(v, sent);
-		if (imgs.length) composeImages.set(v.name, imgs);
-		if (view === v) renderComposeImages();
-		input.value = typed;
-		saveDraft();
-		growCompose();
-		toast(err.message);
-	}
+	const p = v.mode === 'chat' ? showSent(v, text) : null;
+	if (p) { outboxShown.set(item.id, p); $('chat').scrollTop = $('chat').scrollHeight; }
+	flushOutbox();
 };
 
-// Messages sent without a connection wait in an outbox in localStorage, so a reload keeps them,
-// and go out in order once tether answers again. Each carries an ID the server uses to drop a
-// repeat, for when a send arrived but its reply was lost.
+// Every message goes through an outbox in localStorage and leaves it once tether has it, so one sent
+// with a bad connection survives a reload or the app being closed, and they go out in order. Each
+// carries an ID, so the server types it into Claude once even when its answer got lost. One that
+// tether refuses stays, marked as not sent, until you try it again or delete it.
+const UNSENT_DAYS = 7;
 const outbox = () => { try { return JSON.parse(localStorage.getItem('tether.outbox')) || []; } catch { return []; } };
 const saveOutbox = (q) => localStorage.setItem('tether.outbox', JSON.stringify(q));
 const outboxShown = new Map(); // id: its bubble
+saveOutbox(outbox().filter((i) => !i.failed || Date.now() - i.at < UNSENT_DAYS * 864e5));
 
-// true when sent, false when tether couldn't be reached; throws when tether refused it
-async function postSend(item) {
-	let res;
-	try {
-		res = await fetch('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(item) });
-	} catch { connection(false); return false; }
-	if (res.status >= 502 && res.status <= 504) { connection(false); return false; } // the proxy is up, tether isn't
-	const data = await res.json().catch(() => ({}));
-	if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-	connection(true);
-	return true;
-}
-
-function markWaiting(p) {
+// what a message's bubble says while it isn't sent
+function markUnsent(item, text) {
+	const p = outboxShown.get(item.id);
+	if (!p?.wrap.isConnected) return;
 	p.wrap.classList.add('queued');
-	p.wrap.querySelector('.msg-time').textContent = 'Waiting for connection…';
+	p.wrap.classList.toggle('unsent', !!item.failed);
+	const time = p.wrap.querySelector('.msg-time');
+	if (!item.failed) { if (time.textContent !== text) time.textContent = text; return; }
+	const button = (label, act) => { const b = el('button', 'unsent-btn', label); b.type = 'button'; b.onclick = act; return b; };
+	time.replaceChildren(`Not sent: ${item.failed}`, button('Try again', () => {
+		saveOutbox(outbox().map((i) => (i.id === item.id ? { ...i, failed: undefined } : i)));
+		markUnsent({ ...item, failed: undefined }, 'Sending…');
+		flushOutbox();
+	}), button('Delete', () => {
+		saveOutbox(outbox().filter((i) => i.id !== item.id));
+		outboxShown.delete(item.id);
+		if (view) unshowSent(view, p);
+	}));
 }
 
-function queueSend(v, item, p) {
-	saveOutbox([...outbox(), item]);
-	if (p) { markWaiting(p); outboxShown.set(item.id, p); }
-	connection(false); // updates the banner's count
-}
-
-// this session's waiting messages, shown again after a reload or a fresh chat load
+// this session's messages that aren't sent yet, shown again after a reload or a fresh chat load
 function showOutbox(v) {
 	for (const item of outbox()) {
 		if (item.name !== v.name || outboxShown.get(item.id)?.wrap.isConnected) continue;
-		const p = showSent(v, item.text);
-		if (p) { markWaiting(p); outboxShown.set(item.id, p); }
+		const p = showSent(v, item.text, !!item.failed);
+		if (p) { outboxShown.set(item.id, p); markUnsent(item, 'Waiting for connection…'); }
 	}
 }
 
-let flushing = false;
+let flushing = false, sending = null;
 async function flushOutbox() {
 	if (flushing) return;
+	const next = () => outbox().find((i) => !i.failed);
+	if (!next()) return;
 	flushing = true;
+	let sent = false;
 	try {
-		for (let item; (item = outbox()[0]);) {
-			let ok = true;
+		for (let item; (item = next());) {
+			const slow = setTimeout(() => markUnsent(item, 'Sending…'), 1500);
+			let r;
+			sending = new AbortController();
 			try {
-				ok = await postSend(item);
-			} catch (err) { // refused, like a session that ended: retrying won't help
-				toast(`Not sent: ${err.message}`);
-				const p = outboxShown.get(item.id);
-				if (p && view) unshowSent(view, p);
-				if (!localStorage.getItem(draftKey(item.name))) localStorage.setItem(draftKey(item.name), item.text); // back in its compose box
+				r = await ask('/api/send', { body: { name: item.name, text: item.text, now: item.now }, id: item.id, ctl: sending });
+			} catch {
+				for (const i of outbox()) if (!i.failed) markUnsent(i, 'Waiting for connection…');
+				connection(false);
+				return;
+			} finally { clearTimeout(slow); sending = null; }
+			if (!r.ok) {
+				item.failed = r.status === 404 ? 'the session has ended' : r.data.error || `HTTP ${r.status}`;
+				saveOutbox(outbox().map((i) => (i.id === item.id ? item : i)));
+				if (view?.name === item.name && view.mode === 'chat' && !outboxShown.get(item.id)?.wrap.isConnected) showOutbox(view); // a command has no bubble until now
+				markUnsent(item);
+				if (!outboxShown.get(item.id)?.wrap.isConnected) toast(`Not sent: ${item.failed}`);
+				continue;
 			}
-			if (!ok) break;
+			sent = true;
 			saveOutbox(outbox().filter((i) => i.id !== item.id));
 			const p = outboxShown.get(item.id);
 			outboxShown.delete(item.id);
-			if (p?.wrap.isConnected) {
-				p.wrap.classList.remove('queued');
+			if (p?.slash && view) unshowSent(view, p);
+			else if (p?.wrap.isConnected && p.wrap.classList.contains('queued') && view?.chat?.pending.includes(p) && p.sent) {
+				p.wrap.classList.remove('queued', 'unsent');
 				p.wrap.querySelector('.msg-time').replaceWith(stamp(new Date().toISOString()));
 			}
 		}
+		connection(true);
 	} finally {
 		flushing = false;
+		if (sent && view?.mode === 'chat') pollChat(view, true);
 	}
-	if (view?.mode === 'chat') pollChat(view, true);
 }
-setInterval(() => { if (outbox().length) flushOutbox(); }, 5000);
+setInterval(() => { flushOutbox(); retryUploads(); hearLater(); }, 5000);
 
 // Half-typed messages are kept per session, across switching sessions, modes and reloads.
 const draftKey = (name) => `tether.draft.${name}`;
@@ -504,74 +537,130 @@ function saveDraft() {
 	else localStorage.removeItem(draftKey(view.name));
 }
 
-// Images attached in the compose box, per session, shown as thumbnails until sent; their paths are
-// put in front of the message on send. Kept in memory only: a reload drops them.
-const composeImages = new Map();
-function renderComposeImages() {
+// Files attached in the compose box, per session. Each is saved on the server for that session: an
+// image stays as a thumbnail until sent, when its path goes behind the message; any other file's path
+// is put in the message. One that can't be uploaded stays too, and is tried again once there's a
+// connection, or with a tap. Kept in memory only: a reload drops them.
+const attached = new Map(); // session name -> [{name, blob, url, path, pct, failed}]
+function renderAttached() {
 	const box = $('compose-images');
-	const imgs = (view && composeImages.get(view.name)) || [];
-	box.replaceChildren(...imgs.map((img) => {
-		const tile = el('div', 'compose-img');
-		const pic = document.createElement('img');
-		pic.src = img.url;
-		pic.alt = '';
-		const x = document.createElement('button');
+	const files = (view && attached.get(view.name)) || [];
+	const name = view?.name;
+	box.replaceChildren(...files.map((f) => {
+		const tile = el('div', `compose-img${f.path ? '' : f.failed ? ' failed' : ' loading'}`);
+		if (f.url) {
+			const pic = el('img');
+			pic.src = f.url;
+			pic.alt = '';
+			tile.append(pic);
+		} else tile.append(el('span', 'compose-file-name', f.name));
+		if (!f.path) {
+			const note = f.note = el('span', 'compose-img-note', f.failed ? 'Retry' : `${f.pct}%`);
+			tile.append(note);
+			if (f.failed) { tile.title = f.failed; tile.onclick = () => { if (!/can't reach/i.test(f.failed)) toast(f.failed); sendFile(name, f); }; }
+		}
+		const x = el('button');
 		x.type = 'button';
 		x.title = 'Remove';
 		x.setAttribute('aria-label', 'Remove');
 		x.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
-		x.onclick = () => {
-			const left = imgs.filter((i) => i !== img);
-			if (left.length) composeImages.set(view.name, left); else composeImages.delete(view.name);
-			renderComposeImages();
-		};
-		tile.append(pic, x);
+		x.onclick = (e) => { e.stopPropagation(); detach(name, f); };
+		tile.append(x);
 		return tile;
 	}));
-	box.hidden = !imgs.length;
+	box.hidden = !files.length;
 }
 
-// Attach: each file is saved on the server for this session; an image shows as a thumbnail in the
-// compose box, any other file has its path added to the message.
+function detach(name, f) {
+	const left = (attached.get(name) || []).filter((i) => i !== f);
+	if (left.length) attached.set(name, left); else attached.delete(name);
+	renderAttached();
+}
+
+// A photo is made smaller first: Claude looks at no more than this many pixels a side, and it's sent
+// many times faster. Screenshots that fit stay as they are.
+const PHOTO_MAX = 2576;
+async function smaller(blob, name) {
+	const type = /^image\/(png|jpeg|webp|heic|heif)$/.exec(blob.type)?.[1];
+	if (!type) return { blob, name };
+	try {
+		const pic = await createImageBitmap(blob);
+		const k = Math.min(1, PHOTO_MAX / Math.max(pic.width, pic.height));
+		const keep = !type.startsWith('hei'); // Claude can't read those
+		if (k === 1 && keep && (type === 'png' || blob.size < 1.5e6)) return { blob, name };
+		const c = el('canvas');
+		c.width = Math.round(pic.width * k);
+		c.height = Math.round(pic.height * k);
+		const g = c.getContext('2d');
+		g.imageSmoothingQuality = 'high';
+		g.drawImage(pic, 0, 0, c.width, c.height);
+		pic.close();
+		const as = (t, q) => new Promise((done) => c.toBlob(done, t, q));
+		let out = type === 'png' && await as('image/png');
+		if (!out || out.size > 1.5e6) {
+			g.globalCompositeOperation = 'destination-over'; // what was see-through turns white, not black
+			g.fillStyle = '#fff';
+			g.fillRect(0, 0, c.width, c.height);
+			out = await as('image/jpeg', 0.87);
+		}
+		if (!out || (keep && out.size >= blob.size)) return { blob, name };
+		return { blob: out, name: `${name.replace(/\.\w+$/, '')}.${out.type === 'image/png' ? 'png' : 'jpg'}` };
+	} catch { return { blob, name }; } // not a picture this browser can read
+}
+
+async function sendFile(session, f) {
+	if (f.busy || f.path) return;
+	f.busy = true;
+	f.failed = '';
+	f.pct = 0;
+	renderAttached();
+	try {
+		const { path } = await upload(`/api/upload?${new URLSearchParams({ name: session, filename: f.name })}`, f.blob, (pct) => { f.pct = pct; if (f.note?.isConnected) f.note.textContent = `${pct}%`; });
+		f.path = path;
+	} catch (err) {
+		f.failed = err.message;
+		f.offline = err.offline;
+	}
+	f.busy = false;
+	if (!(attached.get(session) || []).includes(f)) return; // removed meanwhile
+	if (!f.path) { renderAttached(); return; }
+	// desktop terminal view has no message box: type the path into the terminal instead
+	const open = view?.name === session, term = open && getComputedStyle($('compose')).display === 'none';
+	if (f.url) sentImages.set(f.path, f.url); // previewed in the sent bubble
+	if (f.url && !term) { renderAttached(); return; }
+	detach(session, f);
+	if (term) { send(enc.encode(`${f.path} `)); return; }
+	const add = (t) => (t && !/\s$/.test(t) ? `${t} ` : t) + `${f.path} `;
+	if (!open) { localStorage.setItem(draftKey(session), add(localStorage.getItem(draftKey(session)) || '')); return; }
+	$('compose-input').value = add($('compose-input').value);
+	saveDraft();
+	growCompose();
+}
+
+function retryUploads() {
+	for (const [session, files] of attached) for (const f of files) if (f.failed && f.offline) sendFile(session, f);
+}
+
 $('compose-attach').onclick = () => $('compose-file').click();
 $('compose-attach-btn').onclick = () => $('compose-file').click();
 $('compose-file').onchange = async () => {
-	const files = [...$('compose-file').files];
+	const picked = [...$('compose-file').files];
 	$('compose-file').value = '';
-	if (!view || !files.length) return;
-	const name = view.name;
-	const btns = [$('compose-attach'), $('compose-attach-btn')];
-	btns.forEach((b) => { b.disabled = true; });
-	toast(files.length === 1 ? 'Uploading…' : `Uploading ${files.length} files…`);
-	try {
-		for (const f of files) {
+	if (!view || !picked.length) return;
+	const session = view.name;
+	const hidden = getComputedStyle($('compose')).display === 'none';
+	if (hidden) toast(picked.length === 1 ? 'Uploading…' : `Uploading ${picked.length} files…`);
+	for (const file of picked) {
+		try {
 			// read once into memory: on iOS the picked file can vanish later, breaking a preview made from it
-			const buf = await f.arrayBuffer();
-			const q = new URLSearchParams({ name, filename: f.name });
-			const res = await fetch(`/api/upload?${q}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: buf });
-			const data = await res.json().catch(() => ({}));
-			if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-			if (!view || view.name !== name) return;
-			const image = /^image\/(png|jpeg|gif|webp)$/.test(f.type);
-			if (image) sentImages.set(data.path, URL.createObjectURL(new Blob([buf], { type: f.type }))); // previewed in the sent bubble
-			// desktop terminal view has no message box: type the path into the terminal instead
-			if (getComputedStyle($('compose')).display === 'none') { send(enc.encode(`${data.path} `)); continue; }
-			if (image) {
-				composeImages.set(name, [...(composeImages.get(name) || []), { path: data.path, url: sentImages.get(data.path) }]);
-				renderComposeImages();
-				continue;
-			}
-			const input = $('compose-input');
-			input.value = (input.value && !/\s$/.test(input.value) ? `${input.value} ` : input.value) + `${data.path} `;
-			saveDraft();
-			growCompose();
-		}
-		if (view) (getComputedStyle($('compose')).display === 'none' ? view.term : $('compose-input')).focus();
-	} catch (err) {
-		toast(err.message);
-	} finally {
-		btns.forEach((b) => { b.disabled = false; });
+			const f = await smaller(new Blob([await file.arrayBuffer()], { type: file.type }), file.name);
+			if (/^image\/(png|jpeg|gif|webp)$/.test(f.blob.type)) f.url = URL.createObjectURL(f.blob);
+			attached.set(session, [...(attached.get(session) || []), f]);
+			const sent = sendFile(session, f);
+			if (hidden) { await sent; if (f.failed) { toast(f.failed); detach(session, f); } }
+		} catch (err) { toast(err.message); }
 	}
+	if (view?.name === session) (hidden ? view.term : $('compose-input'))?.focus();
 };
 
 // Jump to latest: shown when scrolled up, with a dot when new messages arrived meanwhile.
@@ -645,6 +734,7 @@ function setFont(delta) {
 		applyFont(view);
 		return;
 	}
+	if (!view.term) return;
 	const size = Math.max(7, Math.min(28, view.term.options.fontSize + delta));
 	localStorage.setItem('tether.fontSize', size);
 	view.term.options.fontSize = size;

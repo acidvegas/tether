@@ -28,6 +28,7 @@ const fmtSize = (n) => n < 1000 ? `${n} B` : n < 1e6 ? `${(n / 1e3).toFixed(n < 
 
 const iconURLs = new Map();
 function fileIcon(name, dir) {
+	if (typeof FILE_ICONS === 'undefined') return el('span', 'file-icon');
 	const low = name.toLowerCase();
 	let key = dir ? FILE_ICON_FOLDERS[low] || 'folder' : FILE_ICON_NAMES[low];
 	for (let i = low.indexOf('.'); !key && i >= 0; i = low.indexOf('.', i + 1)) key = FILE_ICON_EXT[low.slice(i + 1)]; // "d.ts" before "ts"
@@ -177,6 +178,7 @@ async function openFiles(quiet) {
 		const [got, changes] = await Promise.all([
 			api(`/api/files?${filesQuery({ ...at, ...(hiddenOn() ? { all: '1' } : {}) })}`).catch((e) => ({ gone: e.message })),
 			api(`/api/files/changes?${filesQuery()}`),
+			script('/vendor/file-icons.js').catch(() => {}), // without them it still works
 		]);
 		if (!here()) return;
 		page = got;

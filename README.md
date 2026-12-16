@@ -58,6 +58,8 @@ chmod +x tether-linux-amd64
 ./tether-linux-amd64 install
 ```
 
+To check the download first: `sha256sum -c --ignore-missing SHA256SUMS`, with `SHA256SUMS` from the same page.
+
 It shows what it will do and asks first: copy `tether` to `~/.local/bin`, run the web UI from boot, and add the [Claude Code hooks](https://tether.acid.vegas/docs.html#hooks). Then open [http://127.0.0.1:3000](http://127.0.0.1:3000) and go to Settings for voices, speech to text and phone alerts. `tether uninstall` takes it all out again.
 
 To build it yourself: `go build -o tether ./cmd/tether && ./tether install`
@@ -73,6 +75,7 @@ Everything else *(car mode voices, phone alerts, commands, files, security)* is 
 
 - [xterm.js](https://github.com/xtermjs/xterm.js) *(MIT)*
 - [marked](https://github.com/markedjs/marked) *(MIT)*, [DOMPurify](https://github.com/cure53/DOMPurify) *(Apache-2.0 / MPL-2.0)* and [highlight.js](https://github.com/highlightjs/highlight.js) *(BSD-3-Clause)*
+- [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) *(MIT; some of its file icons)*
 - [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) *(SIL Open Font License)*
 - [Unbounded](https://github.com/googlefonts/unbounded) *(SIL Open Font License; Bold, cut down to the letters of the title)*
 

@@ -396,15 +396,14 @@ func parseContext(data []byte) *Context {
 }
 
 // compactAt is where Claude Code auto-compacts: CLAUDE_AUTOCOMPACT_PCT_OVERRIDE percent (95 unset)
-// of the window (autoCompactWindow in ~/.claude/settings.json, capped at the model's) less the
+// of the window (autoCompactWindow in Claude Code's settings, capped at the model's) less the
 // 20k it reserves for output. Past compactions at 75% of 500k landed at ~363k, which this matches.
 func compactAt(size int64) int64 {
 	window := size
 	var s struct {
 		Window int64 `json:"autoCompactWindow"`
 	}
-	home, _ := os.UserHomeDir()
-	if data, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json")); err == nil && json.Unmarshal(data, &s) == nil && s.Window > 0 {
+	if data, err := os.ReadFile(claudeSettingsPath()); err == nil && json.Unmarshal(data, &s) == nil && s.Window > 0 {
 		window = min(s.Window, size)
 	}
 	pct := int64(95)

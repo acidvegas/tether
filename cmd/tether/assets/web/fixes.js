@@ -6,13 +6,13 @@
 
 // Sends a message as if it was typed, leaving what's in the message box alone, pictures included.
 function resend(text) {
-	const box = $('compose-input'), draft = box.value, imgs = composeImages.get(view.name);
-	composeImages.delete(view.name);
+	const box = $('compose-input'), draft = box.value, imgs = attached.get(view.name);
+	attached.delete(view.name);
 	box.value = text;
 	$('compose').requestSubmit();
 	box.value = draft;
-	if (imgs) composeImages.set(view.name, imgs);
-	renderComposeImages();
+	if (imgs) attached.set(view.name, imgs);
+	renderAttached();
 	growCompose();
 	saveDraft();
 }

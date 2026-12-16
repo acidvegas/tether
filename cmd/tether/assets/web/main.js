@@ -141,13 +141,42 @@ document.addEventListener('keydown', (e) => {
 	}, { passive: true });
 }
 
+// Catches up at once. After a switch of network, or the phone having slept, a connection can look open
+// and be dead: one the server hasn't been heard on for a while is opened again (it pings every 20s).
+const DEAD = 45000;
+function catchUp(quiet) {
+	refresh(true);
+	if (!events.ok || Date.now() - events.heard > quiet) { events.retry = 0; watchEvents(); }
+	if (!view || view.ended) return;
+	if (view.mode === 'term' && view.term && (view.ws?.readyState !== WebSocket.OPEN || Date.now() - view.heard > quiet)) { view.retry = 0; reconnect(view); }
+	if (view.mode === 'chat') {
+		if (view.chat?.ctl && Date.now() - view.chat.asked > 2000) view.chat.ctl.abort(); // likely on the old connection
+		pollChat(view, true);
+	}
+}
 document.addEventListener('visibilitychange', () => {
-	if (document.hidden) return;
+	if (document.hidden) { if (updated) freshen(); return; }
 	keepAwake();
-	refresh();
-	if (view && !view.ended && view.mode === 'term' && (!view.ws || view.ws.readyState !== WebSocket.OPEN)) reconnect(view);
-	if (view && view.mode === 'chat') pollChat(view, true);
+	catchUp(25000);
 });
+setInterval(() => {
+	if (document.hidden) return;
+	if (events.ws && Date.now() - events.heard > (events.ok ? DEAD : 15000)) watchEvents();
+	if (view?.mode === 'term' && view.ws && !view.ended && Date.now() - view.heard > (view.ws.readyState === WebSocket.OPEN ? DEAD : 15000)) reconnect(view);
+}, 5000);
+
+// A newer tether is running: its files are fetched in the background, and the page reloads to use them
+// as soon as that doesn't get in your way, at the latest when you leave it for a moment.
+const loadedAt = Date.now();
+let build = '', updated = false;
+function newBuild(b) {
+	if (b && build && b !== build) navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});
+	build = b || build;
+}
+function freshen() {
+	const busy = listening || speaking || attached.size || unheard.length || document.querySelector('dialog[open]') || (view && carOn(view.name));
+	if (!busy && (document.hidden || (Date.now() - loadedAt < 8000 && !$('compose-input').value && location.hash !== '#/settings'))) location.reload();
+}
 
 // A tap outside a popup closes it, like Cancel. It has to start outside too, so selecting text in a
 // box and letting go past its edge doesn't close it.
@@ -162,11 +191,17 @@ for (const d of document.querySelectorAll('dialog')) {
 }
 
 window.addEventListener('online', () => { // signal back: catch up now instead of at the next tick
-	refresh();
+	sending?.abort();
+	catchUp(0);
 	flushOutbox();
-	if (view && view.mode === 'chat') pollChat(view, true);
+	retryUploads();
+	hearLater();
 });
 window.addEventListener('hashchange', route);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {}); // offline page; needs HTTPS
+if ('serviceWorker' in navigator) { // keeps the app's files on this device; needs HTTPS
+	const had = !!navigator.serviceWorker.controller;
+	navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {});
+	navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) { updated = true; freshen(); } });
+}
 fitViewport();
-route();
+Promise.race([savedSessions(), new Promise((done) => setTimeout(done, 400))]).finally(route);

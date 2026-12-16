@@ -12,7 +12,7 @@ const carOn = (name) => localStorage.getItem(`tether.car.${name}`) === '1';
 function speakable(text) {
 	return text
 		.replace(/```[\s\S]*?(```|$)/g, ' Look at the code block on the screen. ')
-		.replace(/`([^`\n]+)`/g, (m, c) => /^[A-Za-z][\w.-]{0,24}$/.test(c) ? c : 'the code on screen') // a plain word like `main` is just said
+		.replace(/`([^`\n]+)`/g, (m, c) => /^[.\/]?[A-Za-z][\w.-]{0,24}$/.test(c) ? c : 'the code on screen') // a plain word or file name is just said
 		.replace(/\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi, '')
 		.replace(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b/gi, '') // commit hashes, uuids' parts
 		.replace(/\b(toolu|msg|req)_\w+/g, '')
@@ -26,14 +26,14 @@ function speakable(text) {
 }
 
 // The voice and speed picked in Settings, per device: a phone voice, or the server voice
-// (tts.env on the server, see README) when one is set up.
+// (tts.env on the server, see the docs) when one is set up.
 const voiceRate = () => +(localStorage.getItem('tether.voice.rate') || 0.95);
 const voiceFor = () => {
 	const uri = localStorage.getItem('tether.voice');
 	return uri ? window.speechSynthesis?.getVoices().find((x) => x.voiceURI === uri) : null;
 };
 let serverVoice = null; // its name, when the server has one
-let serverSTT = false; // the server can transcribe (stt.env, see README)
+let serverSTT = false; // the server can transcribe (stt.env, see the docs)
 let liveSTT = false; // and may be asked again and again while you talk
 const loadServerVoice = () => api('/api/voice/info').then((r) => { serverVoice = r.server ? r.name : null; serverSTT = !!r.stt; liveSTT = !!r.sttLive; }).catch(() => {});
 loadServerVoice();
@@ -598,10 +598,40 @@ function showWhileTalking(stream, type, v, before) {
 
 async function transcribed(parts, type, wait) {
 	const ext = /mp4/.test(type) ? 'mp4' : /ogg/.test(type) ? 'ogg' : 'webm';
-	const res = await fetch(`/api/transcribe?ext=${ext}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob(parts, { type }), signal: AbortSignal.timeout(wait) });
-	const data = await res.json().catch(() => ({}));
-	if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-	return data.text;
+	return (await upload(`/api/transcribe?ext=${ext}`, new Blob(parts, { type }), undefined, wait)).text;
+}
+
+// Recordings made without a connection, oldest first: turned into words once it's back, and sent if
+// that was what they were for. Only while the app is open.
+const unheard = [];
+const KEPT_LINE = "I kept what you said. I'll pass it on when the signal is back.";
+let hearing = false;
+async function hearLater() {
+	if (hearing || listening || !unheard.length) return;
+	hearing = true;
+	try {
+		while (unheard.length && !listening) {
+			const clip = unheard[0];
+			let text = '';
+			try { text = await transcribed(clip.parts, clip.type, 60000); } catch (x) {
+				if (x.offline) return;
+				toast(x.message);
+			}
+			unheard.shift();
+			if (!text) continue;
+			if (view?.name !== clip.name || !carOn(clip.name)) { // you're elsewhere: into that session's message box
+				if (view?.name === clip.name) { $('compose-input').value = joinWords($('compose-input').value.trim(), text); saveDraft(); growCompose(); }
+				else localStorage.setItem(draftKey(clip.name), joinWords((localStorage.getItem(draftKey(clip.name)) || '').trim(), text));
+				toast('What you said while offline is in the message box');
+				continue;
+			}
+			setCarText(joinWords($('car-text').value.trim(), text));
+			if (clip.send) carSend();
+		}
+	} finally {
+		hearing = false;
+		carHint();
+	}
 }
 
 async function listenServer(ownMic = false) {
@@ -627,11 +657,18 @@ async function listenServer(ownMic = false) {
 		stream.getTracks().forEach((t) => t.stop());
 		listening = null;
 		micState(true);
+		let kept = false;
 		try {
 			const text = await transcribed(parts, rec.mimeType, 60000);
 			if (view === v) setCarText(joinWords(before, text)); // not into another session
-		} catch (x) { sendAfter = false; toast(x.message); }
+		} catch (x) {
+			kept = !!x.offline;
+			if (kept) unheard.push({ name: v.name, parts, type: rec.mimeType, send: sendAfter });
+			else toast(x.message);
+			sendAfter = false;
+		}
 		heard();
+		if (kept && !carLine(KEPT_LINE)) toast(KEPT_LINE);
 	};
 	rec.start();
 	endLive = showWhileTalking(stream, type, v, before);
@@ -694,7 +731,7 @@ function pickOption(said, opts) {
 function carHint() {
 	const o = openOptions();
 	const b = o && pickOption($('car-text').value, o.opts);
-	$('car-hint').textContent = b ? `Will answer: ${b.firstChild.textContent}` : '';
+	$('car-hint').textContent = b ? `Will answer: ${b.firstChild.textContent}` : unheard.length ? 'What you said is kept until the signal is back' : '';
 	$('car-send').disabled = !$('car-text').value.trim();
 	return b ? { b, submit: o.submit } : null;
 }
@@ -847,7 +884,7 @@ function keepClips() {
 	if (!useServerVoice()) return;
 	if (clips.voice !== serverVoice) { clips.voice = serverVoice; clips.urls.clear(); }
 	const voice = serverVoice;
-	for (const line of [CHOPPY_LINE, BACK_LINE, ...(narrateOn() ? [SKIP_LINE] : [])]) {
+	for (const line of [CHOPPY_LINE, BACK_LINE, ...(serverSTT ? [KEPT_LINE] : []), ...(narrateOn() ? [SKIP_LINE] : [])]) {
 		if (clips.urls.has(line) || clips.loading.has(line)) continue;
 		clips.loading.add(line);
 		fetch(`/api/voice?${new URLSearchParams({ text: line })}`, { signal: AbortSignal.timeout(20000) })

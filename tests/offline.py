@@ -199,6 +199,36 @@ async def check_background(bench: Bench):
 	await bench.until(lambda: bench.page.inner_text('#view-state'), lambda state: '1 shell' in state, 20, 'the header to say "1 shell"')
 
 
+async def check_connection(bench: Bench):
+	'''A message whose answer is lost is sent once, and messages written without a connection go out in order, also after a reload.'''
+
+	async def lose(route):
+		'''
+		Let the request through and lose its answer.
+
+		:param route: The request.
+		'''
+
+		await route.fetch()
+		await route.abort()
+
+	await bench.page.route('**/api/send', lose, times=1)
+	await bench.send('the answer is lost')
+	await bench.last('Done.')
+	await bench.page.route('**/api/**', lambda route: route.abort())
+	for text in ('written first', 'written second'):
+		await bench.send(text)
+	await bench.until(lambda: bench.page.inner_text('#chat-log'), lambda text: text.count('Waiting for connection') == 2, 10, 'both messages to wait')
+	await bench.page.unroute('**/api/**')
+	await bench.page.reload()
+	await bench.until(lambda: bench.page.evaluate('outbox().length'), lambda left: left == 0, 20, 'the messages to go out')
+	await bench.last('Done.')
+	await bench.idle()
+	text = await bench.page.inner_text('#chat-log')
+	assert [text.count(sent) for sent in ('the answer is lost', 'written first', 'written second')] == [1, 1, 1], f'lost or sent twice: {text!r}'
+	assert text.index('written first') < text.index('written second'), 'out of order'
+
+
 async def check_errors(bench: Bench):
 	'''Errors that stop Claude show as one short red message.'''
 
@@ -370,7 +400,7 @@ async def main(only: list) -> int:
 	:param only: Names of the checks to run; none runs them all.
 	'''
 
-	checks = {'trust': check_trust, 'permission': check_permission, 'question': check_question, 'activity': check_activity, 'retry': check_retry, 'errors': check_errors, 'fixes': check_fixes, 'shells': check_shells, 'plugin': check_plugin, 'login': check_login, 'alerts': check_alerts, 'background': check_background, 'running': check_running}
+	checks = {'trust': check_trust, 'permission': check_permission, 'question': check_question, 'activity': check_activity, 'connection': check_connection, 'retry': check_retry, 'errors': check_errors, 'fixes': check_fixes, 'shells': check_shells, 'plugin': check_plugin, 'login': check_login, 'alerts': check_alerts, 'background': check_background, 'running': check_running}
 	if unknown := set(only) - set(checks):
 		sys.exit(f'no such check: {", ".join(sorted(unknown))}. There is {", ".join(checks)}.')
 	api    = FakeAPI()
@@ -385,10 +415,10 @@ async def main(only: list) -> int:
 		print(await run(shutil.which('claude'), '--version'), end='')
 		async with async_playwright() as playwright:
 			browser = await playwright.webkit.launch()
-			context = await browser.new_context(**playwright.devices['iPhone 15'])
+			context = await browser.new_context(**playwright.devices['iPhone 15'], service_workers='block') # or it answers before the checks can
 			page    = await context.new_page()
 			errors  = []
-			page.on('pageerror', lambda error: errors.append(str(error)))
+			page.on('pageerror', lambda error: 'access control checks' in str(error) or errors.append(str(error))) # a request cut off by a reload
 			await asyncio.sleep(1)
 			assert tether.returncode is None, f"tether didn't start: is port {PORT} taken?"
 			await page.goto(f'http://127.0.0.1:{PORT}/')

@@ -13,7 +13,6 @@ import (
 	"mime"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -102,12 +101,11 @@ func (f *sessionFiles) rel(path string) (string, error) {
 
 var errOutside = errors.New("that's outside this session's folder")
 
-// git runs a read-only git command in the repo. A repo's own config can name programs for git to
-// run, so the ones a status or diff would start are off (see readGitStatus).
+// git runs a read-only git command in the repo (see gitCmd).
 func (f *sessionFiles) git(stdin string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), filesGitTime)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-C", f.dir}, args...)...)
+	cmd := gitCmd(ctx, f.dir, args...)
 	cmd.Stdin = strings.NewReader(stdin)
 	return cmd.Output()
 }
@@ -181,7 +179,7 @@ func (f *sessionFiles) changes() []fileChange {
 	if !f.repo {
 		return list
 	}
-	out, err := f.git("", "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	out, err := f.git("", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=dirty")
 	if err != nil {
 		return list
 	}
@@ -208,7 +206,7 @@ func (f *sessionFiles) changes() []fileChange {
 		}
 		list = append(list, c)
 	}
-	if out, err = f.git("", "diff", "HEAD", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv"); err == nil {
+	if out, err = f.git("", "diff", "HEAD", "--numstat", "-z", "--no-renames", "--ignore-submodules=dirty", "--no-ext-diff", "--no-textconv"); err == nil {
 		counts := map[string][2]int{}
 		for line := range strings.SplitSeq(string(out), "\x00") {
 			if p := strings.SplitN(line, "\t", 3); len(p) == 3 {
@@ -231,7 +229,7 @@ func (f *sessionFiles) diff(path string) (hunks []Hunk, cut bool) {
 	if !f.repo {
 		return nil, false
 	}
-	args := []string{"diff", "HEAD", "-M", "--no-color", "--no-ext-diff", "--no-textconv", "--"}
+	args := []string{"diff", "HEAD", "-M", "--no-color", "--ignore-submodules=dirty", "--no-ext-diff", "--no-textconv", "--"}
 	for _, c := range f.changes() {
 		if c.Path == path && c.Old != "" {
 			args = append(args, ":(literal)"+c.Old)

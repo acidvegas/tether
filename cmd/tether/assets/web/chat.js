@@ -4,7 +4,19 @@
 
 'use strict';
 
+// Markdown comes from Claude and from any repo's README, so nothing in it may pass for a part of
+// tether: no forms, no styles or tether's own classes, and ids get a prefix.
+const PURIFY = { SANITIZE_NAMED_PROPS: true, ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false, FORBID_ATTR: ['style'], FORBID_TAGS: ['style', 'form', 'textarea', 'button', 'select', 'dialog'] };
 DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+	if (node.hasAttribute?.('class')) {
+		const lang = node.tagName === 'CODE' && node.getAttribute('class').match(/(?:^|\s)(language-[^\s]+)/);
+		if (lang) node.setAttribute('class', lang[1]);
+		else node.removeAttribute('class');
+	}
+	if (node.tagName === 'INPUT') { // only a task list's checkbox
+		if (node.getAttribute('type') === 'checkbox') node.setAttribute('disabled', '');
+		else node.remove();
+	}
 	if (node.tagName === 'A') { node.setAttribute('target', '_blank'); node.setAttribute('rel', 'noopener noreferrer'); }
 });
 
@@ -176,7 +188,7 @@ function italicAsides(box) {
 }
 
 function renderMarkdown(target, text) {
-	target.innerHTML = DOMPurify.sanitize(marked.parse(text, { gfm: true }));
+	target.innerHTML = DOMPurify.sanitize(marked.parse(text, { gfm: true }), PURIFY);
 	target.querySelectorAll('pre > code').forEach((code) => {
 		const lang = [...code.classList].find((c) => c.startsWith('language-'))?.slice(9);
 		if (lang && hljs.getLanguage(lang)) code.innerHTML = hljs.highlight(code.textContent, { language: lang, ignoreIllegals: true }).value;
@@ -202,10 +214,44 @@ for (const type of ['pointerdown', 'keydown', 'wheel', 'touchmove', 'scroll']) d
 
 function startChat(v) {
 	if (!v.chat) {
-		v.chat = { offset: -1, transcript: null, tools: new Map(), asks: new Map(), timer: 0, busy: false, state: '', live: false, group: null, prevTS: 0, pending: [] };
+		const c = v.chat = { offset: -1, transcript: null, tools: new Map(), asks: new Map(), timer: 0, busy: false, state: '', live: false, group: null, prevTS: 0, pending: [] };
 		$('chat-log').classList.add('loading'); // a big spinner until the backlog is drawn
+		c.busy = true; // what this device kept of it comes first, then what's new
+		savedChat(v.name).then((kept) => {
+			if (v !== view || !kept) return;
+			try { drawChat(v, { ...kept, state: live.find((s) => s.name === v.name)?.state || 'idle' }); } catch { Object.assign(c, { offset: -1, transcript: null }); return; }
+			c.saved = true;
+			c.offset = kept.offset;
+			endGroup(v);
+			$('chat-log').classList.remove('loading');
+			$('chat-status').hidden = true; // what it's doing now isn't known yet
+			contextBar(kept.context, kept.usage);
+			gitLine(kept.git);
+			$('chat').scrollTop = $('chat').scrollHeight;
+		}).finally(() => { c.busy = false; pollChat(v, true); });
+		return;
 	}
 	pollChat(v, true);
+}
+
+// Draws a chat's events: all it has on a first load, or what's new.
+function drawChat(v, data) {
+	const c = v.chat, log = $('chat-log');
+	if (data.transcript !== c.transcript) { // first load, /clear, or a resume switched transcripts
+		log.replaceChildren();
+		c.tools.clear();
+		c.asks.clear();
+		c.group = null;
+		c.prevTS = 0;
+		c.followed = null;
+		c.pending = [];
+		c.cacheSeen = new Set();
+		c.transcript = data.transcript;
+		c.live = false;
+		c.start = data.start || 0; // where the loaded history begins; scrolling up loads what's before it
+	}
+	for (const e of data.events) renderEvent(v, e);
+	showOutbox(v); // messages still waiting to be sent, at the bottom
 }
 
 function stopChat(v) {
@@ -219,39 +265,31 @@ async function pollChat(v, now) {
 	if (!now && document.hidden && !carOn(v.name)) { c.timer = setTimeout(() => pollChat(v), 2000); return; } // car mode speaks from a background tab too
 	if (c.busy) { c.again = true; return; } // a nudge mid-fetch: fetch again once this one is done
 	c.busy = true;
+	c.asked = Date.now();
+	c.ctl = new AbortController();
+	let failed = true;
 	try {
 		const q = new URLSearchParams({ name: v.name, offset: c.offset, transcript: c.transcript || '', idle: ((Date.now() - lastInput) / 1000).toFixed(1) });
 		if (carOn(v.name)) q.set('car', '1'); // the server starts the spoken summary as soon as a turn ends
 		if (pageFocused()) q.set('focus', '1'); // you're looking at it: the server holds its phone alerts
-		const res = await fetch(`/api/chat?${q}`).catch((err) => { connection(false); $('chat-log').classList.remove('loading'); showOutbox(v); throw err; });
-		if (res.status === 401) { location.reload(); return; } // signed out: the reload shows the PIN page
+		const res = await ask(`/api/chat?${q}`, { ctl: c.ctl, slow: true }).catch(() => ({ offline: true }));
+		if (res.offline && c.again) { failed = false; return; } // given up for a new try, see catchUp
+		if (v !== view) return;
 		if (res.status === 404) { $('chat-log').classList.remove('loading'); ended(v); return; }
-		if (!res.ok) { connection(false); $('chat-log').classList.remove('loading'); showOutbox(v); return; } // a proxy or server error: keep what's on screen
-		const data = await res.json();
+		if (!res.ok) { connection(false); $('chat-log').classList.remove('loading'); showOutbox(v); return; } // keep what's on screen
+		const data = res.data;
+		failed = false;
 		connection(true);
 		if (v !== view || v.mode !== 'chat') return;
-		const log = $('chat-log');
-		if (data.transcript !== c.transcript) { // first load, /clear, or a resume switched transcripts
-			log.replaceChildren();
-			c.tools.clear();
-			c.asks.clear();
-			c.group = null;
-			c.prevTS = 0;
-			c.followed = null;
-			c.pending = [];
-			c.cacheSeen = new Set();
-			c.transcript = data.transcript;
-			c.live = false;
-			c.start = data.start || 0; // where the loaded history begins; scrolling up loads what's before it
-		}
-		const box = $('chat');
-		const nearBottom = !c.live || c.stuck !== false; // at the bottom as of your last scroll: follow new content
-		for (const e of data.events) renderEvent(v, e);
+		const log = $('chat-log'), box = $('chat');
+		const fresh = data.transcript !== c.transcript;
+		const nearBottom = fresh || (!c.live && !c.saved) || c.stuck !== false; // at the bottom as of your last scroll: follow new content
+		drawChat(v, data);
+		if (data.transcript) keepChat(v.name, data, fresh);
 		if (!c.live && data.state === 'working') { // opened while Claude works: what it's on now is open, as if you had watched it start
 			const last = c.group?.body.lastElementChild;
 			if (last?.matches('.tool-item, .think-item')) { last.open = true; c.followed = last; }
 		}
-		showOutbox(v); // messages still waiting to be sent, at the bottom
 		c.offset = data.offset;
 		c.state = data.state;
 		if (data.state !== 'working' || COMPACTING_RE.test(data.activity || '')) endGroup(v); // turn over, or compacting: fold it
@@ -282,7 +320,7 @@ async function pollChat(v, now) {
 		c.busy = false;
 		const again = c.again;
 		c.again = false;
-		if (v === view && v.mode === 'chat' && !v.ended) c.timer = setTimeout(() => pollChat(v), again ? 0 : events.ok ? 15000 : c.state === 'working' ? 800 : 2000);
+		if (v === view && v.mode === 'chat' && !v.ended) c.timer = setTimeout(() => pollChat(v), again ? 0 : failed ? 3000 : events.ok ? 15000 : c.state === 'working' ? 800 : 2000);
 	}
 }
 
@@ -350,11 +388,12 @@ async function loadOlder(v) {
 	const c = v.chat;
 	if (!c || c.loadingOlder || !c.start || !c.transcript) return;
 	c.loadingOlder = true;
+	let moved = false;
 	try {
 		const q = new URLSearchParams({ name: v.name, transcript: c.transcript, before: c.start });
-		const res = await fetch(`/api/chat?${q}`);
-		if (!res.ok) return;
-		const data = await res.json();
+		const res = await ask(`/api/chat?${q}`).catch(() => null); // no connection: the next scroll tries again
+		if (!res?.ok) return;
+		const data = res.data;
 		if (v !== view || q.get('transcript') !== c.transcript) return;
 		const log = $('chat-log');
 		const older = el('div', 'chat-log');
@@ -375,6 +414,7 @@ async function loadOlder(v) {
 		}
 		older.querySelectorAll('.running').forEach((x) => x.classList.remove('running')); // their results are in the newer part
 		c.start = data.start;
+		moved = true;
 		const box = $('chat');
 		const h = box.scrollHeight;
 		log.querySelector(':scope > .chat-empty')?.remove();
@@ -383,7 +423,7 @@ async function loadOlder(v) {
 	} finally {
 		c.loadingOlder = false;
 	}
-	if (v === view && $('chat').scrollTop < 400) await loadOlder(v); // still near the top: keep going
+	if (v === view && moved && $('chat').scrollTop < 400) await loadOlder(v); // still near the top: keep going
 }
 
 // Follow along: while Claude works, the newest thinking or tool call is open; it folds again when the
@@ -637,7 +677,7 @@ function userBubble(text, queued) {
 
 // The compose box shows the message right away instead of waiting for it to reach the transcript;
 // the user event matches it by text like a queued one. Slash and ! commands never show as messages.
-function showSent(v, text) {
+function showSent(v, text, always) {
 	const c = v.chat;
 	text = text.trim();
 	if (!c || !text) return null;
@@ -645,7 +685,8 @@ function showSent(v, text) {
 	let shown = text;
 	for (const path of imgs) shown = shown.split(path).join(' ');
 	shown = imgs.length ? shown.replace(/[ \t]+/g, ' ').trim() : shown;
-	if (/^[\/!]/.test(shown)) return null; // checked without the image paths, which start with "/"
+	const slash = /^[\/!]/.test(shown); // checked without the image paths, which start with "/"
+	if (slash && !always) return null;
 	const wrap = el('div', 'msg-user-wrap');
 	const bubble = el('div', 'msg-user', shown ? shown.replace(/\n{3,}/g, '\n\n') : null);
 	for (const path of imgs) bubble.append(imageLink(sentImages.get(path)));
@@ -654,7 +695,7 @@ function showSent(v, text) {
 	wrap.append(bubble);
 	$('chat-log').querySelector(':scope > .chat-empty')?.remove();
 	$('chat-log').append(wrap);
-	const p = { text, wrap, ts: '', sent: true };
+	const p = { text, wrap, ts: '', sent: true, slash };
 	if (imgs.length) p.imgKey = imageTags(shown);
 	c.pending.push(p);
 	return p;
@@ -1088,7 +1129,7 @@ function chatStatus(v, state, activity, prompt, login) {
 				opts.querySelectorAll('button').forEach((x) => { x.disabled = true; });
 				err.replaceChildren();
 				try {
-					await api('/api/prompt', { name: v.name, question: prompt.question, n: o.n });
+					await api('/api/prompt', { name: v.name, question: prompt.question, key: prompt.key, n: o.n });
 					pollChat(v, true);
 				} catch (x) {
 					err.replaceChildren(x.message);

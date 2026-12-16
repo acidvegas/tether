@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -720,7 +721,7 @@ func TestReadChat(t *testing.T) {
 	}
 	// scrolled back: the history just before an offset, up to it and no further
 	before := int64(len(strings.Join(lines[:5], "\n")) + 1) // through the thinking line
-	older, start, _, err := readChatFrom(path, -1, before)
+	older, start, _, err := readChatFrom(path, -1, before, chatInitialBytes)
 	if err != nil || start != 0 || len(older) != 2 || older[0].K != "user" || older[1].K != "thinking" {
 		t.Fatalf("older = %+v start %d %v", older, start, err)
 	}
@@ -735,7 +736,7 @@ func TestReadChatLongLine(t *testing.T) {
 	if err := os.WriteFile(path, []byte(first+long+last), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	older, start, _, err := readChatFrom(path, -1, int64(len(first+long)))
+	older, start, _, err := readChatFrom(path, -1, int64(len(first+long)), chatInitialBytes)
 	if err != nil || start != int64(len(first)) || len(older) != 1 || older[0].K != "user" {
 		t.Fatalf("older = %d events, start %d %v", len(older), start, err)
 	}
@@ -1006,14 +1007,61 @@ func TestNewerReleases(t *testing.T) {
 	}
 }
 
-func TestSentIDs(t *testing.T) {
-	if sentBefore("") || sentBefore("a1") {
-		t.Fatal("nothing sent yet")
+func TestOnce(t *testing.T) {
+	var ran atomic.Int32
+	fail := false
+	h := once(func(w http.ResponseWriter, r *http.Request) {
+		ran.Add(1)
+		time.Sleep(50 * time.Millisecond)
+		if fail {
+			httpError(w, errors.New("no"), http.StatusBadGateway)
+			return
+		}
+		writeJSON(w, map[string]bool{"ok": true})
+	})
+	ask := func(id string) (int, string) {
+		r := httptest.NewRequest("POST", "/api/send", nil)
+		r.Header.Set("X-Once", id)
+		w := httptest.NewRecorder()
+		h(w, r)
+		return w.Code, strings.TrimSpace(w.Body.String())
 	}
-	markSent("a1")
-	markSent("") // no ID: never remembered
-	if !sentBefore("a1") || sentBefore("") {
-		t.Fatal("a1 should be remembered, the empty ID never")
+	var wg sync.WaitGroup
+	for range 5 { // the repeats come while the first is still going
+		wg.Go(func() {
+			if code, body := ask("a1"); code != http.StatusOK || body != `{"ok":true}` {
+				t.Errorf("a repeat got %d %s", code, body)
+			}
+		})
+	}
+	wg.Wait()
+	if ask("a1"); ran.Load() != 1 {
+		t.Fatalf("ran %d times, want once", ran.Load())
+	}
+	ask("")
+	if ask(""); ran.Load() != 3 {
+		t.Fatal("requests without an ID aren't repeats")
+	}
+	fail = true
+	if code, _ := ask("b2"); code != http.StatusBadGateway {
+		t.Fatalf("failed: got %d", code)
+	}
+	fail = false
+	if code, _ := ask("b2"); code != http.StatusOK || ran.Load() != 5 {
+		t.Fatal("one that failed can't be tried again")
+	}
+}
+
+func TestPromptKey(t *testing.T) {
+	a := Prompt{Title: "Bash command", Body: "touch one", Question: "Do you want to proceed?"}
+	b, wrapped := a, a
+	b.Body, wrapped.Body = "touch two", "touch\n  one"
+	if a.key() == b.key() || a.key() != wrapped.key() {
+		t.Fatal("the key has to follow the command, not how it's wrapped")
+	}
+	a.Tool = &ChatEvent{ID: "toolu_1"}
+	if a.key() != "toolu_1" {
+		t.Fatal("the tool call is the key when it's known")
 	}
 }
 
@@ -1318,6 +1366,30 @@ func TestPINLock(t *testing.T) {
 		t.Fatalf("a burst of %d guesses had %d checked, want %d", 4*pinTries, n, pinTries)
 	}
 	s.pin.locked = time.Time{}
+	// each lockout before a right PIN is twice as long, up to the longest
+	s.pin.fails, s.pin.locks = 0, 0
+	for _, want := range []time.Duration{pinLockout, 2 * pinLockout, 4 * pinLockout, 8 * pinLockout, pinLockMax, pinLockMax} {
+		s.pin.locked = time.Time{}
+		for range pinTries {
+			s.pin.check(p, "000000")
+		}
+		if left := time.Until(s.pin.locked).Round(time.Minute); left != want {
+			t.Fatalf("locked for %v, want %v", left, want)
+		}
+	}
+	// setting the PIN again on the machine ends a lockout, and closes the sockets signed in before it
+	old := httptest.NewRequest("GET", "/ws", nil)
+	old.AddCookie(&http.Cookie{Name: authCookie, Value: cookieValue(p.Key, time.Now())})
+	if !s.mayStay(old) {
+		t.Fatal("a signed-in socket can't stay")
+	}
+	savePIN("123456")
+	if err := s.pin.check(s.pin.current(), "123456"); err != nil {
+		t.Fatalf("after setting the PIN again: %v", err)
+	}
+	if s.mayStay(old) {
+		t.Fatal("a socket from before the new PIN stays open")
+	}
 	// a PIN file that can't be read locks tether instead of opening it
 	os.WriteFile(pinPath(), []byte("not json"), 0o600)
 	if w := get("/api/sessions"); w.Code != http.StatusUnauthorized {
@@ -1501,6 +1573,24 @@ func TestGitStatus(t *testing.T) {
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("core.fsmonitor ran")
 	}
+	// nor the filters files go through
+	exec.Command("git", "-C", repo, "config", "filter.x.clean", "touch "+marker+"; cat").Run()
+	os.MkdirAll(filepath.Join(repo, ".git", "info"), 0o700)
+	os.WriteFile(filepath.Join(repo, ".git", "info", "attributes"), []byte("* filter=x\n"), 0o600)
+	names, _ := filepath.Glob(filepath.Join(repo, "*"))
+	for _, name := range names { // git only runs them on files that look changed
+		os.Chtimes(name, time.Now(), time.Now().Add(time.Hour))
+	}
+	if readGitStatus(repo) == nil {
+		t.Fatal("no status with a filter in the config")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the repo's filter ran")
+	}
+	exec.Command("git", "-C", repo, "status").Run()
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("the filter doesn't run in a plain git status, so this tests nothing")
+	}
 }
 
 func TestSayText(t *testing.T) {
@@ -1508,8 +1598,14 @@ func TestSayText(t *testing.T) {
 		"Ran it in tmux, e.g. with sudo, etc. Then pushed PR #42.":     "Ran it in tee mux, for example with sue do, et cetera. Then pushed P R number forty-two.",
 		"It costs $5 vs $1.50 or ~$2k, i.e. cheap & fast":              "It costs five dollars versus one dollar fifty or about two thousand dollars, that is cheap and fast",
 		"main -> prod, uptime >= 99%, runs 24/7 at 1920x1080 and 0x10": "main to prod, uptime at least ninety-nine percent, runs twenty-four seven at nineteen twenty by ten eighty and 0x10",
-		"Edit the README and JSON via the CLI w/o the API, ~5 min":     "Edit the read me and jason via the C L I without the A P I, about five minutes",
+		"Edit the README and JSON via the CLI w/o the API, ~5 min":     "Edit the reed me and jason via the C L I without the A P I, about five minutes",
 		"It hit 72°F, +3 from > 60":                                    "It hit seventy-two degrees Fahrenheit, plus three from more than sixty",
+		"README.md, .gitignore and .env.example":                       "reed me dot M D, dot git ignore and dot E N V dot example",
+		"Fixed cmd/web/server.js and vite.config.ts.":                  "Fixed server dot J S and veet dot config dot T S.",
+		"useState in .github/workflows/test.yml":                       "use State in test dot Y M L",
+		"see https://www.example.com/docs/x?y=1, then /health":         "see example dot com, then slash health",
+		"I've read it, let me read the read-only copy":                 "I've red it, let me reed the reed-only copy",
+		"It's done. Go on, and/or stop... ok":                          "It's done. Go on, and/or stop... ok",
 		"Python3 on macOS":                                             "Python three on mac O S",
 		"Put it on VLAN 20, then the other VLANs":                      "Put it on vee lan twenty, then the other vee lans",
 	} {
@@ -1887,5 +1983,20 @@ func TestSessionsWithoutLocale(t *testing.T) {
 	}
 	if list, err := listSessions(); err != nil || len(list) != 1 || list[0].Name != name {
 		t.Fatalf("listSessions = %+v, %v, want %s", list, err, name)
+	}
+}
+
+func TestOpenToNetwork(t *testing.T) {
+	for listen, want := range map[string]bool{"127.0.0.1:3000": false, "localhost:3000": false, "[::1]:3000": false, "unix:/x/tether.sock": false, "0.0.0.0:3000": true, ":3000": true, "[::]:3000": true, "203.0.113.5:3000": true, "desk:3000": true} {
+		if got := openToNetwork(listen); got != want {
+			t.Errorf("%s: %v, want %v", listen, got, want)
+		}
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	s := &server{exposed: true}
+	w := httptest.NewRecorder()
+	s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })).ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	if w.Code != http.StatusForbidden {
+		t.Errorf("open to the network with its PIN removed: %d, want 403", w.Code)
 	}
 }

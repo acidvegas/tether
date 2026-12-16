@@ -19,7 +19,7 @@ import (
 
 const usage = `usage: tether <command> [args]
 
-  install [-listen addr] [-root dir] [-skip-permissions] [-yes]
+  install [-listen addr] [-root dir] [-skip-permissions] [-insecure] [-yes]
                            set tether up: the command, a service that runs the web UI, Claude Code's
                            hooks, and claude opening in tether when you type it
   uninstall [-yes]         take those out again
@@ -28,8 +28,8 @@ const usage = `usage: tether <command> [args]
   ls                       list live sessions
   attach <name>            attach to a live session
   kill <name>              end a live session
-  serve [-listen addr] [-skip-permissions] [-root dir]
-                           serve the web UI
+  serve [-listen addr] [-skip-permissions] [-insecure] [-root dir]
+                           serve the web UI; -insecure lets other machines connect without a PIN
   hook                     record session state (called by Claude Code hooks)
   limits                   record plan and context usage from the status line JSON on stdin
   pin [--clear|--signout]  set the web UI's PIN, remove it, or sign every device out
@@ -245,9 +245,10 @@ func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	listen := fs.String("listen", "127.0.0.1:3000", "address to listen on, or unix:/path for a private socket")
 	skip := fs.Bool("skip-permissions", false, "start web-launched sessions with --dangerously-skip-permissions")
+	insecure := fs.Bool("insecure", false, "let other machines connect without a PIN")
 	root := fs.String("root", "~/dev", "the only directory tree new sessions can be started in from the web UI")
 	fs.Parse(args)
-	return serve(*listen, *skip, *root)
+	return serve(*listen, *skip, *insecure, *root)
 }
 
 // execAttach replaces this process with a tmux client attached to the session.

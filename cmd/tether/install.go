@@ -161,6 +161,7 @@ func cmdInstall(args []string) error {
 	listen := fs.String("listen", "127.0.0.1:3000", "address to listen on, or unix:/path for a private socket behind a proxy")
 	root := fs.String("root", "", "the folder new sessions can be started in (default ~/dev if it exists, else your home folder)")
 	skip := fs.Bool("skip-permissions", false, "start web-launched sessions with --dangerously-skip-permissions")
+	insecure := fs.Bool("insecure", false, "let other machines connect without a PIN")
 	yes := fs.Bool("yes", false, "don't ask first")
 	fs.Parse(args)
 	if os.Geteuid() == 0 {
@@ -206,6 +207,9 @@ func cmdInstall(args []string) error {
 	if *skip {
 		serve = append(serve, "-skip-permissions")
 	}
+	if *insecure {
+		serve = append(serve, "-insecure")
+	}
 	unit, err := serviceFile(bin, serve)
 	if err != nil {
 		return err
@@ -216,12 +220,17 @@ func cmdInstall(args []string) error {
 		if m := listenRe.FindSubmatch(old); m != nil {
 			*listen = string(m[1])
 		}
+		*insecure = strings.Contains(string(old), "-insecure")
 	} else if !strings.HasPrefix(*listen, "unix:") {
 		ln, err := net.Listen("tcp", *listen)
 		if err != nil {
 			return fmt.Errorf("can't listen on %s (%v): pick another address with -listen", *listen, err)
 		}
 		ln.Close()
+	}
+	movePIN()
+	if !*insecure && openToNetwork(*listen) && new(pinLock).current() == nil {
+		return errNoPIN(*listen)
 	}
 	settings := claudeSettingsPath()
 	data, err := os.ReadFile(settings)

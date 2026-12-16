@@ -51,9 +51,10 @@ const (
 	pushError  = "error"  // an API error or the safeguards stopped Claude
 	pushLogin  = "login"  // Claude Code's login expired or is about to
 	pushOnline = "online" // tether can be reached again
+	pushPIN    = "pin"    // wrong PINs locked sign-in
 )
 
-var pushKinds = []string{pushNeeds, pushDone, pushError, pushLogin, pushOnline}
+var pushKinds = []string{pushNeeds, pushDone, pushError, pushLogin, pushOnline, pushPIN}
 
 // pushMutedPath lists the kinds turned off in Settings, separated by spaces.
 func pushMutedPath() string { return filepath.Join(stateDir(), "push-muted") }
