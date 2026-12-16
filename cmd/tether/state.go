@@ -45,6 +45,9 @@ func contextDir() string { return filepath.Join(stateDir(), "context") }
 // modelDir holds one file per session with the model and effort last seen by `tether limits`.
 func modelDir() string { return filepath.Join(stateDir(), "model") }
 
+// argvDir holds one file per session with the argv it was launched with, as a JSON string array.
+func argvDir() string { return filepath.Join(stateDir(), "argv") }
+
 // webUseDir holds one empty file per session, touched whenever the web UI views or drives it.
 func webUseDir() string { return filepath.Join(stateDir(), "webuse") }
 
@@ -447,14 +450,20 @@ func parseContext(data []byte) *Context {
 // 20k it reserves for output. Past compactions at 75% of 500k landed at ~363k, which this matches.
 func compactAt(size int64) int64 {
 	window := size
-	var s struct {
+	var st struct {
 		Window int64 `json:"autoCompactWindow"`
 	}
-	if data, err := os.ReadFile(claudeSettingsPath()); err == nil && json.Unmarshal(data, &s) == nil && s.Window > 0 {
-		window = min(s.Window, size)
+	if data, err := os.ReadFile(claudeSettingsPath()); err == nil && json.Unmarshal(data, &st) == nil && st.Window > 0 {
+		window = min(st.Window, size)
 	}
+	return compactPoint(window, os.Getenv)
+}
+
+// compactPoint applies the auto-compact rule to a window: CLAUDE_AUTOCOMPACT_PCT_OVERRIDE percent
+// (95 unset) of the window less the 20k reserved for output.
+func compactPoint(window int64, env func(string) string) int64 {
 	pct := int64(95)
-	if n, err := strconv.ParseInt(os.Getenv("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"), 10, 64); err == nil && n >= 1 && n <= 100 {
+	if n, err := strconv.ParseInt(env("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"), 10, 64); err == nil && n >= 1 && n <= 100 {
 		pct = n
 	}
 	return max(window-20000, 0) * pct / 100
@@ -545,7 +554,7 @@ func reapStates(live []Session) {
 		}
 	}
 	// files uploaded from the page, the web-use and seen marks, queued renames and context use go away with their session
-	for _, dir := range []string{uploadsDir(), webUseDir(), seenDir(), renameDir(), contextDir(), modelDir()} {
+	for _, dir := range []string{uploadsDir(), webUseDir(), seenDir(), renameDir(), contextDir(), modelDir(), argvDir()} {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
 			if alive[e.Name()+".json"] || alive[e.Name()] { // context files are named like the session's

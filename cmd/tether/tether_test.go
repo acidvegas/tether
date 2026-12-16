@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -2188,5 +2189,382 @@ func TestPendingAskSeveral(t *testing.T) {
 		if got, ok := readPendingAsk(path); got.ID != c.want || ok != (c.want != "") {
 			t.Errorf("readPendingAsk = %q %v, want %q", got.ID, ok, c.want)
 		}
+	}
+}
+
+func TestSwitchArgv(t *testing.T) {
+	base := []string{"/usr/bin/claude", "--settings", "{}", "--resume", "abc", "--model=opus", "--effort", "high", "--permission-mode", "plan"}
+	want := []string{"/usr/bin/claude", "--settings", "{}", "--permission-mode", "plan", "--resume", "xyz", "--model", "fable", "--effort", "ultracode"}
+	if got, err := switchArgv(base, "xyz", "fable", "ultracode"); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q", got)
+	}
+	got, _ := switchArgv([]string{"claude", "-c", "--continue", "-r", "q", "--model", "m"}, "id", "", "")
+	if want := []string{"claude", "--resume", "id"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestSwitchArgvKeepsUserConfig(t *testing.T) {
+	base := []string{"claude", "--settings", "{\"a\":1}", "--mcp-config", "m.json", "--mcp-config", "n.json", "--resume", "old", "--effort=low"}
+	got, _ := switchArgv(base, "new", "opus", "high")
+	for _, a := range got {
+		switch a {
+		case "--setting-sources", "--strict-mcp-config", "--bare":
+			t.Fatalf("added %s", a)
+		}
+	}
+	joined := strings.Join(got, "\x00")
+	for _, pair := range []string{"--settings\x00{\"a\":1}", "--mcp-config\x00m.json", "--mcp-config\x00n.json"} {
+		if !strings.Contains(joined, pair) {
+			t.Fatalf("lost %q in %q", pair, got)
+		}
+	}
+}
+
+func TestShellSplit(t *testing.T) {
+	got, err := shellSplit(`exec '/usr/bin/claude' '--settings' '{"a":"b c"}'`)
+	if want := []string{"/usr/bin/claude", "--settings", `{"a":"b c"}`}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	if got, err := shellSplit(`'it'\''s'`); err != nil || !reflect.DeepEqual(got, []string{"it's"}) {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	if got, err := shellSplit(`"a \"b\"" c\ d`); err != nil || !reflect.DeepEqual(got, []string{`a "b"`, "c d"}) {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	if _, err := shellSplit(`'oops`); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestArgvRecordedOnNewSession(t *testing.T) {
+	t.Setenv("TETHER_TMUX_SOCKET", "tether-gotest-argv")
+	t.Setenv("TMUX_TMPDIR", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	defer tmux("kill-server")
+
+	name, err := newSession(t.TempDir(), []string{"sleep", "30"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := sessionArgv(name)
+	if err != nil || !reflect.DeepEqual(got, []string{"sleep", "30"}) {
+		t.Fatalf("recorded: %q, %v", got, err)
+	}
+	raw, _ := tmux("display", "-p", "-t", "="+name+":", "#{pane_start_command}")
+	t.Logf("pane_start_command = %q", raw)
+	if err := os.Remove(filepath.Join(argvDir(), name+".json")); err != nil {
+		t.Fatal(err)
+	}
+	got, err = sessionArgv(name)
+	if err != nil || !reflect.DeepEqual(got, []string{"sleep", "30"}) {
+		t.Fatalf("from pane: %q, %v", got, err)
+	}
+}
+
+func TestSwitchArgvPositionalsAndArity(t *testing.T) {
+	cases := []struct{ in, want []string }{
+		{[]string{"claude", "--permission-mode", "plan", "do X"}, []string{"claude", "--permission-mode", "plan", "--resume", "ID", "--model", "m"}},
+		{[]string{"claude", "-r", "--permission-mode", "plan"}, []string{"claude", "--permission-mode", "plan", "--resume", "ID", "--model", "m"}},
+		{[]string{"claude", "--add-dir", "a", "b", "--model", "opus", "hello"}, []string{"claude", "--add-dir", "a", "b", "--resume", "ID", "--model", "m"}},
+		{[]string{"claude", "--debug", "api", "--bare"}, []string{"claude", "--debug", "api", "--bare", "--resume", "ID", "--model", "m"}},
+		{[]string{"claude", "--resume", "old", "--debug", "--effort=low", "hi"}, []string{"claude", "--debug", "--resume", "ID", "--model", "m"}},
+	}
+	for _, c := range cases {
+		if got, err := switchArgv(c.in, "ID", "m", ""); err != nil || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%q: got %q want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestChoiceRoundTrip(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	id := "0a1b2c3d-1111-2222-3333-444455556666"
+	if _, ok := loadChoice(id); ok {
+		t.Fatal("missing choice reported present")
+	}
+	want := ChatChoice{Model: "fable", Effort: "high", Ultracode: true}
+	if err := saveChoice(id, want); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := loadChoice(id)
+	if !ok || got != want {
+		t.Fatalf("got %+v, %v", got, ok)
+	}
+	if err := saveChoice("../x", want); err == nil {
+		t.Fatal("invalid id accepted")
+	}
+	if _, ok := loadChoice("../x"); ok {
+		t.Fatal("invalid id loaded")
+	}
+}
+
+func TestChoiceFlags(t *testing.T) {
+	cases := []struct {
+		c    ChatChoice
+		want []string
+	}{
+		{ChatChoice{"fable", "high", false}, []string{"--model", "fable", "--effort", "high"}},
+		{ChatChoice{"opus", "xhigh", true}, []string{"--model", "opus", "--effort", "ultracode"}},
+		{ChatChoice{}, nil},
+	}
+	for _, c := range cases {
+		if got := choiceFlags(c.c); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%+v: got %q want %q", c.c, got, c.want)
+		}
+	}
+}
+
+func TestSwitchArgvToolRestrictions(t *testing.T) {
+	got, err := switchArgv([]string{"claude", "--disallowed-tools", "Bash", "Edit", "--model", "opus"}, "ID", "m", "")
+	if want := []string{"claude", "--disallowed-tools", "Bash", "Edit", "--resume", "ID", "--model", "m"}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	got, err = switchArgv([]string{"claude", "--tools", "", "--permission-mode", "plan"}, "ID", "", "")
+	if want := []string{"claude", "--tools", "", "--permission-mode", "plan", "--resume", "ID"}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	got, err = switchArgv([]string{"claude", "--permission-mode", "plan", "do X"}, "ID", "", "")
+	if want := []string{"claude", "--permission-mode", "plan", "--resume", "ID"}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	got, err = switchArgv([]string{"claude", "--worktree", "--permission-mode", "plan"}, "ID", "", "")
+	if want := []string{"claude", "--worktree", "--permission-mode", "plan", "--resume", "ID"}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	// A prompt after --restriction-list=value may be one more value of it: refuse.
+	for _, in := range [][]string{
+		{"claude", "--disallowed-tools=Bash", "Edit"},
+		{"claude", "--mcp-config=a.json", "b.json", "--model", "x"},
+	} {
+		if got, err := switchArgv(in, "ID", "", ""); err == nil {
+			t.Errorf("%q: expected error, got %q", in, got)
+		}
+	}
+	// ...but the =value form on its own, or a single-value flag in = form, is fine.
+	if _, err := switchArgv([]string{"claude", "--tools=Bash", "--permission-mode=plan", "do X"}, "ID", "", ""); err != nil {
+		t.Errorf("unexpected error %v", err)
+	}
+}
+
+func TestChoiceValidation(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	id := "0123abcd-0123-abcd-0123-0123456789ab"
+	bad := ChatChoice{Model: "--dangerously-skip-permissions"}
+	if saveChoice(id, bad) == nil {
+		t.Fatal("saveChoice accepted a bad model")
+	}
+	if saveChoice(id, ChatChoice{Effort: "turbo"}) == nil {
+		t.Fatal("saveChoice accepted a bad effort")
+	}
+	p, _ := choicePath(id)
+	os.MkdirAll(filepath.Dir(p), 0o700)
+	os.WriteFile(p, []byte(`{"model":"--dangerously-skip-permissions","effort":"high"}`), 0o600)
+	if _, ok := loadChoice(id); ok {
+		t.Fatal("loadChoice returned an invalid choice")
+	}
+	if f := choiceFlags(bad); len(f) != 0 {
+		t.Fatalf("flags = %q", f)
+	}
+	if f := choiceFlags(ChatChoice{Model: "opus[1m]", Effort: "bogus"}); !reflect.DeepEqual(f, []string{"--model", "opus[1m]"}) {
+		t.Fatalf("flags = %q", f)
+	}
+	if err := saveChoice(id, ChatChoice{Model: "claude-opus-4.1", Effort: "max"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSwitchWarnings(t *testing.T) {
+	const cacheTxt = "First reply after switching will be slower and use more of your limit."
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	fresh := &CacheState{At: now.Add(-time.Minute).Format(time.RFC3339), TTL: 300}
+	stale := &CacheState{At: now.Add(-time.Hour).Format(time.RFC3339), TTL: 300}
+	opus := &SessionModel{ID: "claude-opus-5-5", Effort: "high"}
+	has := func(ws []Warning, kind string) *Warning {
+		for i := range ws {
+			if ws[i].Kind == kind {
+				return &ws[i]
+			}
+		}
+		return nil
+	}
+	base := func() SwitchInput {
+		return SwitchInput{Cur: opus, Req: SwitchReq{Model: "fable"}, TargetID: "claude-fable-5-1", Cache: fresh, Now: now}
+	}
+	t.Run("model change warns cache", func(t *testing.T) {
+		if w := has(switchWarnings(base()), "cache"); w == nil || w.Text != cacheTxt {
+			t.Fatalf("got %v", w)
+		}
+	})
+	t.Run("expired cache", func(t *testing.T) {
+		in := base()
+		in.Cache = stale
+		if has(switchWarnings(in), "cache") != nil {
+			t.Fatal("cache warning for expired cache")
+		}
+	})
+	t.Run("effort on cache-safe model", func(t *testing.T) {
+		in := SwitchInput{Cur: opus, Req: SwitchReq{Model: opus.ID, Effort: "max"}, TargetID: opus.ID, Cache: fresh, Now: now}
+		if has(switchWarnings(in), "cache") != nil {
+			t.Fatal("unexpected cache warning")
+		}
+	})
+	t.Run("effort on opus 4.7", func(t *testing.T) {
+		cur := &SessionModel{ID: "claude-opus-4-7", Effort: "high"}
+		in := SwitchInput{Cur: cur, Req: SwitchReq{Model: cur.ID, Effort: "max"}, TargetID: cur.ID, Cache: fresh, Now: now}
+		if has(switchWarnings(in), "cache") == nil {
+			t.Fatal("missing cache warning")
+		}
+	})
+	t.Run("context", func(t *testing.T) {
+		in := base()
+		in.Tokens = 500000
+		in.Settings = []byte(`{"modelSettings":{"claude-fable-5-1":{"autoCompactWindow":400000}}}`)
+		want := "This chat is 500K tokens; claude-fable-5-1 compacts at about 361K, so it will compact right away."
+		if w := has(switchWarnings(in), "context"); w == nil || w.Text != want {
+			t.Fatalf("got %v", w)
+		}
+	})
+	t.Run("busy background waiting", func(t *testing.T) {
+		in := base()
+		in.State, in.Background, in.Waiting = "working", "2 shells", true
+		ws := switchWarnings(in)
+		if has(ws, "busy") == nil {
+			t.Fatal("no busy")
+		}
+		if w := has(ws, "background"); w == nil || !strings.Contains(w.Text, "2 shells") {
+			t.Fatalf("background %v", w)
+		}
+		if w := has(ws, "waiting"); w == nil || !w.Blocks || ws[0].Kind != "waiting" {
+			t.Fatalf("waiting %v", ws)
+		}
+	})
+	t.Run("ultracode only", func(t *testing.T) {
+		req := SwitchReq{Model: opus.ID, Effort: "high", Ultracode: true}
+		in := SwitchInput{Cur: opus, Req: req, TargetID: opus.ID, LimitPct: 4, Cache: fresh, Now: now}
+		ws := switchWarnings(in)
+		if w := has(ws, "ultracode"); w == nil || !strings.HasSuffix(w.Text, "You're at 4% of your 5-hour limit.") {
+			t.Fatalf("ultracode %v", w)
+		}
+		if has(ws, "cache") != nil || has(ws, "reset") != nil || needsRestart(opus, false, req) {
+			t.Fatalf("restart-only warnings: %v", ws)
+		}
+	})
+	t.Run("alias with ultracode only", func(t *testing.T) {
+		req := SwitchReq{Model: "opus", Effort: "high", Ultracode: true}
+		ws := switchWarnings(SwitchInput{Cur: opus, Req: req, TargetID: opus.ID, Cache: fresh, Now: now})
+		if has(ws, "reset") != nil || has(ws, "cache") != nil {
+			t.Fatalf("%v", ws)
+		}
+	})
+	t.Run("context absent under compact point or unchanged model", func(t *testing.T) {
+		in := base()
+		in.Tokens = 100000
+		if has(switchWarnings(in), "context") != nil {
+			t.Fatal("context under compact point")
+		}
+		in = SwitchInput{Cur: opus, Req: SwitchReq{Model: "opus", Effort: "max"}, TargetID: opus.ID, Tokens: 990000}
+		if has(switchWarnings(in), "context") != nil {
+			t.Fatal("context with unchanged model")
+		}
+	})
+	t.Run("nil cache warns", func(t *testing.T) {
+		in := base()
+		in.Cache = nil
+		if has(switchWarnings(in), "cache") == nil {
+			t.Fatal("no cache warning")
+		}
+	})
+	t.Run("haiku 4 window", func(t *testing.T) {
+		if got := compactFor("claude-haiku-4-5", nil, nil); got != 171000 {
+			t.Fatal(got)
+		}
+		if got := compactFor("claude-haiku-5-5", nil, nil); got != 931000 {
+			t.Fatal(got)
+		}
+	})
+	t.Run("default and reset", func(t *testing.T) {
+		in := base()
+		in.Req.MakeDefault = true
+		ws := switchWarnings(in)
+		if has(ws, "reset") == nil || has(ws, "default") == nil || !needsRestart(opus, false, in.Req) {
+			t.Fatalf("%v", ws)
+		}
+	})
+}
+
+func TestEffortLevels(t *testing.T) {
+	if got := effortLevels("claude-sonnet-4-6"); !reflect.DeepEqual(got, []string{"low", "medium", "high", "max"}) {
+		t.Fatal(got)
+	}
+	if got := effortLevels("claude-haiku-4-5"); len(got) != 0 {
+		t.Fatal(got)
+	}
+	if got := effortLevels("claude-fable-5-1"); len(got) != 5 {
+		t.Fatal(got)
+	}
+}
+
+func TestSwitchArgvAllowlist(t *testing.T) {
+	// Hidden value/list flags consume their values, so the restriction after them is kept.
+	kept := []struct{ in, want []string }{
+		{[]string{"claude", "--plan-mode-instructions", "be careful", "--permission-mode", "plan"}, []string{"claude", "--plan-mode-instructions", "be careful", "--permission-mode", "plan", "--resume", "ID"}},
+		{[]string{"claude", "--prefill", "hi", "--disallowed-tools", "Bash"}, []string{"claude", "--prefill", "hi", "--disallowed-tools", "Bash", "--resume", "ID"}},
+		{[]string{"claude", "--workload", "w", "--settings", `{"permissions":{"deny":["Bash"]}}`}, []string{"claude", "--workload", "w", "--settings", `{"permissions":{"deny":["Bash"]}}`, "--resume", "ID"}},
+		{[]string{"claude", "--channels", "a", "b", "--strict-mcp-config", "--mcp-config", "m.json"}, []string{"claude", "--channels", "a", "b", "--strict-mcp-config", "--mcp-config", "m.json", "--resume", "ID"}},
+		{[]string{"claude", "--tmux", "do X"}, []string{"claude", "--tmux", "--resume", "ID"}},
+		{[]string{"claude", "--permission-mode", "plan", "do X"}, []string{"claude", "--permission-mode", "plan", "--resume", "ID"}},
+	}
+	for _, c := range kept {
+		if got, err := switchArgv(c.in, "ID", "", ""); err != nil || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%q: got %q, %v", c.in, got, err)
+		}
+	}
+	for _, in := range [][]string{
+		{"claude", "--some-future-flag", "x", "--permission-mode", "plan"},
+		{"claude", "-cp"},
+		{"claude", "-rabc"},
+		{"claude", "-n=x"},
+	} {
+		if got, err := switchArgv(in, "ID", "", ""); err == nil {
+			t.Errorf("%q: expected error, got %q", in, got)
+		}
+	}
+	if _, err := switchArgv([]string{"claude"}, "ID", "--bad", ""); err == nil {
+		t.Error("bad model accepted")
+	}
+	if _, err := switchArgv([]string{"claude"}, "ID", "opus", "turbo"); err == nil {
+		t.Error("bad effort accepted")
+	}
+	if _, err := switchArgv([]string{"claude"}, "ID", "opus", "ultracode"); err != nil {
+		t.Errorf("ultracode rejected: %v", err)
+	}
+}
+
+func TestSwitchArgvDashValues(t *testing.T) {
+	for _, in := range [][]string{
+		{"claude", "--disallowed-tools", "--", "Bash"},
+		{"claude", "--allowed-tools", "--", "--permission-mode", "plan"},
+		{"claude", "--disallowed-tools", "-p", "Bash"},
+		{"claude", "--disallowed-tools", "--verbose", "Bash"},
+		{"claude", "--disallowed-tools", "--name", "x", "Bash"},
+		{"claude", "--disallowed-tools", "-c", "Bash"},
+		{"claude", "--mcp-config", "--", "m.json", "--strict-mcp-config"},
+		{"claude", "--tools", "--", "Read", "--settings", "{}"},
+		{"claude", "--add-dir", "--", "--permission-mode", "plan"},
+		{"claude", "--permission-mode", "-"},
+		{"claude", "--permission-mode"},
+	} {
+		if got, err := switchArgv(in, "ID", "", ""); err == nil {
+			t.Errorf("%q: expected error, got %q", in, got)
+		}
+	}
+	got, err := switchArgv([]string{"claude", "--append-system-prompt", "be brief", "--permission-mode", "plan"}, "ID", "", "")
+	if want := []string{"claude", "--append-system-prompt", "be brief", "--permission-mode", "plan", "--resume", "ID"}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	got, err = switchArgv([]string{"claude", "--disallowed-tools", "Bash", "Edit"}, "ID", "", "")
+	if want := []string{"claude", "--disallowed-tools", "Bash", "Edit", "--resume", "ID"}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q, %v", got, err)
 	}
 }

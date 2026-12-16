@@ -617,7 +617,11 @@ func (s *server) handleResume(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err, http.StatusBadRequest)
 		return
 	}
-	s.start(w, dir, append(slices.Clone(s.claude), "--resume", t.ID))
+	argv := append(slices.Clone(s.claude), "--resume", t.ID)
+	if c, ok := loadChoice(t.ID); ok {
+		argv = append(argv, choiceFlags(c)...)
+	}
+	s.start(w, dir, argv)
 }
 
 func (s *server) start(w http.ResponseWriter, dir string, argv []string) {
