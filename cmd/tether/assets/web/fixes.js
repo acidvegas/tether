@@ -56,6 +56,7 @@ function errorButtons(v, fix) {
 				box.querySelectorAll('button').forEach((x) => { x.disabled = true; });
 				try {
 					await api('/api/model', { name: v.name, label: m.label });
+					chipChat(v.name).want = ''; // your pick for this session: the model chip's last switch no longer says what should answer (model.js)
 					toast(`This session uses ${m.about.split(' · ')[0]} now`);
 					fix = 'retry'; // another model may take the same message
 				} catch (x) { toast(x.message, 6000); }
