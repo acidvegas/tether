@@ -34,7 +34,8 @@ const voiceFor = () => {
 };
 let serverVoice = null; // its name, when the server has one
 let serverSTT = false; // the server can transcribe (stt.env, see README)
-api('/api/voice/info').then((r) => { serverVoice = r.server ? r.name : null; serverSTT = !!r.stt; }).catch(() => {});
+const loadServerVoice = () => api('/api/voice/info').then((r) => { serverVoice = r.server ? r.name : null; serverSTT = !!r.stt; }).catch(() => {});
+loadServerVoice();
 const useServerVoice = () => serverVoice && localStorage.getItem('tether.voice') === 'server';
 
 // Phone voices say one sentence at a time with a short breath between them; one long utterance runs
@@ -295,7 +296,7 @@ function renderVoices(tries = 0) {
 	const name = useServerVoice() ? serverVoice : (cur && voices.find((x) => x.voiceURI === cur)?.name) || 'Default';
 	$('voice-val').textContent = name;
 }
-if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => { if ($('settings-dialog').open) renderVoices(); };
+if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => { if (!$('settings').hidden) renderVoices(); };
 $('voice-pick').onchange = (e) => { e.target.value ? localStorage.setItem('tether.voice', e.target.value) : localStorage.removeItem('tether.voice'); renderVoices(8); };
 $('voice-rate').oninput = (e) => { localStorage.setItem('tether.voice.rate', e.target.value); renderVoices(8); };
 if (wheelOn()) wheelButtons(); // with the setting off the phone's own play and pause stay in charge

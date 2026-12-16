@@ -4,7 +4,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -77,19 +76,18 @@ func ttsConfigPath() string {
 // ttsConfig reads TTS_PROVIDER (openai or elevenlabs), TTS_URL, TTS_KEY, TTS_MODEL and TTS_VOICE;
 // no file, or no voice, means no server voice.
 func ttsConfig() map[string]string {
-	f, err := os.Open(ttsConfigPath())
-	if err != nil {
+	cfg := readEnv(ttsConfigPath())
+	if cfg == nil {
 		return nil
 	}
-	defer f.Close()
-	cfg := map[string]string{}
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		k, v, ok := strings.Cut(strings.TrimSpace(sc.Text()), "=")
-		if ok && !strings.HasPrefix(k, "#") {
-			cfg[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'`)
-		}
+	cfg = ttsDefaults(cfg)
+	if p := cfg["TTS_PROVIDER"]; (p != "openai" && p != "elevenlabs") || cfg["TTS_VOICE"] == "" {
+		return nil
 	}
+	return cfg
+}
+
+func ttsDefaults(cfg map[string]string) map[string]string {
 	if cfg["TTS_PROVIDER"] == "" {
 		cfg["TTS_PROVIDER"] = "openai"
 	}
@@ -108,11 +106,6 @@ func ttsConfig() map[string]string {
 		if cfg["TTS_MODEL"] == "" {
 			cfg["TTS_MODEL"] = "eleven_flash_v2_5"
 		}
-	default:
-		return nil
-	}
-	if cfg["TTS_VOICE"] == "" {
-		return nil
 	}
 	return cfg
 }
@@ -173,7 +166,21 @@ func ttsSay(ctx context.Context, cfg map[string]string, text string) ([]byte, er
 var ttsRuns flights[[]byte]
 
 func ttsRun(key [32]byte, cfg map[string]string, text string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), ttsTimeout)
+	audio, err := ttsFetch(context.Background(), cfg, text)
+	if err != nil {
+		return nil, err
+	}
+	audio, ok := louder(audio)
+	ttsRemember(key, audio)
+	if ok { // a clip left quiet by an ffmpeg failure isn't kept on disk, so it's made again later
+		ttsDiskSave(key, audio)
+	}
+	return audio, nil
+}
+
+// ttsFetch asks the voice server for the MP3 of text.
+func ttsFetch(ctx context.Context, cfg map[string]string, text string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, ttsTimeout)
 	defer cancel()
 	req, err := ttsRequest(ctx, cfg, text)
 	if err != nil {
@@ -190,11 +197,6 @@ func ttsRun(key [32]byte, cfg map[string]string, text string) ([]byte, error) {
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("voice server: %s: %s", resp.Status, clip(strings.TrimSpace(string(audio)), 200))
-	}
-	audio, ok := louder(audio)
-	ttsRemember(key, audio)
-	if ok { // a clip left quiet by an ffmpeg failure isn't kept on disk, so it's made again later
-		ttsDiskSave(key, audio)
 	}
 	return audio, nil
 }

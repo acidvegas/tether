@@ -394,7 +394,6 @@ function renderThemes() {
 }
 $('session-themes-on').checked = sessionThemesOn();
 $('session-themes-on').onchange = (e) => localStorage.setItem('tether.themePerSession', e.target.checked ? '1' : '0');
-$('settings-btn').onclick = () => { $('settings-dialog').showModal(); renderThemes(); renderNotify(); renderVoices(); }; // open first so the theme row can be measured
 
 $('rename-cancel').onclick = () => $('rename-dialog').close();
 $('rename-form').onsubmit = async (e) => {

@@ -95,7 +95,7 @@ install -m755 tether ~/.local/bin/tether</code></pre>
 		<p>Detach in a terminal with <code>Ctrl-b d</code>; Claude keeps running. Claude Code uses <code>Ctrl-b</code> too, so press it twice to send it through.</p>
 
 		<h2 id="hooks">Hooks</h2>
-		<p>Add this entry to the <code>SessionStart</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>, <code>Notification</code>, <code>PreCompact</code>, <code>Stop</code> and <code>StopFailure</code> hook lists in <code>~/.claude/settings.json</code>:</p>
+		<p>Once the <a href="#service">web UI</a> runs, open Settings: if hooks are missing, <b>Add hooks</b> under Setup shows what it adds to Claude Code's settings and puts it in. To do it by hand, add this entry to the <code>SessionStart</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>, <code>Notification</code>, <code>PreCompact</code>, <code>Stop</code> and <code>StopFailure</code> hook lists in <code>~/.claude/settings.json</code>:</p>
 <pre><code>{ "hooks": [{ "type": "command", "command": "/home/you/.local/bin/tether hook", "timeout": 5 }] }</code></pre>
 		<p>The hook exits at once outside Tether sessions, so it costs nothing elsewhere.</p>
 		<h3>Usage bars (optional)</h3>
@@ -163,7 +163,15 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 		<p>While Tether is open, a chime plays when a session starts waiting on you, finishes or ends. With several tabs open only one of them sounds. On desktop you can also turn on system notifications in Settings. Phones suspend background tabs, so for alerts with the app closed use <a href="#ntfy">phone alerts</a>.</p>
 
 		<h2 id="settings">Settings</h2>
-		<p>The gear at the top right holds the theme (14 dark themes, per device), a switch that gives each session a different theme so you can tell them apart, car mode voice and speed, notifications, and the desktop session hints. Tether checks GitHub for new releases every 6 hours and shows an alert icon with the release notes when one is out. Install it to your home screen on iOS or Android; the screen stays on while a session is open.</p>
+		<p>The gear at the top right opens the settings page:</p>
+		<ul>
+			<li><b>Setup:</b> checks tmux, Claude Code's sign-in and the hooks, and adds missing hooks. It sits at the top while something needs a fix.</li>
+			<li><b>Theme:</b> 14 dark themes, per device, and a switch that gives each session a different one so you can tell them apart.</li>
+			<li><b>Servers:</b> <a href="#ntfy">phone alerts</a>, the <a href="#voice">server voice</a> and <a href="#stt">speech to text</a>. <b>Test</b> tries the values before you save them.</li>
+			<li><b>The rest:</b> car mode voice and speed, browser notifications and the desktop session hints.</li>
+		</ul>
+		<p>Servers are saved in the <code>.env</code> files described below, which you can also edit by hand. Saved keys never go back to the browser and aren't sent to a different server if you change the address. With a <a href="#pin">PIN</a> set, saving or testing a server asks for it again.</p>
+		<p>Tether checks GitHub for new releases every 6 hours and shows an alert icon with the release notes when one is out. Install it to your home screen on iOS or Android; the screen stays on while a session is open.</p>
 
 		<h2 id="car">Car mode</h2>
 		<p>Turn it on from the chat menu, per session and per device.</p>
@@ -181,32 +189,42 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 		<p>For a speaking style, write it in plain words in <code>~/.config/tether/voice-style.md</code>, like "talk like a laid-back friend". Edits apply at once.</p>
 
 		<h2 id="voice">Server voice</h2>
-		<p>Car mode can use a voice from your server instead of the phone's: any OpenAI-compatible speech endpoint (OpenAI, <a href="https://github.com/remsky/Kokoro-FastAPI">Kokoro-FastAPI</a>, <a href="https://localai.io">LocalAI</a>) or <a href="https://elevenlabs.io">ElevenLabs</a>. Put this in <code>~/.config/tether/tts.env</code> (mode 600):</p>
-<pre><code>TTS_PROVIDER=openai                 # openai (default) or elevenlabs
-TTS_URL=http://127.0.0.1:8880/v1    # default: https://api.openai.com/v1
-TTS_KEY=sk-...                      # optional for a local server
-TTS_MODEL=kokoro                    # default: tts-1, or eleven_flash_v2_5
-TTS_VOICE=af_heart                  # voice name, or ElevenLabs voice ID
-TTS_NAME=Heart                      # optional name shown in Settings</code></pre>
+		<p>Car mode can use a voice from your server instead of the phone's: any OpenAI-compatible speech endpoint (OpenAI, <a href="https://github.com/remsky/Kokoro-FastAPI">Kokoro-FastAPI</a>, <a href="https://localai.io">LocalAI</a>) or <a href="https://elevenlabs.io">ElevenLabs</a>. Set it up in Settings → Car mode → Server voice, or put this in <code>~/.config/tether/tts.env</code> (mode 600):</p>
+<pre><code># openai (default) or elevenlabs
+TTS_PROVIDER=openai
+# default: https://api.openai.com/v1
+TTS_URL=http://127.0.0.1:8880/v1
+# optional for a local server
+TTS_KEY=sk-...
+# default: tts-1, or eleven_flash_v2_5
+TTS_MODEL=kokoro
+# voice name, or ElevenLabs voice ID
+TTS_VOICE=af_heart
+# optional name shown in Settings
+TTS_NAME=Heart</code></pre>
 		<p>It shows in Settings as "<i>name</i> (server)". The key stays on the server, clips are cached, and with <code>ffmpeg</code> installed quiet voices are raised to a steady level. Changes apply without a restart.</p>
 
 		<h2 id="stt">Server transcription</h2>
-		<p>If the browser's speech recognition stops working (it sometimes does on iPhone after audio plays), the mic can fall back to an OpenAI-compatible transcription server. Put this in <code>~/.config/tether/stt.env</code> (mode 600):</p>
-<pre><code>STT_URL=http://127.0.0.1:8000/v1    # default: https://api.openai.com/v1
-STT_KEY=sk-...                      # optional for a local server
-STT_MODEL=whisper-1                 # default: whisper-1</code></pre>
+		<p>If the browser's speech recognition stops working (it sometimes does on iPhone after audio plays), the mic can fall back to an OpenAI-compatible transcription server. Set it up in Settings → Car mode → Speech to text, or put this in <code>~/.config/tether/stt.env</code> (mode 600):</p>
+<pre><code># default: https://api.openai.com/v1
+STT_URL=http://127.0.0.1:8000/v1
+# optional for a local server
+STT_KEY=sk-...
+# default: whisper-1
+STT_MODEL=whisper-1</code></pre>
 
 		<h2 id="ntfy">Phone alerts</h2>
-		<p>Tether can send an <a href="https://ntfy.sh">ntfy</a> push when a session you've been using from your phone starts waiting on you. Put this in <code>~/.config/tether/ntfy.env</code> (mode 600):</p>
+		<p>Tether can send an <a href="https://ntfy.sh">ntfy</a> push when a session you've been using from your phone starts waiting on you. Set it up in Settings → Notifications → Phone alerts, or put this in <code>~/.config/tether/ntfy.env</code> (mode 600):</p>
 <pre><code>NTFY_URL=https://ntfy.example.com
 NTFY_TOPIC=tether
 NTFY_TOKEN=tk_...
 TETHER_URL=https://tether.example.com
-NTFY_REPLY_TOPIC=tether-reply   # optional: answer buttons
-NTFY_REPLY_TOKEN=tk_...         # write-only token for NTFY_REPLY_TOPIC</code></pre>
+# optional: answer buttons, with a write-only token for the reply topic
+NTFY_REPLY_TOPIC=tether-reply
+NTFY_REPLY_TOKEN=tk_...</code></pre>
 		<p>With a reply topic, alerts get <b>Approve</b>, <b>Always</b> and <b>Deny</b> buttons, or the first options of a question. Tether reads the reply topic over its own outbound connection, so nothing has to reach Tether from the phone. Replies are signed and only act on the exact prompt that is still waiting. Give <code>NTFY_TOKEN</code> read access to the reply topic, and keep <code>NTFY_REPLY_TOKEN</code> write-only, since it travels inside every alert.</p>
 		<p>No alert is sent for a session you are looking at right now (Tether on screen on a phone, or the focused window on a desktop). Once a prompt is answered, from Tether, the alert buttons or the terminal, its alert is deleted from the topic and the phone; this needs ntfy server 2.16 or later. A newer alert for the same session replaces the older one.</p>
-		<p>Settings → Notifications → Phone alerts turns them off without touching the file.</p>
+		<p>Settings → Notifications → Send phone alerts turns them off without touching the file.</p>
 
 		<h2 id="pin">PIN lock</h2>
 		<p>Run <code>tether pin</code> to set a 4-12 digit PIN. Each device enters it once and stays signed in for 30 days of use. Five wrong PINs lock sign-in for 15 minutes. <code>tether pin --clear</code> turns it off and <code>tether pin --signout</code> signs every device out. Only a salted hash is stored; if that file can't be read, sign-in is refused rather than the lock turning off.</p>

@@ -169,12 +169,12 @@ func pushActions(cfg map[string]string, name string) []map[string]any {
 }
 
 // publish posts one message to ntfy as JSON, so labels and bodies need no header escaping.
-func publish(cfg map[string]string, msg map[string]any) {
+func publish(cfg map[string]string, msg map[string]any) error {
 	msg["topic"] = cfg["NTFY_TOPIC"]
 	data, _ := json.Marshal(msg)
 	req, err := http.NewRequest("POST", strings.TrimRight(cfg["NTFY_URL"], "/"), strings.NewReader(string(data)))
 	if err != nil {
-		return
+		return err
 	}
 	req.Header.Set("User-Agent", pushUA)
 	req.Header.Set("Content-Type", "application/json")
@@ -182,9 +182,15 @@ func publish(cfg map[string]string, msg map[string]any) {
 		req.Header.Set("Authorization", "Bearer "+cfg["NTFY_TOKEN"])
 	}
 	client := &http.Client{Timeout: 15 * time.Second}
-	if resp, err := client.Do(req); err == nil {
-		resp.Body.Close()
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
 	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("ntfy: %s", resp.Status)
+	}
+	return nil
 }
 
 // unpublish deletes a notification by its sequence ID, from the topic and from the phone.
@@ -208,10 +214,14 @@ func (s *server) watchReplies(ctx context.Context) {
 	since := "10m" // taps made while tether restarted; stale ones fail the checks anyway
 	started := time.Now()
 	used := map[string]time.Time{} // replies already acted on, kept long enough to outlast the 10m replay
+	from := ""                     // the topic since belongs to
 	var mu sync.Mutex              // one reply at a time, so two taps can't both pass the still-waiting check
 	for ctx.Err() == nil {
 		cfg := pushConfig()
 		if cfg != nil && cfg["NTFY_REPLY_TOPIC"] != "" {
+			if at := cfg["NTFY_URL"] + " " + cfg["NTFY_REPLY_TOPIC"]; at != from {
+				since, from = "10m", at
+			}
 			since = s.readReplies(ctx, cfg, since, func(body string, sent time.Time) {
 				mu.Lock()
 				defer mu.Unlock()
@@ -238,6 +248,7 @@ func (s *server) watchReplies(ctx context.Context) {
 func (s *server) readReplies(ctx context.Context, cfg map[string]string, since string, handle func(string, time.Time)) string {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	s.stopReplies.Store(&cancel)
 	u := strings.TrimRight(cfg["NTFY_URL"], "/") + "/" + cfg["NTFY_REPLY_TOPIC"] + "/json?since=" + url.QueryEscape(since)
 	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
 	if err != nil {

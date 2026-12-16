@@ -24,6 +24,7 @@ async function openView(name) {
 		if (location.hash !== `#/s/${encodeURIComponent(name)}`) return; // moved on while checking
 		if (!known) {
 			$('home').hidden = true;
+			closeSettings();
 			$('view').hidden = true;
 			$('missing-text').textContent = `No live session named ${name}. It may have ended.`;
 			$('missing').hidden = false;
@@ -33,6 +34,7 @@ async function openView(name) {
 	}
 	$('missing').hidden = true;
 	$('home').hidden = true;
+	closeSettings();
 	$('view').hidden = false;
 	giveTheme(name);
 	applyTheme(themeId(name));

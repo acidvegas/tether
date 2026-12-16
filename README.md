@@ -51,8 +51,7 @@ install -m755 tether ~/.local/bin/tether
 ## Setup
 
 1. Add the [zsh wrapper](https://tether.acid.vegas/docs.html#wrapper) to your `.zshrc` so `claude` starts inside tether.
-2. Add `tether hook` to your [Claude Code hooks](https://tether.acid.vegas/docs.html#hooks).
-3. Start the web UI as a service:
+2. Start the web UI as a service:
 
 ```sh
 cp contrib/tether.service ~/.config/systemd/user/
@@ -61,7 +60,9 @@ systemctl --user enable --now tether
 
 *(On macOS use `contrib/tether.plist`, see the [docs](https://tether.acid.vegas/docs.html#service).)*
 
-4. Put an HTTPS reverse proxy in front of `~/.local/state/tether/tether.sock`. [Tailscale Serve](https://tailscale.com/kb/1312/serve) is recommended, since it keeps tether off the public internet. Anyone who can reach tether can type into Claude, so set a PIN with `tether pin` if others can reach the proxy.
+3. Put an HTTPS reverse proxy in front of `~/.local/state/tether/tether.sock`. [Tailscale Serve](https://tailscale.com/kb/1312/serve) is recommended, since it keeps tether off the public internet. Anyone who can reach tether can type into Claude, so set a PIN with `tether pin` if others can reach the proxy.
+
+4. Open Settings in the web UI. It checks your setup, adds the [Claude Code hooks](https://tether.acid.vegas/docs.html#hooks) for you, and sets up phone alerts and car mode's voice and speech to text.
 
 Everything else *(car mode voices, phone alerts, commands, files, security)* is in the [docs](https://tether.acid.vegas/docs.html).
 

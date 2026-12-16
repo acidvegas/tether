@@ -1,6 +1,6 @@
 // tether - Developed by acidvegas in JavaScript (https://github.com/acidvegas)
 // cmd/tether/assets/web/main.js
-// Routing between the home screen and a session; loaded last, it starts the app.
+// Routing between the home screen, the settings page and a session; loaded last, it starts the app.
 
 'use strict';
 
@@ -19,6 +19,13 @@ function route() {
 	navOrder = null;
 	$('view').hidden = true;
 	$('missing').hidden = true;
+	if (location.hash === '#/settings') {
+		$('home').hidden = true;
+		openSettings();
+		startPolling();
+		return;
+	}
+	closeSettings();
 	$('home').hidden = false;
 	renderLive();
 	renderRecent();
@@ -71,7 +78,7 @@ $('hints-on').onchange = (e) => localStorage.setItem('tether.hints', e.target.ch
 document.addEventListener('keydown', (e) => {
 	if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
 	const t = e.target;
-	if (t.closest?.('.xterm, dialog') || !$('viewer').hidden || document.querySelector('dialog[open]')) return; // the terminal and dialogs keep their arrows
+	if (t.closest?.('.xterm, dialog') || !$('viewer').hidden || !$('settings').hidden || document.querySelector('dialog[open]')) return; // the terminal and dialogs keep their arrows
 	if ((t.matches?.('input, textarea') && t.value) || t.isContentEditable) return; // moving the cursor in typed text
 	e.preventDefault();
 	stepSession(e.key === 'ArrowRight' ? 1 : -1);

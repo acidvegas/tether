@@ -4,7 +4,6 @@
 package main
 
 import (
-	"bufio"
 	"net/http"
 	"os"
 	"os/exec"
@@ -26,19 +25,7 @@ func pushConfigPath() string {
 
 // pushConfig reads NTFY_URL, NTFY_TOPIC, NTFY_TOKEN and TETHER_URL; no file means pushes are off.
 func pushConfig() map[string]string {
-	f, err := os.Open(pushConfigPath())
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	cfg := map[string]string{}
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		k, v, ok := strings.Cut(strings.TrimSpace(sc.Text()), "=")
-		if ok && !strings.HasPrefix(k, "#") {
-			cfg[k] = strings.Trim(v, `"'`)
-		}
-	}
+	cfg := readEnv(pushConfigPath())
 	if cfg["NTFY_URL"] == "" || cfg["NTFY_TOPIC"] == "" {
 		return nil
 	}

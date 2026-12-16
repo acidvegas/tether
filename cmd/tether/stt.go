@@ -4,7 +4,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -38,19 +37,14 @@ func sttConfigPath() string {
 
 // sttConfig reads STT_URL, STT_KEY and STT_MODEL; no file means no server transcription.
 func sttConfig() map[string]string {
-	f, err := os.Open(sttConfigPath())
-	if err != nil {
+	cfg := readEnv(sttConfigPath())
+	if cfg == nil {
 		return nil
 	}
-	defer f.Close()
-	cfg := map[string]string{}
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		k, v, ok := strings.Cut(strings.TrimSpace(sc.Text()), "=")
-		if ok && !strings.HasPrefix(k, "#") {
-			cfg[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'`)
-		}
-	}
+	return sttDefaults(cfg)
+}
+
+func sttDefaults(cfg map[string]string) map[string]string {
 	if cfg["STT_URL"] == "" {
 		cfg["STT_URL"] = "https://api.openai.com/v1"
 	}

@@ -109,8 +109,7 @@ async function renderNotify() {
 	let push = { ready: false, on: false };
 	try { push = await api('/api/push'); } catch { /* shown as not set up */ }
 	$('push-on').checked = push.ready && push.on;
-	$('push-on').disabled = !push.ready;
-	$('push-note').textContent = push.ready ? 'ntfy pushes when a session needs you' : 'Not set up: see ntfy.env in the README';
+	$('push-row').hidden = !push.ready;
 	$('notify-on').checked = notifyOn();
 	$('notify-row').hidden = touch; // phones rely on the pushes above
 }

@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -64,7 +65,9 @@ type server struct {
 	liveList []liveSession
 	liveIDs  map[string]bool
 
-	pin pinLock  // the optional PIN lock, see auth.go
+	pin         pinLock                            // the optional PIN lock, see auth.go
+	stopReplies atomic.Pointer[context.CancelFunc] // drops the ntfy reply stream, so it reconnects with new settings
+
 	car sync.Map // session name: when a page in car mode last fetched its chat
 }
 
@@ -131,6 +134,11 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	mux.HandleFunc("POST /api/transcribe", s.handleTranscribe)
 	mux.HandleFunc("GET /api/push", s.handlePushState)
 	mux.HandleFunc("POST /api/push", s.handlePush)
+	mux.HandleFunc("GET /api/settings", s.handleSettings)
+	mux.HandleFunc("POST /api/settings", s.handleSaveSettings)
+	mux.HandleFunc("POST /api/settings/test", s.handleTestSettings)
+	mux.HandleFunc("GET /api/setup", s.handleSetup)
+	mux.HandleFunc("POST /api/setup/hooks", s.handleAddHooks)
 	mux.HandleFunc("POST /api/explain", s.handleExplain)
 	mux.HandleFunc("GET /api/speech", s.handleSpeech)
 	mux.HandleFunc("GET /api/voice", s.handleVoice)
