@@ -49,6 +49,46 @@ function createLevelDetector(opts = DETECT) {
 	return d;
 }
 
+// Neural detector tuning (Silero v5 through vad-web, see car-vad.js). The model scores each 32 ms frame
+// (512 samples at 16 kHz) from 0 to 1: speech starts at 0.6 held for 3 frames, and ends after 1.5 s below 0.35.
+// If it can't load and start in 3 s, the level detector takes over for the rest of the visit.
+const NEURAL = { model: 'v5', frameMs: 32, positiveSpeechThreshold: 0.6, negativeSpeechThreshold: 0.35, minSpeechFrames: 3, redemptionMs: 1500, loadMs: 3000 };
+
+// The settings vad-web's MicVAD takes, in its own names: it counts the minimum speech in ms, not frames.
+const neuralOptions = (n = NEURAL) => ({
+	model: n.model,
+	positiveSpeechThreshold: n.positiveSpeechThreshold,
+	negativeSpeechThreshold: n.negativeSpeechThreshold,
+	minSpeechMs: n.minSpeechFrames * n.frameMs,
+	redemptionMs: n.redemptionMs,
+});
+
+// "Speech detection" in Settings (tether.car.detector): Basic is the level detector alone, Auto is the
+// neural one with the level detector as its fallback.
+const detectorModeOf = (stored) => (stored === 'basic' ? 'basic' : 'auto');
+
+// With the neural detector the model says when speech starts and ends, and the level detector's time
+// limits still hold, counted from when listening began: nothing heard in 10 s drops it, 60 s at most.
+// event() takes the model's 'start' or 'end', tick() the time; both return null, 'start', or one
+// terminal event ('end' | 'max' | 'nothing') like createLevelDetector.
+function createNeuralGate(t0, opts = DETECT) {
+	let spoke = false, done = false;
+	const end = (ev) => { done = true; return ev; };
+	return {
+		get spoke() { return spoke; },
+		event(ev) {
+			if (done) return null;
+			if (ev === 'start') { spoke = true; return 'start'; }
+			return ev === 'end' && spoke ? end('end') : null;
+		},
+		tick(tMs) {
+			if (done) return null;
+			if (tMs - t0 >= opts.maxMs) return end('max');
+			return !spoke && tMs - t0 >= opts.nothingMs ? end('nothing') : null;
+		},
+	};
+}
+
 const JUNK = new Set(['thank you', 'thanks for watching', 'you', 'bye']);
 
 // Whisper hallucinates these on silence and road noise, so drop them rather than send them to Claude.
@@ -106,4 +146,29 @@ const shouldSend = (text, hasPick) => {
 	return t && (hasPick || !isJunk(t)) ? 'send' : 'junk';
 };
 
-if (typeof module === 'object') module.exports = { handsfreeOK, DETECT, rmsDb, createLevelDetector, isJunk, cueWav, listenEnd, detectorEnd, shouldSend };
+// The mic car mode records with. A saved pick ({id, label}) is matched by label first (device ids rotate
+// between sessions), then by id; one that isn't there falls back to the phone's own mic and says so.
+// deviceId null means "the default input".
+function pickMic(inputs, saved) {
+	const ins = inputs || [];
+	if (saved) {
+		const hit = ins.find((d) => d.label && d.label === saved.label) || ins.find((d) => d.deviceId && d.deviceId === saved.id);
+		if (hit) return { deviceId: hit.deviceId, label: hit.label, missing: false };
+	}
+	if (saved) return { deviceId: null, label: 'Phone', missing: true };
+	const def = ins.find((d) => /^default/i.test(d.label || ''));
+	return { deviceId: null, label: def ? def.label : 'Phone', missing: false };
+}
+
+// A mic name short enough for a chip. Android Chromium reports "Default | Speakerphone | Headset earpiece
+// | Bluetooth headset", so only a label that says AirPods is called that.
+function shortMicLabel(label) {
+	const l = String(label || '');
+	if (/airpods/i.test(l)) return 'AirPods';
+	if (/bluetooth|headset/i.test(l)) return 'Headset';
+	return 'Phone';
+}
+
+const micChipText = (pick, saved) => (pick.missing ? `Phone (${shortMicLabel(saved && saved.label)} not connected)` : shortMicLabel(pick.label));
+
+if (typeof module === 'object') module.exports = { pickMic, shortMicLabel, micChipText, handsfreeOK, DETECT, rmsDb, createLevelDetector, NEURAL, neuralOptions, detectorModeOf, createNeuralGate, isJunk, cueWav, listenEnd, detectorEnd, shouldSend };

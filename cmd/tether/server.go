@@ -308,7 +308,7 @@ func (s *server) guard(next http.Handler) http.Handler {
 			return
 		}
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self'; connect-src 'self' ws://"+r.Host+" wss://"+r.Host+"; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self'; connect-src 'self' ws://"+r.Host+" wss://"+r.Host+"; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
@@ -1514,9 +1514,33 @@ func (b *buffered) Write(p []byte) (int, error) { return b.body.Write(p) }
 
 // slim saves phones data: text is gzipped, and a browser that already has the current copy of
 // something gets an empty 304. Images are left alone: they don't compress, and have a max-age.
+var vadTags sync.Map // path: ETag
+
+// vadETag is a speech detector file's ETag, worked out the first time it's asked for: the embedded
+// files never change while tether runs. "" when there's no such file.
+func vadETag(p string) string {
+	if t, ok := vadTags.Load(p); ok {
+		return t.(string)
+	}
+	data, err := webFS.ReadFile("assets/web" + p)
+	if err != nil {
+		return ""
+	}
+	t := fmt.Sprintf(`"%x"`, sha256.Sum256(data))
+	vadTags.Store(p, t)
+	return t
+}
+
 func slim(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
+		if strings.HasPrefix(path.Clean(p), "/vendor/vad/") { // car mode's speech detector, 11 MB: hashed once, never held in memory or zipped per request
+			if etag := vadETag(path.Clean(p)); etag != "" {
+				w.Header().Set("ETag", etag) // the file server answers If-None-Match with it
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
 		if r.Method != http.MethodGet || r.Header.Get("Range") != "" || p == "/ws" || p == "/api/events" || p == "/api/image" || p == "/api/file/raw" || p == "/api/upload" {
 			next.ServeHTTP(w, r)
 			return

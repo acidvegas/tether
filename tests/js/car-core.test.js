@@ -80,3 +80,70 @@ test('shouldSend: an answer to an open prompt skips the junk filter, everything 
   assert.equal(shouldSend('', true), 'junk');
   assert.equal(shouldSend(undefined, false), 'junk');
 });
+
+const { NEURAL, neuralOptions, createNeuralGate, detectorModeOf, DETECT: DETECT_ } = require('../../cmd/tether/assets/web/car-core.js');
+test('detector setting: basic only when chosen, auto otherwise', () => {
+  assert.equal(detectorModeOf('basic'), 'basic');
+  for (const v of ['auto', null, '', 'neural']) assert.equal(detectorModeOf(v), 'auto');
+});
+test('Silero options: v5 thresholds, 3 frames of 32 ms, 1.5 s redemption', () => {
+  const o = neuralOptions();
+  assert.equal(o.model, 'v5');
+  assert.equal(o.positiveSpeechThreshold, 0.6);
+  assert.equal(o.negativeSpeechThreshold, 0.35);
+  assert.equal(Math.floor(o.minSpeechMs / NEURAL.frameMs), 3);
+  assert.equal(o.redemptionMs, 1500);
+  assert.equal(NEURAL.loadMs, 3000);
+});
+test('neural gate: speech then the model hearing it end ends', () => {
+  const g = createNeuralGate(1000);
+  assert.equal(g.tick(5000), null);
+  assert.equal(g.event('end'), null); // no end without a start
+  assert.equal(g.event('start'), 'start');
+  assert.equal(g.spoke, true);
+  assert.equal(g.tick(30000), null); // talking for long is fine until the max
+  assert.equal(g.event('end'), 'end');
+  assert.equal(g.event('start'), null); // over
+  assert.equal(g.tick(99999), null);
+});
+test('neural gate keeps the level detector limits: nothing at 10 s, max at 60 s', () => {
+  const quiet = createNeuralGate(1000);
+  assert.equal(quiet.tick(1000 + DETECT_.nothingMs - 1), null);
+  assert.equal(quiet.tick(1000 + DETECT_.nothingMs), 'nothing');
+  assert.equal(quiet.tick(1000 + DETECT_.maxMs), null);
+  const long = createNeuralGate(0);
+  long.event('start');
+  assert.equal(long.tick(DETECT_.nothingMs + 1), null); // spoke, so never 'nothing'
+  assert.equal(long.tick(DETECT_.maxMs), 'max');
+  assert.equal(long.event('end'), null);
+});
+
+const { pickMic, shortMicLabel, micChipText } = require('../../cmd/tether/assets/web/car-core.js');
+const INS = [{ deviceId: 'd1', label: 'Default' }, { deviceId: 'a2', label: 'AirPods Pro' }, { deviceId: 'p3', label: 'Speakerphone' }];
+test('pickMic: no saved pick is the default', () => {
+  assert.deepEqual(pickMic(INS, null), { deviceId: null, label: 'Default', missing: false });
+  assert.deepEqual(pickMic([], null), { deviceId: null, label: 'Phone', missing: false });
+});
+test('pickMic: matches by label even when the id rotated', () => {
+  assert.deepEqual(pickMic(INS, { id: 'old', label: 'AirPods Pro' }), { deviceId: 'a2', label: 'AirPods Pro', missing: false });
+});
+test('pickMic: falls back to the id when the label is gone', () => {
+  assert.deepEqual(pickMic(INS, { id: 'p3', label: 'Something else' }), { deviceId: 'p3', label: 'Speakerphone', missing: false });
+});
+test('pickMic: saved mic absent is missing, on the phone', () => {
+  assert.deepEqual(pickMic([INS[0], INS[2]], { id: 'a2', label: 'AirPods Pro' }), { deviceId: null, label: 'Phone', missing: true });
+});
+test('shortMicLabel', () => {
+  assert.equal(shortMicLabel('Bluetooth headset'), 'Headset');
+  assert.equal(shortMicLabel('Headset earpiece'), 'Headset');
+  assert.equal(shortMicLabel('AirPods Max'), 'AirPods');
+  assert.equal(shortMicLabel('Default'), 'Phone');
+  assert.equal(shortMicLabel('Speakerphone'), 'Phone');
+  assert.equal(shortMicLabel('iPhone Microphone'), 'Phone');
+  assert.equal(shortMicLabel('Built-in Mic'), 'Phone');
+});
+test('micChipText', () => {
+  assert.equal(micChipText({ label: 'Default', missing: false }, null), 'Phone');
+  assert.equal(micChipText({ label: 'AirPods Pro', missing: false }, null), 'AirPods');
+  assert.equal(micChipText({ label: 'Phone', missing: true }, { id: 'x', label: 'AirPods Pro' }), 'Phone (AirPods not connected)');
+});

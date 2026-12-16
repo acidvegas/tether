@@ -268,6 +268,13 @@ button.set-row { appearance: none; border: 0; background: none; text-align: left
 .srv-speed { display: flex; align-items: center; gap: 12px; }
 #voice-speed { margin-top: 12px; }
 .settings .set-rate input { flex: 1; min-width: 0; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+.set-choice { flex-wrap: wrap; }
+.set-choice .set-name { flex-basis: 100%; }
+.set-seg { flex: 1; display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: var(--bg); }
+.set-seg label { flex: 1; position: relative; min-height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 8px; font-size: 15px; color: var(--text-2); cursor: pointer; touch-action: manipulation; transition: background 0.15s, color 0.15s; }
+.settings .set-seg input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.set-seg label:has(input:checked) { background: var(--accent); color: #fff; font-weight: 600; }
+.set-seg label:has(input:focus-visible) { outline: 2px solid var(--accent-hi); outline-offset: 1px; }
 .set-toggle { cursor: pointer; }
 .settings .set-toggle input { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 50px; height: 30px; margin: 0; padding: 0; border: 0; border-radius: 999px; background: var(--line-2); cursor: pointer; transition: background 0.15s; }
 .settings .set-toggle input::after { content: ''; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); transition: transform 0.15s; }
@@ -811,6 +818,11 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .car-hint { margin: 0; font-size: 16px; font-weight: 600; color: var(--accent-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .car-hint:empty { display: none; }
 .car-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 8px; } /* the mic stays centered */
+.car-microw { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.car-chip { min-height: 48px; max-width: 100%; padding: 0 20px; border: none; border-radius: 24px; background: var(--surface-2); color: var(--text); font-size: 16px; font-weight: 600; cursor: pointer; touch-action: manipulation; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.car-chip[hidden] { display: none; }
+.car-mic-hint { margin: 0; font-size: 13px; color: var(--text-2); text-align: center; }
+.car-mic-hint:empty { display: none; }
 .car-right { display: flex; gap: 10px; justify-self: end; }
 .car-side { display: grid; place-items: center; width: 58px; height: 58px; padding: 0; border: none; border-radius: 50%; background: var(--surface-2); color: var(--text-2); cursor: pointer; touch-action: manipulation; }
 .car-side.send { background: var(--accent); color: #fff; }
