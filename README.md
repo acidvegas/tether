@@ -41,28 +41,21 @@ Every interactive Claude Code session runs inside its own tmux session, and a sm
 
 ## Install
 
-Grab a binary from the [latest release](https://github.com/acidvegas/tether/releases/latest), or build it:
+You need tmux 3.4 or newer and Claude Code. Grab a binary from the [latest release](https://github.com/acidvegas/tether/releases/latest) and run its installer:
 
 ```sh
-go build -o tether ./cmd/tether
-install -m755 tether ~/.local/bin/tether
+chmod +x tether-linux-amd64
+./tether-linux-amd64 install
 ```
+
+It shows what it will do and asks first: copy `tether` to `~/.local/bin`, run the web UI from boot, and add the [Claude Code hooks](https://tether.acid.vegas/docs.html#hooks). Then open [http://127.0.0.1:3000](http://127.0.0.1:3000) and go to Settings for voices, speech to text and phone alerts. `tether uninstall` takes it all out again.
+
+To build it yourself: `go build -o tether ./cmd/tether && ./tether install`
 
 ## Setup
 
-1. Add the [zsh wrapper](https://tether.acid.vegas/docs.html#wrapper) to your `.zshrc` so `claude` starts inside tether.
-2. Start the web UI as a service:
-
-```sh
-cp contrib/tether.service ~/.config/systemd/user/
-systemctl --user enable --now tether
-```
-
-*(On macOS use `contrib/tether.plist`, see the [docs](https://tether.acid.vegas/docs.html#service).)*
-
-3. Put an HTTPS reverse proxy in front of `~/.local/state/tether/tether.sock`. [Tailscale Serve](https://tailscale.com/kb/1312/serve) is recommended, since it keeps tether off the public internet. Anyone who can reach tether can type into Claude, so set a PIN with `tether pin` if others can reach the proxy.
-
-4. Open Settings in the web UI. It checks your setup, adds the [Claude Code hooks](https://tether.acid.vegas/docs.html#hooks) for you, and sets up phone alerts and car mode's voice and speech to text.
+- **From your phone**: install with `-listen unix:$HOME/.local/state/tether/tether.sock` and put an HTTPS reverse proxy in front of that socket. [Tailscale Serve](https://tailscale.com/kb/1312/serve) is recommended, since it keeps tether off the public internet. Anyone who can reach tether can type into Claude, so set a PIN with `tether pin` if others can reach the proxy.
+- **From a terminal**: add the [zsh wrapper](https://tether.acid.vegas/docs.html#wrapper) to your `.zshrc` so `claude` starts inside tether, or use `tether run`.
 
 Everything else *(car mode voices, phone alerts, commands, files, security)* is in the [docs](https://tether.acid.vegas/docs.html).
 

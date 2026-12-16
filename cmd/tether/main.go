@@ -19,6 +19,9 @@ import (
 
 const usage = `usage: tether <command> [args]
 
+  install [-listen addr] [-root dir] [-skip-permissions] [-yes]
+                           set tether up: the command, a service that runs the web UI, Claude Code's hooks
+  uninstall [-yes]         take those out again
   run [--] [claude args]   start claude in a new tmux session and attach
   ls                       list live sessions
   attach <name>            attach to a live session
@@ -38,6 +41,10 @@ func main() {
 
 	var err error
 	switch os.Args[1] {
+	case "install":
+		err = cmdInstall(os.Args[2:])
+	case "uninstall":
+		err = cmdUninstall(os.Args[2:])
 	case "run":
 		err = cmdRun(os.Args[2:])
 	case "ls":
