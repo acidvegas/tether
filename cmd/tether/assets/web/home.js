@@ -366,7 +366,7 @@ function renderThemes() {
 	const cur = themeId();
 	$('theme-grid').replaceChildren(...Object.entries(THEMES).map(([id, t]) => {
 		// a tiny chat in the theme: Claude's bubble, yours, and code colours (keyword, string, type, number)
-		const ui = t.ui || ['#121212', '#1b1b1b', '#232323', '#2c2c2c', '#303030', '#2c6bed', '#5a8ff5', '#e9e9e9'];
+		const ui = t.ui || TETHER_UI;
 		const ansi = t.ansi || THEME_DEFAULT_SYN;
 		const b = el('button', `theme-opt${id === cur ? ' on' : ''}`);
 		b.type = 'button';
@@ -392,6 +392,8 @@ function renderThemes() {
 	const grid = $('theme-grid'), on = grid.querySelector('.on'); // on phones the row scrolls sideways; only that row moves
 	if (on) grid.scrollLeft += on.getBoundingClientRect().left - grid.getBoundingClientRect().left - (grid.clientWidth - on.offsetWidth) / 2;
 }
+$('session-themes-on').checked = sessionThemesOn();
+$('session-themes-on').onchange = (e) => localStorage.setItem('tether.themePerSession', e.target.checked ? '1' : '0');
 $('settings-btn').onclick = () => { $('settings-dialog').showModal(); renderThemes(); renderNotify(); renderVoices(); }; // open first so the theme row can be measured
 
 $('rename-cancel').onclick = () => $('rename-dialog').close();

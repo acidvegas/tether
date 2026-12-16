@@ -27,12 +27,15 @@ async function openView(name) {
 			$('view').hidden = true;
 			$('missing-text').textContent = `No live session named ${name}. It may have ended.`;
 			$('missing').hidden = false;
+			applyTheme(themeId());
 			return;
 		}
 	}
 	$('missing').hidden = true;
 	$('home').hidden = true;
 	$('view').hidden = false;
+	giveTheme(name);
+	applyTheme(themeId(name));
 	viewHeader(name, 'running');
 	$('compose-input').value = localStorage.getItem(draftKey(name)) || '';
 	renderComposeImages();
@@ -51,7 +54,7 @@ async function openView(name) {
 		cursorStyle: 'block',
 		allowProposedApi: true,
 		scrollback: 2000,
-		theme: termTheme(),
+		theme: termTheme(name),
 		macOptionIsMeta: true,
 		rightClickSelectsWord: true,
 		drawBoldTextInBrightColors: false,

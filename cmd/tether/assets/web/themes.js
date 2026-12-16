@@ -54,7 +54,35 @@ const ANSI_NAMES = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan'
 // code block colours, from the terminal colours: [variable, ansi index]
 const SYN_VARS = [['--syn-kw', 4], ['--syn-str', 2], ['--syn-num', 3], ['--syn-attr', 6], ['--syn-title', 11], ['--syn-type', 5], ['--syn-del', 1], ['--syn-comment', 8]];
 
-const themeId = () => (THEMES[localStorage.getItem('tether.theme')] ? localStorage.getItem('tether.theme') : 'tether');
+// tether's own ui colours, in the same order, up to text
+const TETHER_UI = ['#121212', '#1b1b1b', '#232323', '#2c2c2c', '#303030', '#2c6bed', '#5a8ff5', '#e9e9e9'];
+
+// the theme picked in Settings, or with "Different theme per session" on, the one a session was given
+const sessionThemesOn = () => localStorage.getItem('tether.themePerSession') === '1';
+const sessionThemes = () => { try { return JSON.parse(localStorage.getItem('tether.sessionThemes')) || {}; } catch { return {}; } };
+function themeId(session) {
+	const own = session && sessionThemesOn() && sessionThemes()[session];
+	if (THEMES[own]) return own;
+	return THEMES[localStorage.getItem('tether.theme')] ? localStorage.getItem('tether.theme') : 'tether';
+}
+
+// Gives a session a theme no other live session or the home screen has, the one that looks least like
+// those. It keeps it from then on, unless another live session has the same one. With every theme
+// taken, they repeat.
+function giveTheme(session) {
+	if (!sessionThemesOn()) return;
+	const given = sessionThemes();
+	const used = live.filter((s) => s.name !== session && given[s.name]).map((s) => given[s.name]);
+	if (THEMES[given[session]] && !used.includes(given[session])) return;
+	used.push(themeId());
+	const free = Object.keys(THEMES).filter((id) => !used.includes(id));
+	if (!free.length && THEMES[given[session]]) return;
+	const rgb = (id) => [0, 0, 0, 5, 6].flatMap((i) => [1, 3, 5].map((c) => parseInt((THEMES[id].ui || TETHER_UI)[i].slice(c, c + 2), 16))); // page (counted more, as they're all dark), your bubbles, links
+	const apart = (a, b) => { const y = rgb(b); return rgb(a).reduce((n, x, i) => n + Math.abs(x - y[i]), 0); };
+	const nearest = (id) => Math.min(...used.filter((u) => THEMES[u]).map((u) => apart(id, u)));
+	given[session] = free.length ? free.reduce((a, b) => (nearest(b) > nearest(a) ? b : a)) : Object.keys(THEMES)[used.length % Object.keys(THEMES).length];
+	localStorage.setItem('tether.sessionThemes', JSON.stringify(given));
+}
 
 // a colour k of the way from hex a to hex b
 const mixHex = (a, b, k) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - k) + parseInt(b.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('');
@@ -78,13 +106,13 @@ function applyTheme(id) {
 	document.querySelector('meta[name="theme-color"]')?.setAttribute('content', t.ui ? t.ui[0] : '#121212');
 }
 
-// the terminal's colours for the current theme; THEME (core.js) is tether's own
-function termTheme() {
-	const t = THEMES[themeId()];
+// the terminal's colours for a session's theme; THEME (core.js) is tether's own
+function termTheme(session) {
+	const t = THEMES[themeId(session)];
 	if (!t.ui) return THEME;
 	const out = { background: t.ui[0], foreground: t.ui[7], cursor: t.ui[6], cursorAccent: t.ui[0], selectionBackground: t.ui[5] + '73', selectionForeground: '#ffffff' };
 	ANSI_NAMES.forEach((n, i) => { out[n] = t.ansi[i]; });
 	return out;
 }
 
-applyTheme(themeId());
+applyTheme(themeId(location.hash.replace('#/s/', '')));

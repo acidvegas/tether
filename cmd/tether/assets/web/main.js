@@ -15,6 +15,7 @@ function route() {
 		return;
 	}
 	closeView();
+	applyTheme(themeId());
 	navOrder = null;
 	$('view').hidden = true;
 	$('missing').hidden = true;

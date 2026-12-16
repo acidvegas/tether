@@ -187,6 +187,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .dialog .set-toggle input:checked::after { transform: translateX(20px); }
 .dialog .set-toggle input:disabled { opacity: 0.4; cursor: default; }
 .theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
+.theme-grid + .set-card { margin-top: 12px; }
 .theme-opt { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 14px; border: 2px solid transparent; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); font: 500 13px/1.2 var(--ui); text-align: left; cursor: pointer; touch-action: manipulation; }
 .theme-opt.on { border-color: var(--accent-hi); box-shadow: none; }
 @media (max-width: 899px) {
