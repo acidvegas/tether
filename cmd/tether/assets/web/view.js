@@ -40,6 +40,7 @@ async function openView(name) {
 	applyTheme(themeId(name));
 	viewHeader(name, 'running');
 	$('compose-input').value = localStorage.getItem(draftKey(name)) || '';
+	loadCommands(name); // for the / autocomplete
 	renderAttached();
 	contextBar(null); // until this session's first poll
 	renderModelChip(null);
@@ -234,6 +235,7 @@ function closeView() {
 	stopChat(v);
 	v.gone.abort();
 	closeSwitchSheet(false);
+	leaveCommands();
 	renderModelChip(null);
 	renderUnsent(v, null);
 	v.ro?.disconnect();

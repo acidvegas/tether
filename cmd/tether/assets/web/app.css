@@ -886,6 +886,23 @@ pre.has-copy { position: relative; padding-top: 30px; }
 }
 .compose textarea::placeholder { color: var(--text-3); }
 .compose textarea:focus { outline: none; }
+/* slash command autocomplete (complete.js): just above the message box, inside the view that is sized
+   to the space above the phone keyboard, so the keyboard never covers it; five 48 px rows, then it scrolls */
+.compose { position: relative; }
+.cmd-list { position: absolute; left: 8px; right: 8px; bottom: calc(100% + 6px); z-index: 20; max-height: 242px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; background: var(--surface); border: 1px solid var(--line-2); border-radius: 14px; box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.35); animation: cmd-in 0.12s ease-out; }
+.cmd-list[hidden], .view.car .cmd-list { display: none; }
+.view.cmd-open .cache-hint { display: none; }
+.cmd-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name src" "desc desc"; align-content: center; column-gap: 10px; min-height: 48px; padding: 5px 14px; cursor: pointer; touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
+.cmd-row + .cmd-row { border-top: 1px solid var(--line); }
+.cmd-name { grid-area: name; min-width: 0; font: 700 14px/1.35 var(--mono); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmd-desc { grid-area: desc; min-width: 0; font-size: 12.5px; line-height: 1.35; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmd-desc:empty { display: none; }
+.cmd-src { grid-area: src; align-self: center; max-width: 40vw; padding: 1px 8px; border-radius: 999px; background: var(--surface-2); font-size: 11.5px; line-height: 1.4; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmd-src:empty { display: none; }
+@media (hover: hover) { .cmd-row:hover { background: var(--surface-2); } }
+/* the highlighted row: a tint and a bar at its edge, not colour alone */
+.cmd-row[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 20%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+@keyframes cmd-in { from { opacity: 0; transform: translateY(4px); } }
 
 /* ---------- terminal ---------- */
 
@@ -1010,6 +1027,8 @@ pre.has-copy { position: relative; padding-top: 30px; }
 @media (min-width: 900px) {
 	.chat { padding: 16px max(16px, calc((100% - var(--chat-w)) / 2)) 20px; }
 	.view[data-mode="chat"] .compose { padding-left: max(10px, calc((100% - var(--chat-w)) / 2)); padding-right: max(10px, calc((100% - var(--chat-w)) / 2)); }
+	/* the command list keeps to the message column, clear of the arrows in the space beside it */
+	.view[data-mode="chat"] .cmd-list { left: max(10px, calc((100% - var(--chat-w)) / 2)); right: max(10px, calc((100% - var(--chat-w)) / 2)); }
 	/* desktop: the menu's actions sit in the header as icon buttons */
 	#menu-btn { display: none; }
 	.view-bar .menu, .view-bar .menu[hidden] { position: static; display: flex; flex-direction: row; gap: 2px; min-width: 0; padding: 0; background: none; box-shadow: none; }
