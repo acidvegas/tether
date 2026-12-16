@@ -21,14 +21,14 @@ copy.addEventListener('click', async () => {
 	setTimeout(() => copy.textContent = 'Copy', 1600);
 });
 
-// the desk window flips between chat and terminal on its own until someone picks one
+// the desk window flips between its views on its own until someone picks one
 const modes = $$('.modes button');
 const deskImgs = $$('.desk-window .swap img');
 const mode = i => {
 	modes.forEach((b, j) => b.setAttribute('aria-selected', j === i));
 	deskImgs.forEach((img, j) => img.classList.toggle('on', j === i));
 };
-const flip = calm ? null : setInterval(() => mode(deskImgs[0].classList.contains('on') ? 1 : 0), 4000);
+const flip = calm ? null : setInterval(() => mode((deskImgs.findIndex(img => img.classList.contains('on')) + 1) % deskImgs.length), 4000);
 modes.forEach((b, i) => b.addEventListener('click', () => { clearInterval(flip); mode(i); }));
 
 // each chapter: the panel in the middle of the screen picks what its device shows

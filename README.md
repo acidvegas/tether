@@ -22,7 +22,15 @@
 	&nbsp;
 	<img src="docs/img/approval.webp" width="30%" alt="Permission prompt">
 	&nbsp;
-	<img src="docs/img/question.webp" width="30%" alt="Question card">
+	<img src="docs/img/files.webp" width="30%" alt="File browser">
+</p>
+
+<p align="center">
+	<img src="docs/img/desktop.webp" width="94%" alt="A question from Claude on the desktop">
+</p>
+
+<p align="center">
+	<img src="docs/img/themes.webp" width="94%" alt="Six of the themes">
 </p>
 
 Every interactive Claude Code session runs inside its own tmux session, and a small web UI lists them so you can follow, answer and steer them from any browser, including your phone. Claude keeps running in tmux the whole time, so you can pick the same session back up from a terminal.
@@ -37,7 +45,8 @@ Every interactive Claude Code session runs inside its own tmux session, and a sm
 - **Full terminal** in the browser when you need it.
 - **File browser** with highlighted code, pictures, and diffs of what isn't committed yet.
 - **Car mode** reads replies and prompts out loud and takes spoken answers.
-- **Phone alerts** over ntfy, with Approve and Deny buttons on the notification.
+- **Phone alerts** over ntfy when Claude needs you, finishes or stops on an error, with Approve and Deny buttons on the notification.
+- **25 themes**, for the whole app or a different one per session.
 - **Private by default**: one self-hosted binary on a mode-600 socket, nothing from a CDN.
 
 ## Install

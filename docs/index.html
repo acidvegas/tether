@@ -75,9 +75,10 @@
 				<div class="panels">
 					<article class="panel" data-screen="0"><h3>Know what needs you</h3><p>Every session is listed with what it's doing right now. The ones waiting on you sit at the top, next to your plan usage.</p></article>
 					<article class="panel" data-screen="1"><h3>Say yes from anywhere</h3><p>Permission prompts show up as a card with the full command. Not sure about it? Tap "What does this do?" and Claude explains before you decide.</p></article>
-					<article class="panel" data-screen="0" data-alert><h3>Or straight from the notification</h3><p>Turn on push alerts and your phone buzzes when a session needs you. Approve, Always and Deny work right on the notification, and it clears itself once you've answered, wherever you answered it.</p></article>
+					<article class="panel" data-screen="0" data-alert><h3>Or straight from the notification</h3><p>Turn on push alerts and your phone buzzes when a session needs you. Approve, Always and Deny work right on the notification, and it clears itself once you've answered, wherever you answered it.</p><p>It can also tell you when Claude finishes, stops on an error or needs you to sign in again. You pick which ones.</p></article>
 					<article class="panel" data-screen="2"><h3>Answer its questions</h3><p>When Claude asks you to choose, you get the same options it would show in the terminal: tabs, multi-select, or your own answer.</p></article>
 					<article class="panel" data-screen="3"><h3>Read the whole reply</h3><p>Markdown, highlighted code with copy buttons, diffs and tool calls, built from the transcript Claude Code already writes.</p></article>
+					<article class="panel" data-screen="4"><h3>Look through the files</h3><p>Browse the whole project, find a file by name and see what changed since the last commit. Code is highlighted, pictures open, and a file Claude mentions is one tap away.</p></article>
 				</div>
 				<div class="stage">
 					<div class="banner" aria-hidden="true">
@@ -90,6 +91,7 @@
 						<img src="img/approval.webp" width="786" height="1704" alt="A permission prompt for docker compose" loading="lazy">
 						<img src="img/question.webp" width="786" height="1704" alt="A question card with options" loading="lazy">
 						<img src="img/chat.webp" width="786" height="1704" alt="A reply with code blocks" loading="lazy">
+						<img src="img/files.webp" width="786" height="1704" alt="The file browser, with two changed files marked" loading="lazy">
 					</div></div>
 				</div>
 			</div>
@@ -152,14 +154,15 @@
 					<div class="kicker big"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Back at your desk</div>
 					<h2>Your terminal never lost track.</h2>
 					<p class="sub">Every session runs in tmux, so the one you steered from the car is the same one you open on your laptop. Tether doesn't change Claude Code. It reads the transcript and types into the session the way you would.</p>
-					<p class="sub">Rather see the terminal? Switch any session to the live terminal view and it's the Claude Code you already know, right in the browser.</p>
+					<p class="sub">Rather see the terminal? Switch any session to the live terminal view and it's the Claude Code you already know, right in the browser. Or open its files and read the changes before you commit them.</p>
 				</div>
 			</header>
 			<div class="window desk-window">
-				<div class="bar"><i></i><i></i><i></i><div class="modes" role="tablist"><button role="tab" aria-selected="true" data-i="0">Chat</button><button role="tab" aria-selected="false" data-i="1">Terminal</button></div></div>
+				<div class="bar"><i></i><i></i><i></i><div class="modes" role="tablist"><button role="tab" aria-selected="true" data-i="0">Chat</button><button role="tab" aria-selected="false" data-i="1">Terminal</button><button role="tab" aria-selected="false" data-i="2">Files</button></div></div>
 				<div class="swap">
 					<img class="on" src="img/desktop.webp" width="1920" height="1200" alt="Tether's chat view: Claude asks which chart library to use" loading="lazy">
 					<img src="img/desktop-term.webp" width="1920" height="1200" alt="Tether's terminal view: the live Claude Code session in the browser" loading="lazy">
+					<img src="img/desktop-files.webp" width="1920" height="1200" alt="Tether's file browser: what changed in main.go since the last commit" loading="lazy">
 				</div>
 			</div>
 		</div>
@@ -174,41 +177,45 @@
 			<div class="row">
 				<div class="run">
 					<figure><div class="window"><img src="img/themes/tether.webp" width="960" height="600" alt="Tether in its own theme" loading="lazy"></div><figcaption>tether</figcaption></figure>
-					<figure><div class="window"><img src="img/themes/github.webp" width="960" height="600" alt="Tether in GitHub Dark" loading="lazy"></div><figcaption>GitHub Dark</figcaption></figure>
+					<figure><div class="window"><img src="img/themes/github.webp" width="960" height="600" alt="Tether in GitHub" loading="lazy"></div><figcaption>GitHub</figcaption></figure>
 					<figure><div class="window"><img src="img/themes/dracula.webp" width="960" height="600" alt="Tether in Dracula" loading="lazy"></div><figcaption>Dracula</figcaption></figure>
-					<figure><div class="window"><img src="img/themes/onedark.webp" width="960" height="600" alt="Tether in One Dark" loading="lazy"></div><figcaption>One Dark</figcaption></figure>
+					<figure><div class="window"><img src="img/themes/obsidian.webp" width="960" height="600" alt="Tether in Obsidian" loading="lazy"></div><figcaption>Obsidian</figcaption></figure>
+					<figure><div class="window"><img src="img/themes/onedark.webp" width="960" height="600" alt="Tether in Atom One" loading="lazy"></div><figcaption>Atom One</figcaption></figure>
 					<figure><div class="window"><img src="img/themes/tokyonight.webp" width="960" height="600" alt="Tether in Tokyo Night" loading="lazy"></div><figcaption>Tokyo Night</figcaption></figure>
-					<figure><div class="window"><img src="img/themes/catppuccin.webp" width="960" height="600" alt="Tether in Catppuccin Mocha" loading="lazy"></div><figcaption>Catppuccin Mocha</figcaption></figure>
+					<figure><div class="window"><img src="img/themes/catppuccin.webp" width="960" height="600" alt="Tether in Catppuccin" loading="lazy"></div><figcaption>Catppuccin</figcaption></figure>
 					<figure><div class="window"><img src="img/themes/nord.webp" width="960" height="600" alt="Tether in Nord" loading="lazy"></div><figcaption>Nord</figcaption></figure>
 				</div>
 				<div class="run" aria-hidden="true">
 					<figure><div class="window"><img src="img/themes/tether.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>tether</figcaption></figure>
-					<figure><div class="window"><img src="img/themes/github.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>GitHub Dark</figcaption></figure>
+					<figure><div class="window"><img src="img/themes/github.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>GitHub</figcaption></figure>
 					<figure><div class="window"><img src="img/themes/dracula.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>Dracula</figcaption></figure>
-					<figure><div class="window"><img src="img/themes/onedark.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>One Dark</figcaption></figure>
+					<figure><div class="window"><img src="img/themes/obsidian.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>Obsidian</figcaption></figure>
+					<figure><div class="window"><img src="img/themes/onedark.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>Atom One</figcaption></figure>
 					<figure><div class="window"><img src="img/themes/tokyonight.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>Tokyo Night</figcaption></figure>
-					<figure><div class="window"><img src="img/themes/catppuccin.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>Catppuccin Mocha</figcaption></figure>
+					<figure><div class="window"><img src="img/themes/catppuccin.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>Catppuccin</figcaption></figure>
 					<figure><div class="window"><img src="img/themes/nord.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>Nord</figcaption></figure>
 				</div>
 			</div>
 			<div class="row rev">
 				<div class="run">
-					<figure><div class="window"><img src="img/themes/gruvbox.webp" width="960" height="600" alt="Tether in Gruvbox Dark" loading="lazy"></div><figcaption>Gruvbox Dark</figcaption></figure>
-					<figure><div class="window"><img src="img/themes/solarized.webp" width="960" height="600" alt="Tether in Solarized Dark" loading="lazy"></div><figcaption>Solarized Dark</figcaption></figure>
+					<figure><div class="window"><img src="img/themes/gruvbox.webp" width="960" height="600" alt="Tether in Gruvbox" loading="lazy"></div><figcaption>Gruvbox</figcaption></figure>
+					<figure><div class="window"><img src="img/themes/solarized.webp" width="960" height="600" alt="Tether in Solarized" loading="lazy"></div><figcaption>Solarized</figcaption></figure>
 					<figure><div class="window"><img src="img/themes/monokai.webp" width="960" height="600" alt="Tether in Monokai" loading="lazy"></div><figcaption>Monokai</figcaption></figure>
 					<figure><div class="window"><img src="img/themes/rosepine.webp" width="960" height="600" alt="Tether in Rosé Pine" loading="lazy"></div><figcaption>Rosé Pine</figcaption></figure>
-					<figure><div class="window"><img src="img/themes/ayu.webp" width="960" height="600" alt="Tether in Ayu Dark" loading="lazy"></div><figcaption>Ayu Dark</figcaption></figure>
+					<figure><div class="window"><img src="img/themes/ayu.webp" width="960" height="600" alt="Tether in Ayu" loading="lazy"></div><figcaption>Ayu</figcaption></figure>
 					<figure><div class="window"><img src="img/themes/kanagawa.webp" width="960" height="600" alt="Tether in Kanagawa" loading="lazy"></div><figcaption>Kanagawa</figcaption></figure>
-					<figure><div class="window"><img src="img/themes/oled.webp" width="960" height="600" alt="Tether in OLED Black" loading="lazy"></div><figcaption>OLED Black</figcaption></figure>
+					<figure><div class="window"><img src="img/themes/synthwave.webp" width="960" height="600" alt="Tether in Synthwave '84" loading="lazy"></div><figcaption>Synthwave '84</figcaption></figure>
+					<figure><div class="window"><img src="img/themes/oled.webp" width="960" height="600" alt="Tether in OLED" loading="lazy"></div><figcaption>OLED</figcaption></figure>
 				</div>
 				<div class="run" aria-hidden="true">
-					<figure><div class="window"><img src="img/themes/gruvbox.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>Gruvbox Dark</figcaption></figure>
-					<figure><div class="window"><img src="img/themes/solarized.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>Solarized Dark</figcaption></figure>
+					<figure><div class="window"><img src="img/themes/gruvbox.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>Gruvbox</figcaption></figure>
+					<figure><div class="window"><img src="img/themes/solarized.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>Solarized</figcaption></figure>
 					<figure><div class="window"><img src="img/themes/monokai.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>Monokai</figcaption></figure>
 					<figure><div class="window"><img src="img/themes/rosepine.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>Rosé Pine</figcaption></figure>
-					<figure><div class="window"><img src="img/themes/ayu.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>Ayu Dark</figcaption></figure>
+					<figure><div class="window"><img src="img/themes/ayu.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>Ayu</figcaption></figure>
 					<figure><div class="window"><img src="img/themes/kanagawa.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>Kanagawa</figcaption></figure>
-					<figure><div class="window"><img src="img/themes/oled.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>OLED Black</figcaption></figure>
+					<figure><div class="window"><img src="img/themes/synthwave.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>Synthwave '84</figcaption></figure>
+					<figure><div class="window"><img src="img/themes/oled.webp" width="960" height="600" alt="" loading="lazy"></div><figcaption>OLED</figcaption></figure>
 				</div>
 			</div>
 		</div>
