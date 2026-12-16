@@ -16,7 +16,7 @@ function route() {
 	}
 	closeView();
 	applyTheme(themeId());
-	navOrder = null;
+	trail = [];
 	$('view').hidden = true;
 	$('missing').hidden = true;
 	if (location.hash === '#/settings') {
@@ -33,22 +33,42 @@ function route() {
 	loadDirs();
 }
 
-// Left/right arrows, or a swipe across a chat on a phone, step through the live sessions in the home
-// list's order: waiting on you and unread first, then the rest. The order is kept from the first
-// step until back home, so a session read on the way doesn't reshuffle the ones after it.
-let navOrder = null;
-function currentOrder() {
-	const names = new Set(live.map((s) => s.name));
-	const order = !navOrder || (view && !navOrder.includes(view.name)) ? liveOrder().map((s) => s.name) : navOrder;
-	return order.filter((n) => names.has(n));
-}
-function neighbor(order, d) {
-	const i = view ? order.indexOf(view.name) : d > 0 ? -1 : 0;
-	return order[(i + d + order.length) % order.length];
+// Left/right arrows, or a swipe across a chat on a phone, step through the live sessions. Right opens
+// the most pressing one not seen yet on this walk, in the home list's order as it is now: waiting on
+// you, unread, working, idle. One already seen comes up again if it has since started waiting on you or
+// replied, and after the last one the walk starts over. Left goes back the way you came, and from the
+// start of the walk on to the least pressing. Going home ends the walk.
+let trail = []; // the walk's sessions in order
+let trailAt = 0; // where the open one is in it
+const leftAt = new Map(); // session name -> its priority when last left
+function nextStep(d) {
+	const here = view ? [view.name] : [];
+	const order = liveOrder().filter((s) => s.name !== view?.name);
+	if (!order.length) return null;
+	const onTrail = view && trail[trailAt] === view.name;
+	const alive = (n) => order.some((s) => s.name === n);
+	let back = onTrail ? trail.slice(0, trailAt).filter(alive) : [];
+	let ahead = onTrail ? trail.slice(trailAt + 1).filter(alive) : [];
+	if (d > 0) {
+		const again = (s) => priority(s) < 2 && priority(s) < leftAt.get(s.name);
+		let s = order.find((x) => !back.includes(x.name) || again(x));
+		if (!s) { back = []; s = order[0]; }
+		back = [...back.filter((n) => n !== s.name), ...here];
+		return { name: s.name, trail: [...back, s.name], at: back.length };
+	}
+	if (back.length) return { name: back[back.length - 1], trail: [...back, ...here, ...ahead], at: back.length - 1 };
+	let s = order.filter((x) => !ahead.includes(x.name)).pop();
+	if (!s) { ahead = []; s = order[order.length - 1]; }
+	return { name: s.name, trail: [s.name, ...here, ...ahead], at: 0 };
 }
 function stepSession(d) {
-	navOrder = currentOrder();
-	if (navOrder.length) go(neighbor(navOrder, d));
+	const step = nextStep(d);
+	if (!step) return;
+	const s = view && live.find((x) => x.name === view.name);
+	if (s) leftAt.set(s.name, priority(s));
+	trail = step.trail;
+	trailAt = step.at;
+	go(step.name);
 }
 
 // Desktop: the sessions the arrows would open, dimly on either side of the compose box.
@@ -57,10 +77,11 @@ function stepSession(d) {
 const hintName = (s) => s.repo ? s.project : tilde(s.cwd).replace(/\u200e/g, '').split('/').filter(Boolean).slice(-2).join('/').replace(/^~$/, s.cwd);
 const hintsOn = () => !touch && localStorage.getItem('tether.hints') !== '0';
 function navHints() {
-	const order = hintsOn() && view ? currentOrder() : [];
+	const on = hintsOn() && view;
 	for (const [id, d] of [['hint-prev', -1], ['hint-next', 1]]) {
-		const s = live.find((x) => x.name === neighbor(order, d));
-		$(id).hidden = !s || s.name === view.name;
+		const step = on && nextStep(d);
+		const s = step && live.find((x) => x.name === step.name);
+		$(id).hidden = !s;
 		if ($(id).hidden) continue;
 		const unread = s.state === 'idle' && unreadCount(s) > 0;
 		const title = s.title || s.prompt || dirName(s.cwd);

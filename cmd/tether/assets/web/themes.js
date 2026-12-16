@@ -50,9 +50,9 @@ const THEMES = {
 	oled: { name: 'OLED',
 		ui: ['#000000', '#000000', '#171717', '#222222', '#282828', '#6d3df5', '#a78bfa', '#e9e9e9', '#a7a7a7', '#767676', '#222222', '#f25d55', '#4cc26e', '#f0a33a'],
 		ansi: ['#1e1e1e', '#f25d55', '#4cc26e', '#f0c75e', '#5a8ff5', '#c792ea', '#56c6d6', '#d6d6d6', '#767676', '#ff8a80', '#7ee29a', '#ffe08a', '#8fb3ff', '#e0b3ff', '#8ee6f2', '#ffffff'] },
-	ios: { name: 'iOS',
-		ui: ['#000000', '#161618', '#1c1c1e', '#2c2c2e', '#29292c', '#0070f0', '#409cff', '#ffffff', '#aeaeb2', '#7f7f84', '#38383a', '#ff453a', '#30d158', '#ff9f0a'],
-		ansi: ['#48484a', '#ff453a', '#30d158', '#ffd60a', '#409cff', '#da8fff', '#64d2ff', '#d1d1d6', '#7f7f84', '#ff6961', '#5ee27d', '#ffe45c', '#70b8ff', '#e5adff', '#93e0ff', '#ffffff'] },
+	obsidian: { name: 'Obsidian',
+		ui: ['#1e1e1e', '#181818', '#262626', '#363636', '#303030', '#7a4be8', '#a68af9', '#dadada', '#b3b3b3', '#7d7d7d', '#363636', '#fb464c', '#44cf6e', '#e9973f'],
+		ansi: ['#3f3f3f', '#fb464c', '#44cf6e', '#e0de71', '#5b9dff', '#a882ff', '#53dfdd', '#dadada', '#666666', '#ff7479', '#74de94', '#ece99a', '#8bb9ff', '#c4a9ff', '#8aeceb', '#ffffff'] },
 	slack: { name: 'Slack',
 		ui: ['#1a1d21', '#350d36', '#24272c', '#303338', '#2f3237', '#7c2a86', '#36c5f0', '#f8f8f8', '#ababad', '#808287', '#35373b', '#f2557f', '#2eb67d', '#ecb22e'],
 		ansi: ['#44474d', '#f2557f', '#2eb67d', '#ecb22e', '#36c5f0', '#d08ad9', '#5cd3d3', '#d1d2d3', '#808287', '#ff7d9d', '#5fd3a1', '#f7cd66', '#74d9f7', '#e2aeea', '#8ae6e6', '#ffffff'] },
@@ -137,6 +137,13 @@ function applyTheme(id) {
 		for (const [v, i] of SYN_VARS) root.setProperty(v, t.ansi[i]);
 	}
 	document.querySelector('meta[name="theme-color"]')?.setAttribute('content', t.ui ? t.ui[0] : '#121212');
+	// the tab's icon in the theme's colour, and the home screen app's: the theme picked in
+	// Settings, or tether's own when each session has a different one
+	const app = THEMES[sessionThemesOn() ? 'tether' : themeId()];
+	const inColor = (rel, file, x) => document.querySelector(`link[rel="${rel}"]`)?.setAttribute('href', file + (x.ui ? `?c=${x.ui[5].slice(1)}` : ''));
+	inColor('icon', '/icons/favicon.svg', t);
+	inColor('apple-touch-icon', '/icons/apple-touch-icon.png', app);
+	inColor('manifest', '/manifest.webmanifest', app);
 }
 
 // the terminal's colours for a session's theme; THEME (core.js) is tether's own

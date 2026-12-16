@@ -49,8 +49,7 @@ func projectsDir() string {
 	if d := os.Getenv("TETHER_PROJECTS_DIR"); d != "" {
 		return d
 	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude", "projects")
+	return filepath.Join(filepath.Dir(claudeSettingsPath()), "projects") // CLAUDE_CONFIG_DIR moves it
 }
 
 // get returns the parsed transcript, reparsing only when the file changed.

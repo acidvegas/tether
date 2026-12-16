@@ -129,7 +129,7 @@ const SPEAKER_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4
 function alertMenu() {
 	const s = soundOn();
 	const sLabel = s ? 'Turn off sounds' : 'Turn on sounds';
-	$('sound-item').innerHTML = (s ? SPEAKER_OFF : SPEAKER) + `<span class="label">${sLabel}</span>`;
+	$('sound-item').innerHTML = (s ? SPEAKER : SPEAKER_OFF) + `<span class="label">${sLabel}</span>`;
 	$('sound-item').title = sLabel;
 }
 

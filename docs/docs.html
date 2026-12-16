@@ -144,7 +144,7 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 			<li><b>New session:</b> the + button picks a folder under the root. Typing searches every git repo under it.</li>
 			<li><b>Recent:</b> conversations from the last 7 days that aren't live. Tap one to resume it.</li>
 			<li><b>Search:</b> press Enter in the search box to search the last 30 days of what you and Claude wrote.</li>
-			<li><b>Switching:</b> the arrow keys, or a swipe across the chat on a phone, step through live sessions. On a wide desktop window, dim hints beside the message box show the repo (or the last two folders of the path, outside a repo) of the sessions left and right would open, with a dot for their state (red waiting on you, the theme accent for unread, green working, gray idle). Click one to go there, or turn them off in Settings → Desktop.</li>
+			<li><b>Switching:</b> the arrow keys, or a swipe across the chat on a phone, step through live sessions. Right opens the most pressing one you haven't been to yet: waiting on you, then unread, working and idle. Left goes back. On a wide desktop window, dim hints beside the message box show the repo (or the last two folders of the path, outside a repo) of the sessions left and right would open, with a dot for their state (red waiting on you, the theme accent for unread, green working, gray idle). Click one to go there, or turn them off in Settings → Desktop.</li>
 			<li><b>Repo logos:</b> a repo with <code>.git/logo.*</code>, <code>logo.*</code>, <code>.screens/logo.*</code> or <code>docs/logo.*</code> (png, svg, jpg or webp) shows it instead of a letter avatar.</li>
 		</ul>
 
@@ -156,13 +156,13 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 			<li>Messages sent while Claude works show as <b>Queued</b>. Hold the send button to send now instead of after the turn.</li>
 			<li>Attach photos or files from the ⋮ menu (or the paperclip on desktop). They're kept for 7 days.</li>
 			<li>If Tether can't be reached, messages wait and go out in order once it's back, never twice.</li>
-			<li>On desktop a bar shows how full the context window is, with a mark where Claude auto-compacts.</li>
+			<li>On desktop a bar shows how full the context window is, with a mark where Claude auto-compacts. A warning sign shows beside it once 75% of your 5-hour or weekly limit is used; on phones it's in the header, and a tap says how much.</li>
 		</ul>
 
 		<h2 id="prompts">Prompts and questions</h2>
 		<p>Permission prompts, plan approvals, the folder trust screen and Claude's questions become cards with buttons. Questions get tabs, multi-select and a box for your own answer. Tether types the keys into Claude and checks that the prompt closed.</p>
 		<p><b>What does this do?</b> on a permission card asks Claude Haiku to explain the call in a sentence or two. It runs as a one-off <code>claude -p --model haiku</code> with no tools, using a little of your plan.</p>
-		<p><b>Signing in again.</b> When Claude Code's login expires, the chat shows a <b>Sign in</b> card instead of a stuck session. It runs <code>/login</code> in the session, shows the login method menu as a card, then gives you the sign-in link to open and a box for the code the page shows you, which it types back into Claude Code. One sign-in covers every session. With phone alerts on, an expired login sends one too (this needs the <code>StopFailure</code> hook).</p>
+		<p><b>Signing in again.</b> In the last 5 days before Claude Code's login expires, a yellow line on the home screen and in idle chats says so, with a <b>Sign in</b> button to renew it early. With ntfy set up, your phone gets one alert when a day is left. (Not on macOS, where the login is kept in the Keychain.) When the login does expire, the chat shows a <b>Sign in</b> card instead of a stuck session. It runs <code>/login</code> in the session, shows the login method menu as a card, then gives you the sign-in link to open and a box for the code the page shows you, which it types back into Claude Code. One sign-in covers every session. With phone alerts on, an expired login sends one too (this needs the <code>StopFailure</code> hook).</p>
 		<div class="tip">Text left in Claude's message box blocks a menu. Tether stashes it first (Ctrl+S, and Claude Code gives it back after your next message), or clears it if a draft is already stashed.</div>
 
 		<h2 id="terminal">Terminal</h2>
@@ -175,7 +175,7 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 		<p>The gear at the top right opens the settings page:</p>
 		<ul>
 			<li><b>Setup:</b> checks tmux, Claude Code's sign-in and the hooks, and adds missing hooks. It only shows while something needs a fix.</li>
-			<li><b>Theme:</b> 25 dark themes, per device, and a switch that gives each session a different one so you can tell them apart.</li>
+			<li><b>Theme:</b> 25 dark themes, per device, with the browser tab's icon to match, and the home screen icon if you add the app after picking it (it stays blue with a theme per session), and a switch that gives each session a different one so you can tell them apart.</li>
 			<li><b>Servers:</b> <a href="#ntfy">phone alerts</a>, the <a href="#voice">server voice</a> and <a href="#stt">speech to text</a>. <b>Test</b> tries the values before you save them.</li>
 			<li><b>The rest:</b> car mode voice and speed, browser notifications and the desktop session hints.</li>
 		</ul>
@@ -223,7 +223,7 @@ STT_KEY=sk-...
 STT_MODEL=whisper-1</code></pre>
 
 		<h2 id="ntfy">Phone alerts</h2>
-		<p>Tether can send an <a href="https://ntfy.sh">ntfy</a> push when a session you've been using from your phone starts waiting on you. Settings → Notifications → Ntfy asks for the server, topic and token. For the answer buttons below, or to do it all by hand, put this in <code>~/.config/tether/ntfy.env</code> (mode 600):</p>
+		<p>Tether can send an <a href="https://ntfy.sh">ntfy</a> push when a session you've been using from your phone starts waiting on you, finishes, or stops on an error. It also alerts you when Claude Code's login expires or is about to, and when Tether is back after being out of reach. Settings → Notifications → Ntfy asks for the server, topic and token. For the answer buttons below, or to do it all by hand, put this in <code>~/.config/tether/ntfy.env</code> (mode 600):</p>
 <pre><code>NTFY_URL=https://ntfy.example.com
 NTFY_TOPIC=tether
 NTFY_TOKEN=tk_...
@@ -233,7 +233,7 @@ NTFY_REPLY_TOPIC=tether-reply
 NTFY_REPLY_TOKEN=tk_...</code></pre>
 		<p>With a reply topic, alerts get <b>Approve</b>, <b>Always</b> and <b>Deny</b> buttons, or the first options of a question. Tether reads the reply topic over its own outbound connection, so nothing has to reach Tether from the phone. Replies are signed and only act on the exact prompt that is still waiting. Give <code>NTFY_TOKEN</code> read access to the reply topic, and keep <code>NTFY_REPLY_TOKEN</code> write-only, since it travels inside every alert.</p>
 		<p>No alert is sent for a session you are looking at right now (Tether on screen on a phone, or the focused window on a desktop). Once a prompt is answered, from Tether, the alert buttons or the terminal, its alert is deleted from the topic and the phone; this needs ntfy server 2.16 or later. A newer alert for the same session replaces the older one.</p>
-		<p>The switch next to Reset in Settings → Notifications → Ntfy turns them off without touching the file.</p>
+		<p>The switch next to Reset in Settings → Notifications → Ntfy turns them all off without touching the file, and <b>Send me</b> picks which kinds you get.</p>
 
 		<h2 id="pin">PIN lock</h2>
 		<p>Run <code>tether pin</code> to set a 4-12 digit PIN. Each device enters it once and stays signed in for 30 days of use. Five wrong PINs lock sign-in for 15 minutes. <code>tether pin --clear</code> turns it off and <code>tether pin --signout</code> signs every device out. Only a salted hash is stored; if that file can't be read, sign-in is refused rather than the lock turning off.</p>

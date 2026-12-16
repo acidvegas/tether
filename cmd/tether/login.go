@@ -5,12 +5,16 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -51,6 +55,85 @@ func loginNeeded(path string) bool {
 		return e.Type == "assistant" && e.Error == "authentication_failed"
 	}
 	return false
+}
+
+// loginWarning is how long before Claude Code's login runs out the page starts saying so, and
+// loginAlert how long before one phone alert goes out.
+const (
+	loginWarning = 5 * 24 * time.Hour
+	loginAlert   = 24 * time.Hour
+)
+
+// loginExpiry is when Claude Code's login runs out and needs a new sign-in, or the zero time when
+// its credentials file doesn't say (on macOS they're in the Keychain).
+func loginExpiry() time.Time {
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(claudeSettingsPath()), ".credentials.json"))
+	if err != nil {
+		return time.Time{}
+	}
+	var c struct {
+		OAuth struct {
+			Expires int64 `json:"refreshTokenExpiresAt"`
+		} `json:"claudeAiOauth"`
+	}
+	if json.Unmarshal(data, &c) != nil || c.OAuth.Expires == 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(c.OAuth.Expires)
+}
+
+// loginExpiring is loginExpiry in milliseconds once the login has less than within left, or 0.
+func loginExpiring(within time.Duration) int64 {
+	if at := loginExpiry(); time.Until(at) > 0 && time.Until(at) <= within {
+		return at.UnixMilli()
+	}
+	return 0
+}
+
+// watchLogin sends one phone alert when Claude Code's login is about to run out. The login it was
+// sent for is kept on disk, so a restart doesn't send it again.
+func watchLogin(ctx context.Context) {
+	tick := time.NewTicker(10 * time.Minute)
+	defer tick.Stop()
+	for {
+		alertLogin()
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func alertLogin() {
+	at, cfg := loginExpiring(loginAlert), pushConfig()
+	if at == 0 || !pushWanted(pushLogin) {
+		return
+	}
+	sent := filepath.Join(stateDir(), "login-alerted")
+	id := strconv.FormatInt(at, 10)
+	if data, _ := os.ReadFile(sent); string(data) == id {
+		return
+	}
+	msg := pushMsg(cfg, "", "Claude login expires soon", "It runs out in "+hoursLeft(time.Until(time.UnixMilli(at)))+". Open Tether and tap Sign in to renew it.")
+	if err := publish(cfg, msg); err != nil {
+		log.Printf("login expiry alert: %v", err)
+		return // tried again on the next tick
+	}
+	if err := writeAtomic(sent, []byte(id)); err != nil {
+		log.Printf("login expiry alert: %v", err)
+	}
+}
+
+func hoursLeft(d time.Duration) string {
+	switch h := int(d.Round(time.Hour).Hours()); h {
+	case 0:
+		return "less than an hour"
+	case 1:
+		return "1 hour"
+	default:
+		return strconv.Itoa(h) + " hours"
+	}
 }
 
 // loginScreen is what Claude Code's /login shows at the bottom of the pane: the sign-in link with

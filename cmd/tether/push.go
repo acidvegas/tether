@@ -4,10 +4,14 @@
 package main
 
 import (
+	"cmp"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -40,17 +44,58 @@ func pushOff() bool {
 	return err == nil
 }
 
-// handlePushState says whether ntfy is set up and whether alerts are on.
-func (s *server) handlePushState(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]bool{"ready": pushConfig() != nil, "on": !pushOff()})
+// The kinds of phone alert, each with its own switch in Settings.
+const (
+	pushNeeds  = "needs"  // Claude asks something
+	pushDone   = "done"   // Claude finished its turn
+	pushError  = "error"  // an API error or the safeguards stopped Claude
+	pushLogin  = "login"  // Claude Code's login expired or is about to
+	pushOnline = "online" // tether can be reached again
+)
+
+var pushKinds = []string{pushNeeds, pushDone, pushError, pushLogin, pushOnline}
+
+// pushMutedPath lists the kinds turned off in Settings, separated by spaces.
+func pushMutedPath() string { return filepath.Join(stateDir(), "push-muted") }
+
+func pushMuted() []string {
+	data, _ := os.ReadFile(pushMutedPath())
+	return append([]string{}, strings.Fields(string(data))...)
 }
 
-// handlePush turns phone alerts on or off for every session.
+// pushWanted reports whether alerts of a kind go out: ntfy is set up, and neither is switched off.
+func pushWanted(kind string) bool {
+	return pushConfig() != nil && !pushOff() && !slices.Contains(pushMuted(), kind)
+}
+
+// handlePushState says whether ntfy is set up and whether alerts are on.
+func (s *server) handlePushState(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{"ready": pushConfig() != nil, "on": !pushOff(), "muted": pushMuted()})
+}
+
+// handlePush turns phone alerts on or off for every session: all of them, or one kind.
 func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		On bool `json:"on"`
+		Kind string `json:"kind"`
+		On   bool   `json:"on"`
 	}
 	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Kind != "" {
+		if !slices.Contains(pushKinds, req.Kind) {
+			httpError(w, errors.New("unknown kind of alert"), http.StatusBadRequest)
+			return
+		}
+		muted := slices.DeleteFunc(pushMuted(), func(k string) bool { return k == req.Kind })
+		if !req.On {
+			muted = append(muted, req.Kind)
+		}
+		if err := writeAtomic(pushMutedPath(), []byte(strings.Join(muted, " "))); err != nil {
+			httpError(w, err, http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]any{"on": !pushOff(), "muted": muted})
 		return
 	}
 	if req.On {
@@ -64,8 +109,8 @@ func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
 // startPush sends the alert from a detached child, so the hook returns at once and a slow or
 // unreachable ntfy server never holds up Claude. With buttons, it carries answer buttons for the
 // prompt the session is waiting on.
-func startPush(name, title, body string, buttons bool) {
-	if pushConfig() == nil || pushOff() {
+func startPush(kind, name, title, body string, buttons bool) {
+	if !pushWanted(kind) {
 		return
 	}
 	self, err := os.Executable()
@@ -81,6 +126,22 @@ func startPush(name, title, body string, buttons bool) {
 	if cmd.Start() == nil {
 		cmd.Process.Release()
 	}
+}
+
+// turnPush is the alert for a turn that just ended, from what the Stop or StopFailure hook says: the
+// transcript doesn't have the last line yet. kind is the API error that stopped it, or empty.
+func turnPush(name string, kind json.RawMessage, text string) (push, title, body string) {
+	var k string
+	json.Unmarshal(kind, &k)
+	switch {
+	case k == "authentication_failed":
+		return pushLogin, name + " needs you to sign in", "Claude Code's login expired. Open the session in Tether to sign in again."
+	case k != "" && (strings.Contains(text, "anthropic.com/legal/aup") || strings.Contains(text, "'s safeguards flagged")):
+		return pushError, name + " stopped", blockedText(text)
+	case k != "":
+		return pushError, name + " stopped", errorText(kind, text)
+	}
+	return pushDone, name + " finished", clip(cmp.Or(strings.TrimSpace(text), "Claude finished its turn."), 300)
 }
 
 // pushedDir holds one file per session whose "needs you" alert is still on the phone.
@@ -106,6 +167,20 @@ func startUnpush(name string) {
 	}
 }
 
+// pushMsg is an ntfy alert; tapping it opens the named session, or the home screen with no name.
+func pushMsg(cfg map[string]string, name, title, body string) map[string]any {
+	msg := map[string]any{"title": title, "message": body, "priority": 4, "tags": []string{"robot"}}
+	if cfg["TETHER_URL"] != "" {
+		click := strings.TrimRight(cfg["TETHER_URL"], "/") + "/"
+		if name != "" {
+			click += "#/s/" + name
+		}
+		msg["click"] = click
+		msg["icon"] = strings.TrimRight(cfg["TETHER_URL"], "/") + "/icons/icon-192.png"
+	}
+	return msg
+}
+
 // cmdPush posts one alert to ntfy; tapping it opens the session in the web UI. "--delete name"
 // deletes the session's alert instead (ntfy 2.16 or later; older servers ignore it).
 func cmdPush(args []string) {
@@ -118,15 +193,7 @@ func cmdPush(args []string) {
 	if cfg == nil || len(args) < 3 || len(args) > 4 || (args[0] != "" && !validName(args[0])) { // no name: opens the home screen
 		return
 	}
-	msg := map[string]any{"title": args[1], "message": args[2], "priority": 4, "tags": []string{"robot"}}
-	if cfg["TETHER_URL"] != "" {
-		click := strings.TrimRight(cfg["TETHER_URL"], "/") + "/"
-		if args[0] != "" {
-			click += "#/s/" + args[0]
-		}
-		msg["click"] = click
-		msg["icon"] = strings.TrimRight(cfg["TETHER_URL"], "/") + "/icons/icon-192.png"
-	}
+	msg := pushMsg(cfg, args[0], args[1], args[2])
 	if len(args) == 4 && args[3] == "buttons" && args[0] != "" {
 		if acts := pushActions(cfg, args[0]); len(acts) > 0 {
 			msg["actions"] = acts

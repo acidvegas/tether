@@ -52,6 +52,27 @@ const SERVERS = {
 	},
 };
 
+// The kinds of alert, as the server names them.
+const ALERT_KINDS = [['needs', 'Claude needs you'], ['done', 'Claude finished'], ['error', 'Claude stopped on an error'], ['login', 'Login expired or about to'], ['online', 'Tether is back online']];
+
+// A switch per kind of alert; each applies at once.
+function alertKinds(data) {
+	const box = el('div', 'srv-kinds');
+	box.append(el('span', 'srv-label', 'Send me'));
+	for (const [kind, text] of ALERT_KINDS) {
+		const row = el('label', 'set-toggle srv-kind'), on = el('input');
+		on.type = 'checkbox';
+		on.checked = !data.muted.includes(kind);
+		on.onchange = async () => {
+			try { data.muted = (await api('/api/push', { kind, on: on.checked })).muted; } catch (e) { toast(e.message); }
+			on.checked = !data.muted.includes(kind);
+		};
+		row.append(el('span', null, text), on);
+		box.append(row);
+	}
+	return box;
+}
+
 let settingsPIN = ''; // kept until you leave the page, so it's asked for once
 
 // Asks for the PIN when one is set and it hasn't been given yet; null when you cancel.
@@ -80,7 +101,7 @@ async function settingsPost(path, body, pin) {
 
 const CHEVRON = '<svg class="set-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
 
-const deviceVoice = $('device-voice');
+const deviceVoice = $('device-voice'), voiceSpeed = $('voice-speed');
 const testPlayer = new Audio();
 const testClips = new Map(); // the last voice tests: settings -> { url, levels }
 
@@ -131,6 +152,7 @@ function serverCard(id, data, pin) {
 	picker.prepend(pick);
 	const fields = el('div', 'srv-fields');
 	const inputs = new Map();
+	let kinds = null;
 	const draw = () => {
 		const same = pick.value === spec.preset(saved); // another provider starts empty: its voices and models are its own
 		inputs.clear();
@@ -252,7 +274,7 @@ function serverCard(id, data, pin) {
 	};
 	// This device's own voice doesn't give its sound to the page, so its meter just moves while it talks.
 	const testDevice = () => {
-		$('voice-test').click();
+		testVoice();
 		let began = false;
 		const start = Date.now();
 		const meter = showMeter((back, i) => {
@@ -296,6 +318,7 @@ function serverCard(id, data, pin) {
 		if (!card.isConnected || $('settings').hidden) { testPlayer.pause(); return; } // left meanwhile
 		const meter = showMeter((back) => clip.levels[Math.floor(testPlayer.currentTime * LEVELS_PER_SEC) - back]);
 		testPlayer.src = clip.url;
+		testPlayer.playbackRate = voiceRate() / 0.95; // as car mode plays it
 		testPlayer.onended = testPlayer.onpause = () => meter.remove();
 		try { await testPlayer.play(); } catch { meter.remove(); say('Ready. Tap Test to hear it.', 'ok'); } // the browser wants another tap
 	};
@@ -381,8 +404,9 @@ function serverCard(id, data, pin) {
 		};
 		foot.append(reset);
 		if (id === 'ntfy') { // stops and starts the alerts, keeping the server
+			kinds = alertKinds(data);
 			const label = el('label', 'set-toggle srv-toggle'), on = el('input'), word = el('span');
-			const show = () => { on.checked = !data.paused; word.textContent = data.paused ? 'Disabled' : 'Enabled'; for (const input of inputs.values()) input.disabled = data.paused; name.lastChild.textContent = data.paused ? 'Disabled' : spec.status(saved); };
+			const show = () => { on.checked = !data.paused; word.textContent = data.paused ? 'Disabled' : 'Enabled'; for (const input of [...inputs.values(), ...kinds.querySelectorAll('input')]) input.disabled = data.paused; name.lastChild.textContent = data.paused ? 'Disabled' : spec.status(saved); };
 			label.title = 'Turn phone alerts on or off';
 			on.type = 'checkbox';
 			show();
@@ -400,8 +424,8 @@ function serverCard(id, data, pin) {
 	if (id === 'tts') drawVoice();
 	if (spec.hint) form.append(el('p', 'srv-hint', spec.hint));
 	if (pick.options.length > 1) form.append(picker);
-	if (id === 'tts') form.append(deviceVoice);
-	form.append(fields, note, foot);
+	if (id === 'tts') form.append(deviceVoice); // the speed goes under the fields: it's for every voice
+	form.append(fields, ...(kinds ? [kinds] : []), ...(id === 'tts' ? [voiceSpeed] : []), note, foot);
 	const body = el('div', 'srv-body'); // slides open: its one row grows from nothing to the form's height
 	body.append(form);
 	card.append(sum, body);
@@ -412,7 +436,8 @@ async function renderServers() {
 	let data;
 	try {
 		data = await api('/api/settings');
-		data.ntfy.paused = !(await api('/api/push')).on;
+		const push = await api('/api/push');
+		Object.assign(data.ntfy, { paused: !push.on, muted: push.muted });
 	} catch (e) { toast(e.message); return; }
 	for (const id of Object.keys(SERVERS)) {
 		const old = $(`srv-${id}`), card = serverCard(id, data[id], data.pin);

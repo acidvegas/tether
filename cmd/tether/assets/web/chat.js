@@ -233,6 +233,7 @@ async function pollChat(v, now) {
 		viewHeader(v.name, data.state);
 		contextBar(data.context, data.usage);
 		cacheHint(v, data);
+		loginHints();
 		gitLine(data.git);
 		if (nearBottom) box.scrollTop = box.scrollHeight;
 		else if (data.events.length) $('jump').classList.add('new');
@@ -689,11 +690,27 @@ function renderEvent(v, e) {
 	}
 	case 'text': {
 		endGroup(v); // what came before folds above this reply
-		const d = el('div', 'msg-ai');
+		if (e.error) { // the turn is over: only this notice stays of those since your last message
+			for (let n = log.lastElementChild; n && !n.classList.contains('msg-user-wrap');) {
+				const prev = n.previousElementSibling;
+				if (n.matches('.flagged, .blocked')) n.remove();
+				n = prev;
+			}
+		}
+		const d = el('div', `msg-ai${e.error ? ' blocked' : ''}`); // blocked: the safeguards or an API error stopped the turn
 		const body = el('div', 'msg-body');
 		d.append(body, stamp(e.ts), msgCopyButton(e.text));
 		log.append(d);
 		renderMarkdown(body, e.text);
+		break;
+	}
+	case 'flagged': { // the safeguards flagged it and another model took over
+		if (log.lastElementChild?.classList.contains('blocked')) break; // that one was blocked too; Claude Code logs the switch after
+		endGroup(v);
+		if (log.lastElementChild?.classList.contains('flagged')) log.lastElementChild.remove(); // switched twice in a row: the last model is the one answering
+		const d = el('div', 'msg-ai flagged');
+		d.append(el('div', 'msg-body', e.text), stamp(e.ts));
+		log.append(d);
 		break;
 	}
 	case 'compact': { // Claude Code compacted the conversation; its summary follows
@@ -966,7 +983,8 @@ function chatStatus(v, state, activity, prompt, login) {
 	// still working, only the timer moved: change the text and keep the stop button under the finger
 	const txt = s.querySelector('.status-text');
 	const compacting = COMPACTING_RE.test(activity || '');
-	if (state === 'working' && s.classList.contains('working') && txt) { s.classList.toggle('compacting', compacting); showActivity(txt, activity); return; }
+	const retrying = /^⚠️/.test(activity || '');
+	if (state === 'working' && s.classList.contains('working') && txt) { s.classList.toggle('compacting', compacting); s.classList.toggle('retrying', retrying); showActivity(txt, activity); return; }
 	s.className = 'chat-status';
 	s.replaceChildren();
 	if (login) {
@@ -1033,6 +1051,7 @@ function chatStatus(v, state, activity, prompt, login) {
 	} else if (state === 'working') {
 		s.classList.add('working');
 		s.classList.toggle('compacting', compacting);
+		s.classList.toggle('retrying', retrying);
 		const stop = el('button', 'status-stop');
 		stop.type = 'button';
 		stop.title = 'Stop Claude (Esc)';
@@ -1100,7 +1119,8 @@ function loginCard(v, login) {
 		err.replaceChildren();
 		try {
 			await api('/api/claude-login-code', { name: v.name, code: code.value.trim() });
-			toast('Signed in. Send your last message again.');
+			toast(loginExpires > Date.now() ? 'Signed in.' : 'Signed in. Send your last message again.'); // renewed early, or after it had expired
+			refresh();
 			pollChat(v, true);
 		} catch (x) {
 			toast(x.message, 8000); // a refused code goes back to the login menu, and this card with it

@@ -36,7 +36,7 @@ const (
 
 // ChatEvent is one item of the chat view, built from a session transcript.
 type ChatEvent struct {
-	K         string     `json:"k"` // user, queued, unqueued, text, thinking, tool, result, ask, compact, summary, cache
+	K         string     `json:"k"` // user, queued, unqueued, text, thinking, tool, result, ask, compact, summary, cache, flagged
 	ID        string     `json:"id,omitempty"`
 	Text      string     `json:"text,omitempty"`
 	Name      string     `json:"name,omitempty"`
@@ -145,6 +145,69 @@ func lineStart(f *os.File, at int64) (int64, error) {
 	return 0, nil
 }
 
+// blockedText is the short line the chat shows for a message the model's safeguards blocked, in place
+// of Claude Code's long one ("API Error: Opus 5's safeguards flagged this message (https://...").
+func blockedText(text string) string {
+	text = strings.TrimPrefix(text, "API Error: ")
+	model, _, ok := strings.Cut(text, "'s safeguards")
+	if !ok {
+		model, _, ok = strings.Cut(text, " can't help with this")
+	}
+	if !ok || len(model) > 40 {
+		model = "Claude"
+	}
+	return "⚠️ " + model + "'s safeguards blocked this message. Reword it or switch models."
+}
+
+// errorText is the short line the chat shows for an API error that ended the turn, by the kind Claude
+// Code gave it. A plan limit keeps Claude Code's own words, which say when it resets.
+func errorText(kind json.RawMessage, text string) string {
+	var k string
+	json.Unmarshal(kind, &k)
+	has := func(s string) bool { return strings.Contains(text, s) }
+	api := strings.HasPrefix(text, "API Error: ")
+	switch {
+	case k == "authentication_failed":
+		return "🔑 Claude Code is signed out. Sign in again to keep going."
+	case k == "billing_error":
+		return "💳 Your credit balance is too low. Add funds to keep going."
+	case k == "rate_limit" && api:
+		return "⏳ Too many requests right now. Try again in a minute."
+	case k == "rate_limit":
+		return "⏳ " + text
+	case has("Prompt is too long"):
+		return "📦 This conversation is too long for Claude. Send /compact or /clear."
+	case has("content filtering"):
+		return "⚠️ A content filter blocked Claude's reply. Reword your message and try again."
+	case has("mid-response"):
+		return "🔌 Claude's reply was cut off by a server error. Ask it to continue."
+	case k == "server_error" && has("529"):
+		return "🔥 Claude's servers are overloaded. Try again in a moment."
+	case k == "server_error" && serverErrRe.MatchString(text):
+		return "🔌 Claude's servers had a problem. Try again in a moment."
+	case k == "server_error":
+		return "🔌 Couldn't reach Claude. Check this machine's internet connection, then try again."
+	}
+	return "⚠️ " + strings.TrimPrefix(text, "API Error: ")
+}
+
+var serverErrRe = regexp.MustCompile(`^API Error: 5\d\d\b`)
+
+var modelRe = regexp.MustCompile(`^claude-([a-z])([a-z]*)-(\d+)(?:-(\d{1,2}))?(?:\D|-\d|$)`)
+
+// modelName is a model id as people say it: "claude-opus-5-5" is "Opus 5.5".
+func modelName(id string) string {
+	m := modelRe.FindStringSubmatch(id)
+	if m == nil {
+		return cmp.Or(id, "Claude")
+	}
+	name := strings.ToUpper(m[1]) + m[2] + " " + m[3]
+	if m[4] != "" {
+		name += "." + m[4]
+	}
+	return name
+}
+
 // lineEvents turns one transcript line into chat events; at is the line's byte offset, used to
 // point image events back at the line.
 func lineEvents(line []byte, at int64) []ChatEvent {
@@ -154,11 +217,16 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 		Sidechain bool            `json:"isSidechain"`
 		Meta      bool            `json:"isMeta"`
 		Summary   bool            `json:"isCompactSummary"`
+		APIError  bool            `json:"isApiErrorMessage"`
+		Err       json.RawMessage `json:"error"`         // an API error's kind, like "rate_limit"
+		Refused   string          `json:"originalModel"` // a model_refusal_fallback: the model that stopped, and the one that took over
+		Fallback  string          `json:"fallbackModel"`
 		Timestamp string          `json:"timestamp"`
 		ThinkMS   int64           `json:"thinkingDurationMs"`
 		Result    json.RawMessage `json:"toolUseResult"` // an object, or a string for an error
 		Message   struct {
 			ID      string          `json:"id"`
+			Stop    string          `json:"stop_reason"`
 			Content json.RawMessage `json:"content"`
 			Usage   struct {
 				CacheRead  int64 `json:"cache_read_input_tokens"`
@@ -236,6 +304,10 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 	if l.Type == "system" && l.Subtype == "compact_boundary" {
 		return []ChatEvent{{K: "compact", MS: l.Compact.MS, TS: l.Timestamp}}
 	}
+	// The safeguards flagged a message and another model carries on with it.
+	if l.Type == "system" && l.Subtype == "model_refusal_fallback" {
+		return []ChatEvent{{K: "flagged", Text: "⚠️ " + modelName(l.Refused) + "'s safeguards flagged this. " + modelName(l.Fallback) + " is answering instead.", TS: l.Timestamp}}
+	}
 	if l.Type != "user" && l.Type != "assistant" {
 		return nil
 	}
@@ -288,6 +360,14 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 		case b.Type == "image" && l.Type == "user":
 			events = appendUser(events, ChatEvent{K: "user", Img: fmt.Sprintf("%d:%d", at, bi)})
 		case b.Type == "text" && l.Type == "assistant" && strings.TrimSpace(b.Text) != "":
+			if l.APIError {
+				text := errorText(l.Err, b.Text)
+				if l.Message.Stop == "refusal" {
+					text = blockedText(b.Text)
+				}
+				events = append(events, ChatEvent{K: "text", Text: text, Error: true})
+				continue
+			}
 			events = append(events, ChatEvent{K: "text", Text: b.Text})
 		case b.Type == "thinking" && strings.TrimSpace(b.Thinking) != "":
 			events = append(events, ChatEvent{K: "thinking", Text: b.Thinking, MS: l.ThinkMS})
@@ -960,6 +1040,21 @@ func activityText(line string) string {
 	return m[1] + " (" + m[2] + ")"
 }
 
+// retryRe matches the status line while Claude Code retries a failed request, like
+// "✻ 529 Overloaded · retrying in 5s · attempt 4/10".
+var retryRe = regexp.MustCompile(`^[·✢✳✶✻✽*]\s(.+?)\s+·\s+retrying\s+in\s+\d+\w*\s+·\s+attempt\s+(\d+)/(\d+)`)
+
+// retryText returns "⚠️ 529 Overloaded, trying again (4 of 10)" when lines start with a retry status
+// line, which a narrow pane wraps, or "".
+func retryText(lines []string) string {
+	m := retryRe.FindStringSubmatch(strings.Join(strings.Fields(strings.Join(lines[:min(4, len(lines))], " ")), " "))
+	if m == nil {
+		return ""
+	}
+	why, _, _ := strings.Cut(m[1], " — ")
+	return "⚠️ " + why + ", trying again (" + m[2] + " of " + m[3] + ")"
+}
+
 // paneActivity returns what Claude's status line says it is doing right now, read from the pane.
 func paneActivity(name string) string {
 	out, err := tmux("capture-pane", "-p", "-t", "="+name+":")
@@ -968,7 +1063,7 @@ func paneActivity(name string) string {
 	}
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	for i := len(lines) - 1; i >= 0 && i >= len(lines)-20; i-- {
-		if a := activityText(lines[i]); a != "" {
+		if a := cmp.Or(activityText(lines[i]), retryText(lines[i:])); a != "" {
 			return a
 		}
 	}
@@ -1080,6 +1175,10 @@ func panePrompt(name string) (Prompt, bool) {
 	}
 	return parseTrust(lines)
 }
+
+// pluginPrompt is the title of Claude Code's offer to install a language plugin. It comes up once a
+// turn is over and goes away by itself after 30 seconds.
+const pluginPrompt = "LSP plugin recommendation"
 
 // promptBody is the text between a prompt's title and its question, with blank lines at the ends
 // and the indent the lines share removed, so a command keeps its own indentation.

@@ -11,6 +11,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1623,5 +1624,223 @@ func TestCacheMiss(t *testing.T) {
 	os.WriteFile(path, []byte(miss+hit), 0o600)
 	if _, c := sessionUsage(path); c == nil || c.At != "2026-01-02T03:05:05Z" || c.TTL != 3600 {
 		t.Fatalf("cache = %+v", c)
+	}
+}
+
+func TestBlockedMessage(t *testing.T) {
+	line := func(apiError, stop, text string) string {
+		return `{"type":"assistant","isApiErrorMessage":` + apiError + `,"message":{"role":"assistant","stop_reason":"` + stop + `","content":[{"type":"text","text":"` + text + `"}]}}`
+	}
+	long := "API Error: Opus 5's safeguards flagged this message (https://www.anthropic.com/legal/aup). Our intentionally broad safeguards allow us to deliver more capabilities faster."
+	for _, c := range []struct{ name, line, want string }{
+		{"blocked", line("true", "refusal", long), "⚠️ Opus 5's safeguards blocked this message. Reword it or switch models."},
+		{"new wording", line("true", "refusal", "API Error: Something else."), "⚠️ Claude's safeguards blocked this message. Reword it or switch models."},
+		{"another API error", line("true", "stop_sequence", "API Error: Something odd"), "⚠️ Something odd"},
+		{"a reply quoting it", line("false", "end_turn", long), long},
+		{"a reply cut off by it", line("false", "refusal", "Half a reply"), "Half a reply"},
+	} {
+		if ev := lineEvents([]byte(c.line), 0); len(ev) != 1 || ev[0].K != "text" || ev[0].Text != c.want {
+			t.Errorf("%s: got %+v", c.name, ev)
+		} else if ev[0].Error != (c.want != long && strings.HasPrefix(c.want, "⚠️")) {
+			t.Errorf("%s: Error = %v", c.name, ev[0].Error)
+		}
+	}
+	switched := `{"type":"system","subtype":"model_refusal_fallback","content":"long","originalModel":"claude-opus-5-5","fallbackModel":"claude-opus-5"}`
+	if ev := lineEvents([]byte(switched), 0); len(ev) != 1 || ev[0].K != "flagged" || ev[0].Text != "⚠️ Opus 5.5's safeguards flagged this. Opus 5 is answering instead." {
+		t.Errorf("switched model: got %+v", ev)
+	}
+	for id, want := range map[string]string{"claude-opus-4-8": "Opus 4.8", "claude-haiku-4-5-20251001": "Haiku 4.5", "claude-opus-4-20250514": "Opus 4", "claude-opus-5-5[1m]": "Opus 5.5", "": "Claude", "other": "other"} {
+		if got := modelName(id); got != want {
+			t.Errorf("modelName(%q) = %q, want %q", id, got, want)
+		}
+	}
+}
+
+func TestErrorText(t *testing.T) {
+	for _, c := range []struct{ kind, text, want string }{
+		{"server_error", "API Error: 529 Overloaded. This is a server-side issue, usually temporary.", "🔥 Claude's servers are overloaded. Try again in a moment."},
+		{"server_error", "API Error: 500 Internal server error. This is a server-side issue.", "🔌 Claude's servers had a problem. Try again in a moment."},
+		{"server_error", "API Error: Server error mid-response. The response above may be incomplete.", "🔌 Claude's reply was cut off by a server error. Ask it to continue."},
+		{"server_error", "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)", "🔌 Couldn't reach Claude. Check this machine's internet connection, then try again."},
+		{"rate_limit", "API Error: Request rejected (429) · Rate limited", "⏳ Too many requests right now. Try again in a minute."},
+		{"rate_limit", "You've hit your session limit · resets 5pm", "⏳ You've hit your session limit · resets 5pm"},
+		{"billing_error", "Credit balance is too low", "💳 Your credit balance is too low. Add funds to keep going."},
+		{"authentication_failed", "Login expired · Please run /login", "🔑 Claude Code is signed out. Sign in again to keep going."},
+		{"invalid_request", "Prompt is too long · the request is ~250000 tokens", "📦 This conversation is too long for Claude. Send /compact or /clear."},
+		{"unknown", "API Error: Output blocked by content filtering policy", "⚠️ A content filter blocked Claude's reply. Reword your message and try again."},
+	} {
+		if got := errorText([]byte(`"`+c.kind+`"`), c.text); got != c.want {
+			t.Errorf("errorText(%s, %q) = %q, want %q", c.kind, c.text, got, c.want)
+		}
+	}
+}
+
+func TestRetryText(t *testing.T) {
+	for in, want := range map[string]string{
+		"✻ 529 Overloaded · retrying in 5s · attempt 4/10\n  ⎿  If it persists, check status":                             "⚠️ 529 Overloaded, trying again (4 of 10)",
+		"✻ Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED) · retrying in 3s ·\n  attempt 4/10": "⚠️ Connection refused, trying again (4 of 10)",
+		"✻ 500 Internal server error ·\n  retrying in 12s ·\n  attempt 7/10":                                              "⚠️ 500 Internal server error, trying again (7 of 10)",
+		"● It said 529 Overloaded · retrying in 5s · attempt 4/10":                                                        "",
+		"✻ Thinking… (7s)": "",
+		"":                 "",
+	} {
+		if got := retryText(strings.Split(in, "\n")); got != want {
+			t.Errorf("retryText(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestPluginPrompt(t *testing.T) {
+	screen := strings.Repeat("─", 60) + `
+  LSP plugin recommendation
+
+  LSP provides code intelligence like go-to-definition and error checking
+
+  Plugin: gopls-lsp
+  Triggered by: .go files
+
+  Install this LSP plugin?
+  ❯ 1. Not now
+    2. Yes, install
+    3. Never for this plugin
+    4. Disable all LSP recommendations
+
+  enter to confirm · esc to cancel`
+	p, ok := parsePrompt(strings.Split(screen, "\n"))
+	if !ok || !p.cancel || p.Title != pluginPrompt || p.Question != "Install this LSP plugin?" || len(p.Options) != 4 || !strings.Contains(p.Body, "Plugin: gopls-lsp") {
+		t.Errorf("got %+v, %v", p, ok)
+	}
+}
+
+func TestLoginExpiry(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	if loginExpiring(loginWarning) != 0 {
+		t.Error("a warning without credentials")
+	}
+	for _, c := range []struct {
+		left time.Duration
+		want bool
+	}{{30 * 24 * time.Hour, false}, {4 * 24 * time.Hour, true}, {time.Hour, true}, {-time.Hour, false}} {
+		at := time.Now().Add(c.left).UnixMilli()
+		os.WriteFile(filepath.Join(dir, ".credentials.json"), fmt.Appendf(nil, `{"claudeAiOauth":{"expiresAt":1,"refreshTokenExpiresAt":%d}}`, at), 0o600)
+		if got := loginExpiring(loginWarning); (got == at) != c.want {
+			t.Errorf("%v left: got %d, want a warning: %v", c.left, got, c.want)
+		}
+	}
+	for d, want := range map[time.Duration]string{20 * time.Minute: "less than an hour", time.Hour: "1 hour", 23*time.Hour + 50*time.Minute: "24 hours"} {
+		if got := hoursLeft(d); got != want {
+			t.Errorf("hoursLeft(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+func TestPushKinds(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cfgDir := filepath.Join(t.TempDir(), "tether")
+	os.MkdirAll(cfgDir, 0o700)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Dir(cfgDir))
+	if pushWanted(pushDone) {
+		t.Error("wanted without ntfy set up")
+	}
+	os.WriteFile(filepath.Join(cfgDir, "ntfy.env"), []byte("NTFY_URL=https://x\nNTFY_TOPIC=T\n"), 0o600)
+	set := func(body string) int {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/api/push", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		(&server{}).handlePush(w, r)
+		return w.Code
+	}
+	for _, k := range pushKinds {
+		if !pushWanted(k) {
+			t.Errorf("%s is off by default", k)
+		}
+	}
+	set(`{"kind":"done","on":false}`)
+	set(`{"kind":"online","on":false}`)
+	set(`{"kind":"online","on":true}`)
+	if pushWanted(pushDone) || !pushWanted(pushOnline) || !pushWanted(pushNeeds) || pushOff() {
+		t.Errorf("muted = %v, want only done", pushMuted())
+	}
+	if set(`{"kind":"nope","on":false}`) != 400 {
+		t.Error("an unknown kind was taken")
+	}
+	set(`{"on":false}`)
+	if pushWanted(pushNeeds) {
+		t.Error("wanted while all alerts are off")
+	}
+	set(`{"on":true}`)
+	if !pushWanted(pushNeeds) || pushWanted(pushDone) {
+		t.Error("turning alerts back on lost the kinds")
+	}
+}
+
+func TestTurnPush(t *testing.T) {
+	for _, c := range []struct{ err, text, kind, title, body string }{
+		{"", "All done.", pushDone, "x finished", "All done."},
+		{"", "It said Opus 5's safeguards flagged this message.", pushDone, "x finished", "It said Opus 5's safeguards flagged this message."},
+		{"", "", pushDone, "x finished", "Claude finished its turn."},
+		{"authentication_failed", "Login expired · Please run /login", pushLogin, "x needs you to sign in", "Claude Code's login expired. Open the session in Tether to sign in again."},
+		{"invalid_request", "API Error: Opus 5's safeguards flagged this message (https://www.anthropic.com/legal/aup).", pushError, "x stopped", "⚠️ Opus 5's safeguards blocked this message. Reword it or switch models."},
+		{"invalid_request", "API Error: Haiku 4.5 can't help with this. Start a new session to continue.\n\nLearn more: https://www.anthropic.com/legal/aup", pushError, "x stopped", "⚠️ Haiku 4.5's safeguards blocked this message. Reword it or switch models."},
+		{"billing_error", "Credit balance is too low", pushError, "x stopped", "💳 Your credit balance is too low. Add funds to keep going."},
+	} {
+		var kind json.RawMessage
+		if c.err != "" {
+			kind = json.RawMessage(`"` + c.err + `"`)
+		}
+		if k, title, body := turnPush("x", kind, c.text); k != c.kind || title != c.title || body != c.body {
+			t.Errorf("%s %q: got %q, %q, %q", c.err, c.text, k, title, body)
+		}
+	}
+}
+
+func TestProjectsDir(t *testing.T) {
+	t.Setenv("TETHER_PROJECTS_DIR", "")
+	t.Setenv("HOME", "/home/x")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	if got := projectsDir(); got != "/home/x/.claude/projects" {
+		t.Errorf("default: %s", got)
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", "/moved")
+	if got := projectsDir(); got != "/moved/projects" {
+		t.Errorf("moved: %s", got)
+	}
+}
+
+func TestAppIcon(t *testing.T) {
+	static, _ := fs.Sub(webFS, "assets/web")
+	get := func(url string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		handleAppIcon(http.FileServerFS(static))(w, httptest.NewRequest("GET", url, nil))
+		return w
+	}
+	for _, name := range []string{"apple-touch-icon", "icon-192", "icon-512", "maskable-512"} {
+		img, err := png.Decode(get("/icons/" + name + ".png?c=7a4be8").Body)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		mid := img.Bounds().Dx() / 2
+		if r, g, b, a := img.At(mid, 3).RGBA(); r>>8 != 0x7a || g>>8 != 0x4b || b>>8 != 0xe8 || a>>8 != 255 {
+			t.Errorf("%s: background %x %x %x %x", name, r>>8, g>>8, b>>8, a>>8)
+		}
+		if r, g, b, _ := img.At(mid, img.Bounds().Dy()*2/5).RGBA(); r>>8 != 255 || g>>8 != 255 || b>>8 != 255 {
+			t.Errorf("%s: the bubble isn't white", name)
+		}
+	}
+	if s := get("/icons/favicon.svg?c=7a4be8").Body.String(); strings.Contains(s, iconBlue) || !strings.Contains(s, "#7a4be8") {
+		t.Errorf("favicon: %s", s)
+	}
+	var m struct{ Icons []struct{ Src string } }
+	if json.Unmarshal(get("/manifest.webmanifest?c=7a4be8").Body.Bytes(), &m) != nil || len(m.Icons) != 4 || m.Icons[1].Src != "/icons/icon-192.png?c=7a4be8" {
+		t.Errorf("manifest: %+v", m)
+	}
+	for _, url := range []string{"/icons/favicon.svg", "/icons/favicon.svg?c=red", "/icons/favicon.svg?c=%22%3E%3Cscript"} {
+		if s := get(url).Body.String(); !strings.Contains(s, "#"+iconBlue) {
+			t.Errorf("%s isn't the plain icon", url)
+		}
+	}
+	if w := get("/icons/nope.png?c=7a4be8"); w.Code != 404 {
+		t.Errorf("missing icon: %d", w.Code)
 	}
 }

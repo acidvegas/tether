@@ -276,7 +276,7 @@ function stopSpeaking() {
 
 // Settings: the voices the browser offers, and the speed. Some browsers fill the
 // list in late, so it is asked for again a few times.
-const voicePick = $('voice-pick'), voiceRow = $('voice-row'), voiceNote = $('voice-note'); // settings.js moves them into the Voice card
+const voicePick = $('voice-pick'), voiceRow = $('voice-row'), voiceNote = $('voice-note'), rateSlider = $('voice-rate'), rateValue = $('voice-rate-val'); // settings.js moves them into the Voice card
 function renderVoices(tries = 0) {
 	const voices = 'speechSynthesis' in window ? speechSynthesis.getVoices().filter((x) => /^en/i.test(x.lang)).sort((a, b) => a.name.localeCompare(b.name)) : [];
 	if (!voices.length && tries < 8 && 'speechSynthesis' in window) setTimeout(() => renderVoices(tries + 1), 250);
@@ -290,12 +290,12 @@ function renderVoices(tries = 0) {
 	$('narrate-on').checked = narrateOn();
 	$('wheel-on').checked = localStorage.getItem('tether.car.wheel') === '1';
 	$('wheel-row').hidden = !('mediaSession' in navigator);
-	$('voice-rate').value = voiceRate();
-	$('voice-rate-val').textContent = `${voiceRate().toFixed(2)}×`;
+	rateSlider.value = voiceRate();
+	rateValue.textContent = `${voiceRate().toFixed(2)}×`;
 }
 if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => { if (!$('settings').hidden) renderVoices(); };
 voicePick.onchange = (e) => { e.target.value ? localStorage.setItem('tether.voice', e.target.value) : localStorage.removeItem('tether.voice'); renderVoices(8); };
-$('voice-rate').oninput = (e) => { localStorage.setItem('tether.voice.rate', e.target.value); renderVoices(8); };
+rateSlider.oninput = (e) => { localStorage.setItem('tether.voice.rate', e.target.value); renderVoices(8); };
 if (wheelOn()) wheelButtons(); // with the setting off the phone's own play and pause stay in charge
 carAudio.addEventListener('playing', () => { if (wheelOn()) { wheelButtons(); clog('handlers set again'); } });
 $('wheel-on').onchange = (e) => {
@@ -307,14 +307,15 @@ $('wheel-on').onchange = (e) => {
 	wheelHold(); // this change event is a tap, so the silent loop may start now
 };
 $('narrate-on').onchange = (e) => (e.target.checked ? localStorage.setItem('tether.car.narrate', '1') : localStorage.removeItem('tether.car.narrate'));
-$('voice-test').onclick = () => { stopSpeaking(); unlockSpeech(); speak('Claude finished. I fixed the bug and the tests pass. The diff is on the screen if you want a look.'); };
+const testVoice = () => { stopSpeaking(); unlockSpeech(); speak('Claude finished. I fixed the bug and the tests pass. The diff is on the screen if you want a look.'); };
 
-const CAR_SVG = (slash) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11l1.6-4.1A2 2 0 0 1 8.5 5.5h7a2 2 0 0 1 1.9 1.4L19 11M6 17v2M18 17v2"/><rect x="3" y="11" width="18" height="6" rx="2"/><circle cx="7" cy="14" r="1"/><circle cx="17" cy="14" r="1"/>${slash ? '<path d="M3 3l18 18"/>' : ''}</svg>`;
+const CAR_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.2"/><path d="M3.3 10.5Q7 9.5 9.9 11.2M20.7 10.5Q17 9.5 14.1 11.2M12 14.2V21"/></svg>';
 
 function carMenu() {
 	const on = view && carOn(view.name);
 	const label = on ? 'Turn off car mode' : 'Car mode';
-	$('car-item').innerHTML = CAR_SVG(!on) + `<span class="label">${label}</span>`; // slashed while off
+	$('car-item').innerHTML = CAR_SVG + `<span class="label">${label}</span>`;
+	$('car-item').classList.toggle('on', !!on);
 	$('car-item').title = label;
 }
 
@@ -727,7 +728,6 @@ $('car-item').onclick = () => {
 	if (carOn(view.name)) {
 		localStorage.removeItem(key);
 		stopSpeaking();
-		toast('Car mode off');
 	} else {
 		localStorage.setItem(key, '1');
 		unlockSpeech();

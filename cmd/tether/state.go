@@ -193,8 +193,10 @@ func cmdHook() {
 		ToolUseID        string          `json:"tool_use_id"`
 		NotificationType string          `json:"notification_type"`
 		Message          string          `json:"message"`
-		Source           string          `json:"source"`  // SessionStart: startup, resume, clear, compact
-		Trigger          string          `json:"trigger"` // PreCompact: manual, auto
+		Source           string          `json:"source"`                 // SessionStart: startup, resume, clear, compact
+		Trigger          string          `json:"trigger"`                // PreCompact: manual, auto
+		Error            json.RawMessage `json:"error"`                  // StopFailure: the kind of API error
+		LastText         string          `json:"last_assistant_message"` // Stop, StopFailure
 	}
 	data, _ := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
 	if json.Unmarshal(data, &in) != nil {
@@ -231,10 +233,11 @@ func cmdHook() {
 		}
 	}
 	if st == "waiting" && prev != "waiting" && usedFromWeb(name) && onMobile() && !watched(name) {
-		startPush(name, name+" needs you", waitingText(in.Tool, in.ToolInput, in.Message), true)
+		startPush(pushNeeds, name, name+" needs you", waitingText(in.Tool, in.ToolInput, in.Message), true)
 	}
-	if in.Event == "StopFailure" && loginNeeded(in.Transcript) && usedFromWeb(name) && onMobile() && !watched(name) {
-		startPush(name, name+" needs you to sign in", "Claude Code's login expired. Open the session in Tether to sign in again.", false)
+	if (in.Event == "Stop" || in.Event == "StopFailure") && usedFromWeb(name) && onMobile() && !watched(name) {
+		kind, title, body := turnPush(name, in.Error, in.LastText)
+		startPush(kind, name, title, body, false)
 	}
 	if prev == "waiting" && st != "waiting" { // answered, here or anywhere: its alert is old news
 		startUnpush(name)

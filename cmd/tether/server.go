@@ -93,6 +93,7 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	movePIN()
 	s := &server{claude: argv, newRoot: filepath.Clean(newRoot), hostname: strings.ToLower(hostname), root: root, unix: strings.HasPrefix(listen, "unix:")}
 	go s.watchReplies(root)
+	go watchLogin(root)
 
 	static, _ := fs.Sub(webFS, "assets/web")
 	mux := http.NewServeMux()
@@ -108,6 +109,8 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 		}
 		files.ServeHTTP(w, r)
 	})
+	mux.HandleFunc("GET /icons/", handleAppIcon(files))
+	mux.HandleFunc("GET /manifest.webmanifest", handleAppIcon(files))
 	mux.HandleFunc("GET /offline.html", func(w http.ResponseWriter, r *http.Request) {
 		errorPage(w, http.StatusOK, "Can't reach tether", "This device can't reach the server. tether may be restarting, or this device is off the network.")
 	})
@@ -353,7 +356,7 @@ func (s *server) handleSessions(w http.ResponseWriter, r *http.Request) {
 			recent = append(recent, t)
 		}
 	}
-	writeJSON(w, map[string]any{"live": live, "recent": recent, "limits": planLimits(), "version": version, "updates": availableUpdates()})
+	writeJSON(w, map[string]any{"live": live, "recent": recent, "limits": planLimits(), "version": version, "updates": availableUpdates(), "loginExpires": loginExpiring(loginWarning)})
 }
 
 // handleDirs lists what the new session sheet offers, as paths relative to the root: folders with
@@ -641,6 +644,10 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch l.State {
+	case "idle", "background": // a menu that comes up between turns, like the offer to install a language plugin
+		if p, ok := panePrompt(l.Name); ok && p.cancel {
+			resp["state"], resp["prompt"] = "waiting", p
+		}
 	case "working":
 		// a permission menu shows before Claude Code's "waiting" notification, which lags ~6s: show it now.
 		// Not a question in the transcript: it already has its own card, and a second one read off the
@@ -745,6 +752,10 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]bool{"ok": true})
 		return
 	}
+	if p, ok := panePrompt(req.Name); ok && p.Title == pluginPrompt { // it would swallow the message
+		sendKeys(req.Name, []string{"Escape"})
+		waitCleared(2*time.Second, func() bool { p, ok := panePrompt(req.Name); return !ok || p.Title != pluginPrompt })
+	}
 	if err := sendText(req.Name, req.Text, req.Now); err != nil {
 		httpError(w, err, http.StatusInternalServerError)
 		return
@@ -805,7 +816,7 @@ func (s *server) handleOnline(w http.ResponseWriter, r *http.Request) {
 		} else if req.Queued > 1 {
 			body += fmt.Sprintf(" Sending %d queued messages.", req.Queued)
 		}
-		startPush(req.Name, "tether is back online", body, false)
+		startPush(pushOnline, req.Name, "tether is back online", body, false)
 	}
 	writeJSON(w, map[string]bool{"ok": true})
 }
@@ -1052,18 +1063,21 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 				sig += fmt.Sprint(info.Size(), info.ModTime().UnixNano())
 			}
 		}
-		if st.State == "working" || st.State == "waiting" { // what the screen says, not its spinner or seconds, which the page counts itself
-			out, _ := tmux("capture-pane", "-p", "-t", "="+name+":")
-			lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-			for i := len(lines) - 1; i >= 0 && i >= len(lines)-20; i-- {
-				if m := activityRe.FindStringSubmatch(strings.TrimSpace(lines[i])); m != nil {
-					sig += m[1]
-					break
-				}
+		// what the screen says, not its spinner or seconds, which the page counts itself
+		out, _ := tmux("capture-pane", "-p", "-t", "="+name+":")
+		lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+		for i := len(lines) - 1; i >= 0 && i >= len(lines)-20 && st.State != "idle"; i-- {
+			if m := activityRe.FindStringSubmatch(strings.TrimSpace(lines[i])); m != nil {
+				sig += m[1]
+				break
 			}
-			if p, ok := parsePrompt(lines); ok {
-				sig += fmt.Sprint(p.Question, p.cancel)
+			if a := retryText(lines[i:]); a != "" {
+				sig += a
+				break
 			}
+		}
+		if p, ok := parsePrompt(lines); ok {
+			sig += fmt.Sprint(p.Question, p.cancel)
 		}
 		return sig
 	}

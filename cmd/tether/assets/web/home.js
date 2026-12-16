@@ -116,6 +116,12 @@ function renderRecent() {
 	$('recent-empty').hidden = !open || recent.length > 0;
 }
 
+// Time left in one rounded unit: 42m, 3h, 2d.
+const roughly = (ms) => {
+	const m = Math.max(1, Math.round(ms / 6e4)), h = Math.round(m / 60);
+	return m < 60 ? `${m}m` : h < 24 ? `${h}h` : `${Math.round(m / 1440)}d`;
+};
+
 // Plan usage, top right of the home screen: the 5-hour session window and the weekly one.
 function renderLimits(limits) {
 	const box = $('limits');
@@ -132,9 +138,74 @@ function renderLimits(limits) {
 		const fill = el('i');
 		fill.style.width = `${Math.min(100, pct)}%`;
 		bar.append(fill);
-		row.append(el('span', 'limit-name', name), bar, el('span', 'limit-pct', `${pct}%`), el('span', 'limit-reset', left > 0 ? ago(Date.now() - left) : ''));
+		row.append(el('span', 'limit-name', name), bar, el('span', 'limit-pct', `${pct}%`), el('span', 'limit-reset', left > 0 ? roughly(left) : ''));
 		row.title = left > 0 ? `${name}: ${pct}% used, resets in ${ago(Date.now() - left)}` : `${name}: reset`;
 		box.append(row);
+	}
+}
+
+// A warning beside the context bar of a session once 75% of the 5-hour or weekly limit is used. Phones
+// have no context bar or hover: there it sits in the header, and a tap says it.
+function limitWarn(limits) {
+	let top = 0;
+	const lines = [];
+	for (const [key, name] of [['session', 'Session'], ['week', 'Weekly']]) {
+		const l = limits?.[key];
+		const left = l ? l.reset * 1000 - Date.now() : 0;
+		const pct = left > 0 ? Math.round(l.pct) : 0; // the window has reset since Claude last reported it
+		if (pct < 75) continue;
+		top = Math.max(top, pct);
+		lines.push(`${name} limit: ${pct}% used, resets in ${ago(Date.now() - left)}`);
+	}
+	for (const e of [$('limit-warn'), $('limit-warn-m')]) {
+		e.hidden = !lines.length;
+		e.classList.toggle('hot', top >= 90);
+		e.dataset.tip = lines.join('\n');
+		e.setAttribute('aria-label', lines.join('. '));
+	}
+}
+$('limit-warn-m').onclick = () => toast($('limit-warn-m').dataset.tip);
+
+// A line on the home screen and above the message box once Claude Code's login has 5 days or less
+// left. Signing in runs /login in a session that isn't busy: the open one, or from the home screen
+// the one used last. Dismissing it lasts until a day less is left.
+let loginExpires = 0;
+function loginHints() {
+	let chat = $('chat-login');
+	if (!chat) {
+		chat = el('div', 'cache-hint login-hint');
+		chat.id = 'chat-login';
+		$('compose').before(chat);
+	}
+	const left = loginExpires - Date.now(), days = Math.floor(left / 864e5);
+	const at = `${loginExpires}:${days}`;
+	const show = left > 0 && localStorage.getItem('tether.login.hint') !== at;
+	const idle = live.filter((s) => s.state === 'idle').sort((a, b) => lastTouch(b) - lastTouch(a))[0];
+	for (const [h, name] of [[$('home-login'), idle?.name], [chat, view?.chat?.state === 'idle' ? view.name : '']]) {
+		h.hidden = !show || (h === chat && !name);
+		const key = `${at}:${name || ''}`;
+		if (h.hidden || h.dataset.key === key) continue;
+		h.dataset.key = key;
+		h.replaceChildren(el('span', 'cache-hint-text', `🔑 Your Claude login expires in ${days > 1 ? `${days} days` : days ? '1 day' : left > 36e5 ? `${Math.floor(left / 36e5)}h` : 'less than an hour'}.`));
+		if (name) {
+			const b = el('button', 'cache-hint-btn', 'Sign in');
+			b.type = 'button';
+			b.onclick = async () => {
+				b.disabled = true;
+				try {
+					await api('/api/claude-login', { name });
+					if (view?.name === name) pollChat(view, true);
+					else go(name);
+				} catch (x) { toast(x.message, 8000); }
+				b.disabled = false;
+			};
+			h.append(b);
+		}
+		const x = el('button', 'cache-hint-x', '✕');
+		x.type = 'button';
+		x.setAttribute('aria-label', 'Dismiss');
+		x.onclick = () => { localStorage.setItem('tether.login.hint', at); loginHints(); };
+		h.append(x);
 	}
 }
 
@@ -196,6 +267,9 @@ async function refresh() {
 		recent = data.recent || [];
 		renderStats();
 		renderLimits(data.limits);
+		limitWarn(data.limits);
+		loginExpires = data.loginExpires || 0;
+		loginHints();
 		renderVersion(data.version, data.updates);
 		if (view) updateViewState();
 		else { renderLive(); renderRecent(); }
@@ -354,7 +428,7 @@ $('new-btn').onclick = () => {
 
 // Rename runs Claude's own /rename, which saves the name in the transcript. While Claude is working the
 // server queues it and sends it when the turn ends; the new name shows right away.
-$('rename-btn').onclick = () => {
+$('view-name').onclick = () => {
 	if (!view) return;
 	$('rename-input').value = $('view-name').textContent;
 	$('rename-dialog').showModal();
@@ -393,7 +467,7 @@ function renderThemes() {
 	if (on) grid.scrollLeft += on.getBoundingClientRect().left - grid.getBoundingClientRect().left - (grid.clientWidth - on.offsetWidth) / 2;
 }
 $('session-themes-on').checked = sessionThemesOn();
-$('session-themes-on').onchange = (e) => localStorage.setItem('tether.themePerSession', e.target.checked ? '1' : '0');
+$('session-themes-on').onchange = (e) => { localStorage.setItem('tether.themePerSession', e.target.checked ? '1' : '0'); applyTheme(themeId()); }; // the app icon goes by it
 
 $('rename-cancel').onclick = () => $('rename-dialog').close();
 $('rename-form').onsubmit = async (e) => {
