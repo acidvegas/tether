@@ -246,14 +246,16 @@ function closeView() {
 
 // The screen stays on while a session is open, until 5 minutes pass without a touch or key; then
 // the phone's own auto-lock applies again. The browser drops the lock whenever the page is hidden,
-// so it is taken again when the page comes back (see main.js).
+// so it is taken again when the page comes back (see main.js). Hands-free car mode keeps it with no
+// 5-minute release, since the phone sits in a mount and is never touched (set by carPanel in car.js).
 const awakeFor = 5 * 60 * 1000;
 let wakeLock = null; // promise of the lock, or null
 let sleepTimer = 0;
+let carAwake = false;
 function keepAwake() {
 	if (!view || document.hidden || !navigator.wakeLock) return;
 	clearTimeout(sleepTimer);
-	sleepTimer = setTimeout(letSleep, awakeFor);
+	if (!carAwake) sleepTimer = setTimeout(letSleep, awakeFor);
 	if (wakeLock) return;
 	const p = wakeLock = navigator.wakeLock.request('screen').then((l) => {
 		l.onrelease = () => { if (wakeLock === p) wakeLock = null; };

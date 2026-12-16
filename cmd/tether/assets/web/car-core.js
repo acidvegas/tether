@@ -80,4 +80,30 @@ function cueWav(kind) {
 	return buf;
 }
 
-if (typeof module === 'object') module.exports = { handsfreeOK, DETECT, rmsDb, createLevelDetector, isJunk, cueWav };
+// What a hands-free listen does as it ends, by why it ended. Only a press, a pause after speech or the
+// time limit turn the recording into words; a cancel or nothing heard says so with a cue, and car mode
+// going off stays quiet.
+const LISTEN_END = {
+	press: { transcribe: true, cue: null },
+	silence: { transcribe: true, cue: null },
+	max: { transcribe: true, cue: null },
+	nothing: { transcribe: false, cue: 'nothing' },
+	cancel: { transcribe: false, cue: 'nothing' },
+	carOff: { transcribe: false, cue: null },
+};
+function listenEnd(reason) {
+	if (!Object.hasOwn(LISTEN_END, reason)) throw new Error('unknown listen end: ' + reason);
+	return LISTEN_END[reason];
+}
+
+// The end reason a detector event means, or null while the listen goes on.
+const detectorEnd = (ev) => ({ end: 'silence', max: 'max', nothing: 'nothing' })[ev] || null;
+
+// Whether the words a listen produced are sent or dropped as junk. A short answer to an open prompt or
+// question ("yes", "two") is meant, so it skips the junk filter; empty never sends.
+const shouldSend = (text, hasPick) => {
+	const t = String(text ?? '').trim();
+	return t && (hasPick || !isJunk(t)) ? 'send' : 'junk';
+};
+
+if (typeof module === 'object') module.exports = { handsfreeOK, DETECT, rmsDb, createLevelDetector, isJunk, cueWav, listenEnd, detectorEnd, shouldSend };

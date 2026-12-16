@@ -56,3 +56,27 @@ test('cueWav makes short quiet faded mono 16k wavs', () => {
     assert.ok(Math.abs(v.getInt16(44 + (n - 1) * 2, true)) / 32768 < 0.01);
   }
 });
+
+const { listenEnd, detectorEnd, shouldSend } = require('../../cmd/tether/assets/web/car-core.js');
+test('listen end reasons: only a press, a pause after speech or the time limit transcribe', () => {
+  for (const r of ['press', 'silence', 'max']) assert.deepEqual(listenEnd(r), { transcribe: true, cue: null }, r);
+  assert.deepEqual(listenEnd('nothing'), { transcribe: false, cue: 'nothing' });
+  assert.deepEqual(listenEnd('cancel'), { transcribe: false, cue: 'nothing' });
+  assert.deepEqual(listenEnd('carOff'), { transcribe: false, cue: null });
+  assert.throws(() => listenEnd('bogus'));
+});
+test('detector events map to end reasons', () => {
+  assert.equal(detectorEnd('end'), 'silence');
+  assert.equal(detectorEnd('max'), 'max');
+  assert.equal(detectorEnd('nothing'), 'nothing');
+  assert.equal(detectorEnd('start'), null);
+  assert.equal(detectorEnd(null), null);
+});
+test('shouldSend: an answer to an open prompt skips the junk filter, everything else goes through it', () => {
+  assert.equal(shouldSend('yes', true), 'send');
+  assert.equal(shouldSend('yes', false), 'junk');
+  assert.equal(shouldSend('Thank you.', false), 'junk');
+  assert.equal(shouldSend('run the tests', false), 'send');
+  assert.equal(shouldSend('', true), 'junk');
+  assert.equal(shouldSend(undefined, false), 'junk');
+});
