@@ -1188,3 +1188,9 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .btn.busy .btn-spin { display: block; }
 .btn[aria-busy] { cursor: progress; }
 .btn.busy, .btn.busy:active { opacity: 1; } /* busy, not disabled: full opacity */
+
+/* New-session picker: collapsed model and effort options under the folder list */
+.new-opts { margin-top: 8px; border-top: 1px solid var(--line); }
+.new-opts > summary { display: flex; align-items: center; min-height: 48px; color: var(--accent-hi); font: 600 14px/1 var(--ui); cursor: pointer; touch-action: manipulation; }
+.new-opts > summary:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 2px; border-radius: 8px; }
+.new-opts .sheet-row[hidden] { display: none; }

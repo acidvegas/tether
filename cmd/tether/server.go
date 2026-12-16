@@ -77,6 +77,9 @@ type server struct {
 
 	car sync.Map  // session name: when a page in car mode last fetched its chat
 	sw  *switcher // per-chat model, effort and ultracode switches, see switch.go
+
+	startFn func(dir string, argv []string) (string, error) // starts a session; nil means newSession, tests swap it
+	choices sync.WaitGroup                                  // new chats' choices waiting to be saved (saveChoiceWhenKnown); they end with root
 }
 
 func serve(listen string, skipPermissions, insecure bool, newRoot string) error {
@@ -583,7 +586,10 @@ func (s *server) handleLs(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleNew(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Dir string `json:"dir"`
+		Dir       string `json:"dir"`
+		Model     string `json:"model"`
+		Effort    string `json:"effort"`
+		Ultracode bool   `json:"ultracode"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -593,7 +599,57 @@ func (s *server) handleNew(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err, http.StatusBadRequest)
 		return
 	}
-	s.start(w, dir, s.claude)
+	choice := ChatChoice{Model: req.Model, Effort: req.Effort, Ultracode: req.Ultracode}
+	if !choice.valid() {
+		httpError(w, errors.New("invalid model or effort"), http.StatusBadRequest)
+		return
+	}
+	if choice.Model != "" { // with no model picked, the default's levels aren't known here
+		lv := levelsFor(choice.Model)
+		if choice.Ultracode && !slices.Contains(lv, "xhigh") {
+			httpError(w, errors.New(ultraNeedsXhigh), http.StatusBadRequest)
+			return
+		}
+		if choice.Effort != "" && len(lv) > 0 && !slices.Contains(lv, choice.Effort) {
+			httpError(w, errors.New("this model doesn't take that effort level"), http.StatusBadRequest)
+			return
+		}
+	}
+	argv := append(slices.Clone(s.claude), choiceFlags(choice)...)
+	name, ok := s.start(w, dir, argv)
+	if ok && (choice.Model != "" || choice.Effort != "" || choice.Ultracode) {
+		ctx := s.root
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		s.choices.Go(func() {
+			saveChoiceWhenKnown(ctx, func() string { return readStates()[name].SessionID }, choice, time.Second, 60*time.Second)
+		})
+	}
+}
+
+// saveChoiceWhenKnown records a new session's choice under its transcript id once Claude Code's
+// first hook reports one, so resuming it from tether reapplies the choice. It gives up after max,
+// or when ctx ends (tether shutting down).
+func saveChoiceWhenKnown(ctx context.Context, lookup func() string, c ChatChoice, every, max time.Duration) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for end := time.Now().Add(max); time.Now().Before(end); {
+		if ctx.Err() != nil {
+			return
+		}
+		if id := lookup(); id != "" {
+			if err := saveChoice(id, c); err != nil {
+				log.Printf("save choice: %v", err)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 func (s *server) handleResume(w http.ResponseWriter, r *http.Request) {
@@ -633,15 +689,21 @@ func (s *server) handleResume(w http.ResponseWriter, r *http.Request) {
 	s.start(w, dir, argv)
 }
 
-func (s *server) start(w http.ResponseWriter, dir string, argv []string) {
-	name, err := newSession(dir, argv)
+// start launches a session and answers with its name; ok says whether it started.
+func (s *server) start(w http.ResponseWriter, dir string, argv []string) (name string, ok bool) {
+	spawn := newSession
+	if s.startFn != nil {
+		spawn = s.startFn
+	}
+	name, err := spawn(dir, argv)
 	if err != nil {
 		httpError(w, err, http.StatusInternalServerError)
-		return
+		return "", false
 	}
 	s.forgetLive()
 	log.Printf("started %s in %s", name, dir)
 	writeJSON(w, map[string]string{"name": name})
+	return name, true
 }
 
 func (s *server) handleKill(w http.ResponseWriter, r *http.Request) {

@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -3634,5 +3635,58 @@ func TestCommandsHandler(t *testing.T) {
 	s.handleCommands(w, httptest.NewRequest("GET", "/api/commands?name=claude-work-1", nil))
 	if body := w.Body.String(); !strings.Contains(body, `"/moved"`) || strings.Contains(body, `"/mine"`) {
 		t.Errorf("CLAUDE_CONFIG_DIR not used: %s", body)
+	}
+}
+
+func TestHandleNewFlags(t *testing.T) {
+	root := t.TempDir()
+	var got []string
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &server{claude: []string{"claude"}, newRoot: root, root: ctx, startFn: func(dir string, argv []string) (string, error) {
+		got = argv
+		return "claude-x-1", nil
+	}}
+	// the choice savers handleNew starts would poll for a minute, into later tests' state folders:
+	// they end with the test (they used to leak into TestNewSessionIDIgnoresReusedName, whose chat has
+	// the same name)
+	t.Cleanup(func() { cancel(); s.choices.Wait() })
+	cases := []struct {
+		body string
+		want []string // nil: rejected with 400
+	}{
+		{`{"dir":"` + root + `","model":"sonnet","effort":"low"}`, []string{"claude", "--model", "sonnet", "--effort", "low"}},
+		{`{"dir":"` + root + `","model":"opus","ultracode":true}`, []string{"claude", "--model", "opus", "--effort", "ultracode"}},
+		{`{"dir":"` + root + `"}`, []string{"claude"}},
+		{`{"dir":"` + root + `","model":"--x"}`, nil},
+		{`{"dir":"` + root + `","effort":"huge"}`, nil},
+		{`{"dir":"` + root + `","model":"claude-opus-4-6","ultracode":true}`, nil},
+		{`{"dir":"` + root + `","model":"claude-opus-4-6","effort":"xhigh"}`, nil},
+	}
+	for _, c := range cases {
+		got = nil
+		w := postJSON(s.handleNew, c.body)
+		if c.want == nil {
+			if w.Code != http.StatusBadRequest || got != nil {
+				t.Errorf("%s: code %d argv %v, want 400 and no start", c.body, w.Code, got)
+			}
+			continue
+		}
+		if w.Code != 200 || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: code %d argv %v, want %v", c.body, w.Code, got, c.want)
+		}
+	}
+}
+
+func TestSaveChoiceWhenKnown(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	n := 0
+	saveChoiceWhenKnown(context.Background(), func() string {
+		if n++; n < 3 {
+			return ""
+		}
+		return "0123abcd-4567"
+	}, ChatChoice{Model: "sonnet", Effort: "low"}, time.Millisecond, time.Second)
+	if c, ok := loadChoice("0123abcd-4567"); !ok || c.Model != "sonnet" || c.Effort != "low" {
+		t.Fatalf("choice not saved: %v %v", c, ok)
 	}
 }

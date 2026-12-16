@@ -7,6 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const {
+	newChoice,
 	interceptSlash, validModel, levelsFor, familyOf, shortName, modelLabel, modelMatches, fallbackText, onlyUltracode,
 } = require('../../cmd/tether/assets/web/model-core.js');
 
@@ -115,4 +116,13 @@ test('only ultracode changed', () => {
 	assert.ok(!onlyUltracode(cur, { model: 'opus', effort: 'high', ultracode: false })); // nothing changed
 	assert.ok(!onlyUltracode(cur, { model: 'fable', effort: 'high', ultracode: true }));
 	assert.ok(!onlyUltracode(cur, { model: 'opus', effort: 'max', ultracode: true }));
+});
+
+test('new-session choice', () => {
+	assert.deepStrictEqual(newChoice(null), { model: '', effort: '', ultracode: false });
+	assert.deepStrictEqual(newChoice({ model: 'sonnet', effort: 'low' }), { model: 'sonnet', effort: 'low', ultracode: false });
+	assert.deepStrictEqual(newChoice({ model: 'opus', effort: 'low', ultracode: true }), { model: 'opus', effort: '', ultracode: true });
+	assert.deepStrictEqual(newChoice({ model: 'claude-opus-4-6', effort: 'xhigh', ultracode: true }), { model: 'claude-opus-4-6', effort: '', ultracode: false });
+	assert.deepStrictEqual(newChoice({ model: '--x', effort: 'max' }), { model: '', effort: 'max', ultracode: false });
+	assert.deepStrictEqual(newChoice({ model: 'claude-3-haiku', effort: 'high' }), { model: 'claude-3-haiku', effort: '', ultracode: false }); // no levels
 });
