@@ -155,4 +155,4 @@ function termTheme(session) {
 	return out;
 }
 
-applyTheme(themeId(location.hash.replace('#/s/', '')));
+applyTheme(themeId(location.hash.split('/')[2])); // #/s/<session>

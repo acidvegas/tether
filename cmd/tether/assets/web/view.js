@@ -21,7 +21,7 @@ async function openView(name) {
 	// a link to a session that ended or never existed: say so instead of opening an empty view
 	if (!live.some((s) => s.name === name)) {
 		const known = await api('/api/sessions').then((d) => (d.live || []).some((s) => s.name === name), () => true);
-		if (location.hash !== `#/s/${encodeURIComponent(name)}`) return; // moved on while checking
+		if (location.hash.split('/')[2] !== name) return; // moved on while checking
 		if (!known) {
 			$('home').hidden = true;
 			closeSettings();
@@ -97,24 +97,34 @@ async function openView(name) {
 	touchScroll(v);
 	updateViewState();
 	startPolling();
-	setMode(v, localStorage.getItem('tether.mode') === 'term' ? 'term' : 'chat');
+	showMode(v);
+}
+
+// The address says when it's the file browser; otherwise it's the chat or the terminal, whichever was last.
+function showMode(v) {
+	const place = filesPlace();
+	setMode(v, place ? 'files' : localStorage.getItem('tether.mode') === 'term' ? 'term' : 'chat');
+	if (place) { v.filesAt = location.hash; openFiles(); }
 }
 
 // Chat mode reads the transcript and needs no terminal; the terminal only attaches (and only resizes
 // the tmux window to this screen) while terminal mode is open.
 const MODE_ICONS = {
 	term: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M12.5 15H17"/></svg>',
+	files: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18.5V6a2 2 0 0 1 2-2h4.2l2.3 2.5H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
 	chat: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>',
 };
 
 function setMode(v, mode) {
 	if (v !== view || v.mode === mode) return;
 	v.mode = mode;
-	localStorage.setItem('tether.mode', mode);
+	if (mode !== 'files') localStorage.setItem('tether.mode', mode);
 	$('view').dataset.mode = mode;
-	const modeLabel = mode === 'chat' ? 'Open terminal' : 'Back to chat';
-	$('mode-item').innerHTML = (mode === 'chat' ? MODE_ICONS.term : MODE_ICONS.chat) + `<span class="label">${modeLabel}</span>`;
-	$('mode-item').title = modeLabel;
+	for (const [id, own, label] of [['mode-item', 'term', 'Open terminal'], ['files-item', 'files', 'Files']]) {
+		const text = mode === own ? 'Back to chat' : label;
+		$(id).innerHTML = MODE_ICONS[mode === own ? 'chat' : own] + `<span class="label">${text}</span>`;
+		$(id).title = text;
+	}
 	applyFont(v);
 	if (mode === 'term') {
 		stopChat(v);
@@ -124,7 +134,8 @@ function setMode(v, mode) {
 	} else {
 		clearTimeout(v.retryTimer);
 		if (v.ws) { v.ws.onclose = null; v.ws.close(1000); v.ws = null; }
-		startChat(v);
+		if (mode === 'chat') startChat(v);
+		else stopChat(v);
 	}
 }
 
@@ -252,6 +263,8 @@ function viewHeader(name, state) {
 	$('view-name').classList.toggle('renaming', !!s?.renaming);
 	avatar($('view-avatar'), name, s ? dirName(s.cwd) : name.replace(/^claude-/, ''), s ? iconURL(s.cwd, s.icon) : '');
 	badge($('view-state'), state, 'view-state', (state === 'background' && s?.background) || undefined);
+	$('view-shells').hidden = !(state === 'working' && s?.background);
+	$('view-shells').textContent = s?.background || '';
 	navHints();
 }
 
@@ -571,7 +584,18 @@ $('chat').addEventListener('scroll', () => {
 	else $('jump').hidden = false;
 }, { passive: true });
 $('jump').onclick = () => { const box = $('chat'); box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); };
-$('mode-item').onclick = () => { if (view) setMode(view, view.mode === 'chat' ? 'term' : 'chat'); };
+$('mode-item').onclick = () => {
+	if (!view) return;
+	if (view.mode !== 'files') { setMode(view, view.mode === 'chat' ? 'term' : 'chat'); return; }
+	localStorage.setItem('tether.mode', 'term');
+	go(view.name);
+};
+$('files-item').onclick = () => {
+	if (!view) return;
+	if (view.mode !== 'files') { location.hash = view.filesAt || filesHash(view.name); return; } // where you left off
+	localStorage.setItem('tether.mode', 'chat');
+	go(view.name);
+};
 $('menu-btn').onclick = (e) => { e.stopPropagation(); carMenu(); $('menu').hidden = !$('menu').hidden; };
 $('menu').addEventListener('click', () => { $('menu').hidden = true; });
 document.addEventListener('click', (e) => { if (!$('menu').hidden && !e.target.closest('#menu')) $('menu').hidden = true; });
@@ -611,12 +635,12 @@ function chatFont() {
 }
 
 function applyFont(v) {
-	$('chat').style.setProperty('--chat-fs', `${chatFont()}px`);
+	for (const id of ['chat', 'files']) $(id).style.setProperty('--chat-fs', `${chatFont()}px`);
 }
 
 function setFont(delta) {
 	if (!view) return;
-	if (view.mode === 'chat') {
+	if (view.mode !== 'term') {
 		localStorage.setItem('tether.chatFont', Math.max(10, Math.min(24, chatFont() + delta)));
 		applyFont(view);
 		return;

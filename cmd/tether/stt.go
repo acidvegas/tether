@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -53,6 +54,13 @@ func sttDefaults(cfg map[string]string) map[string]string {
 	}
 	return cfg
 }
+
+// sttPaidRe finds the services that charge for every minute sent.
+var sttPaidRe = regexp.MustCompile(`(?i)^https?://([^/]+\.)?(openai|groq|deepgram|assemblyai|elevenlabs|mistral|together|fireworks|azure|googleapis|deepinfra|lemonfox)\.(com|ai|io|xyz)\b`)
+
+// sttLive reports whether the server may transcribe a recording again and again while it's still going,
+// to show the words: one of your own, not a paid service.
+func sttLive(cfg map[string]string) bool { return cfg != nil && !sttPaidRe.MatchString(cfg["STT_URL"]) }
 
 // transcribe sends a recording to the server and returns its text. ext names the format (mp4, webm).
 func transcribe(ctx context.Context, cfg map[string]string, audio []byte, ext string) (string, error) {

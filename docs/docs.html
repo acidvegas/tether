@@ -51,6 +51,7 @@
 		<a href="#chat">Chat</a>
 		<a href="#prompts">Prompts and questions</a>
 		<a href="#terminal">Terminal</a>
+		<a href="#browse">Files</a>
 		<a href="#notifications">Notifications</a>
 		<a href="#settings">Settings</a>
 		<p>Optional</p>
@@ -144,6 +145,8 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 			<li>Replies render as markdown with highlighted code. Scroll up for older history.</li>
 			<li>Thinking and tool calls fold under one line like Claude Code's own, such as "Thought for 20s, ran 2 shell commands". File edits show as diff cards.</li>
 			<li>Messages sent while Claude works show as <b>Queued</b>. Hold the send button to send now instead of after the turn.</li>
+			<li>While a command runs it's open in the chat, with a <b>Run in background</b> button that lets Claude go on without waiting for it. Tap <b>1 shell</b> in the header to see what such commands print and to stop them; Claude is told you did.</li>
+			<li>An error that stops Claude has buttons for what helps: try again, edit the message, or switch this session's model.</li>
 			<li>Attach photos or files from the ⋮ menu (or the paperclip on desktop). They're kept for 7 days.</li>
 			<li>If Tether can't be reached, messages wait and go out in order once it's back, never twice.</li>
 			<li>On desktop a bar shows how full the context window is, with a mark where Claude auto-compacts. A warning sign shows beside it once 75% of your 5-hour or weekly limit is used; on phones it's in the header, and a tap says how much.</li>
@@ -157,6 +160,15 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 
 		<h2 id="terminal">Terminal</h2>
 		<p><b>Open terminal</b> in the ⋮ menu shows the live tmux session. On phones there's a key bar (Esc, Tab, Shift-Tab, Ctrl, arrows, ^C, Enter, 1-4), a compose box so dictation works, and swipe scrolling. The terminal size follows whichever device you used last.</p>
+
+		<h2 id="browse">Files</h2>
+		<p>The folder button in a session opens its files in place of the chat. A letter marks files with uncommitted changes, and opening one has a <b>Changes</b> tab with its diff. Tether browses the whole repo the session runs in, or only the session's own folder outside one, and never changes a file.</p>
+		<ul>
+			<li>Code is highlighted, with line numbers. Markdown and pictures are drawn, and other types can be downloaded. A folder's README shows under its files.</li>
+			<li><b>Find a file</b> looks through the whole folder by name. The eye button hides dotfiles and files git ignores.</li>
+			<li>File names on Claude's cards in the chat open that file. The list updates while Claude works.</li>
+			<li>Anyone who can open Tether can read these files, <code>.env</code> included, as they can from the terminal. Set a <a href="#pin">PIN</a> if others can reach it.</li>
+		</ul>
 
 		<h2 id="notifications">Notifications</h2>
 		<p>While Tether is open, a chime plays when a session starts waiting on you, finishes or ends. With several tabs open only one of them sounds. On desktop you can also turn on system notifications in Settings. Phones suspend background tabs, so for alerts with the app closed use <a href="#ntfy">phone alerts</a>.</p>
@@ -206,6 +218,7 @@ TTS_NAME=Heart</code></pre>
 
 		<h2 id="stt">Server transcription</h2>
 		<p>If the browser's speech recognition stops working (it sometimes does on iPhone after audio plays), the mic can fall back to an OpenAI-compatible transcription server. Set it up in Settings → Car mode → Speech to text, or put this in <code>~/.config/tether/stt.env</code> (mode 600):</p>
+		<p>Your words show while you talk. For that the recording so far is sent every 2 seconds, so it's left out with services that charge by the minute, like OpenAI: there they show once you stop.</p>
 <pre><code># default: https://api.openai.com/v1
 STT_URL=http://127.0.0.1:8000/v1
 # optional for a local server
@@ -271,7 +284,7 @@ NTFY_REPLY_TOKEN=tk_...</code></pre>
 		<p>Run this one after a Claude Code update. Tether reads prompts, the status line and the sign-in menu off Claude Code's screen, so new wording can break it. It drives the Claude Code you have installed against a fake API, in its own home folder and tmux server: no login, no usage, and your sessions aren't touched. It takes a few minutes and needs Go, Python, tmux and Claude Code. Add names to run only some checks, like <code>./tests/run.sh retry login</code>.</p>
 
 		<h2 id="credits">Credits</h2>
-		<p><a href="https://github.com/xtermjs/xterm.js">xterm.js</a>, <a href="https://github.com/markedjs/marked">marked</a>, <a href="https://github.com/cure53/DOMPurify">DOMPurify</a>, <a href="https://github.com/highlightjs/highlight.js">highlight.js</a>, <a href="https://github.com/JetBrains/JetBrainsMono">JetBrains Mono</a> and <a href="https://github.com/googlefonts/unbounded">Unbounded</a>.</p>
+		<p><a href="https://github.com/xtermjs/xterm.js">xterm.js</a>, <a href="https://github.com/markedjs/marked">marked</a>, <a href="https://github.com/cure53/DOMPurify">DOMPurify</a>, <a href="https://github.com/highlightjs/highlight.js">highlight.js</a>, <a href="https://github.com/JetBrains/JetBrainsMono">JetBrains Mono</a>, <a href="https://github.com/googlefonts/unbounded">Unbounded</a> and the file icons of <a href="https://github.com/material-extensions/vscode-material-icon-theme">Material Icon Theme</a>.</p>
 	</article>
 </div>
 

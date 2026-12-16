@@ -291,14 +291,14 @@ func ttsRemember(key [32]byte, audio []byte) {
 func (s *server) handleVoiceInfo(w http.ResponseWriter, r *http.Request) {
 	cfg := ttsConfig()
 	if cfg == nil {
-		writeJSON(w, map[string]any{"server": false, "stt": sttConfig() != nil})
+		writeJSON(w, map[string]any{"server": false, "stt": sttConfig() != nil, "sttLive": sttLive(sttConfig())})
 		return
 	}
 	name := cfg["TTS_NAME"]
 	if name == "" {
 		name = cfg["TTS_VOICE"]
 	}
-	writeJSON(w, map[string]any{"server": true, "name": name, "stt": sttConfig() != nil})
+	writeJSON(w, map[string]any{"server": true, "name": name, "stt": sttConfig() != nil, "sttLive": sttLive(sttConfig())})
 }
 
 // handleSay is the text a phone voice should say for text (see sayText).

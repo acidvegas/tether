@@ -143,7 +143,7 @@
 		<span id="view-avatar" class="avatar small" aria-hidden="true"></span>
 		<div class="view-title">
 			<button type="button" id="view-name" class="view-name"></button>
-			<span class="view-sub"><span id="view-proj" class="view-proj"></span><span id="view-git" class="view-git" hidden></span><span id="view-state" class="view-state"></span></span>
+			<span class="view-sub"><span id="view-proj" class="view-proj"></span><span id="view-git" class="view-git" hidden></span><span id="view-state" class="view-state"></span><button type="button" id="view-shells" class="view-shells" hidden></button></span>
 		</div>
 		<div id="ctx-bar" class="ctx-bar" hidden><span id="limit-warn" class="limit-warn" role="img" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4L2.8 20h18.4zM12 10v4.5M12 17.2v.1"/></svg></span><div class="ctx-track"><div class="ctx-fill"></div><div class="ctx-mark"></div></div><span class="ctx-label"></span></div>
 		<button type="button" id="limit-warn-m" class="icon-btn limit-warn-m" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4L2.8 20h18.4zM12 10v4.5M12 17.2v.1"/></svg></button>
@@ -152,6 +152,7 @@
 		</button>
 		<div id="menu" class="menu" role="menu" hidden>
 			<button id="mode-item" role="menuitem" title="Open terminal"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M12.5 15H17"/></svg><span class="label">Open terminal</span></button>
+			<button id="files-item" role="menuitem"></button>
 			<button id="font-up" role="menuitem" title="Larger text"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19l5-13 5 13M5 14h6M17 8v6M14 11h6"/></svg><span class="label">Larger text</span></button>
 			<button id="font-down" role="menuitem" title="Smaller text"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19l5-13 5 13M5 14h6M14 11h6"/></svg><span class="label">Smaller text</span></button>
 			<button id="compose-attach" role="menuitem" title="Attach photo or file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg><span class="label">Attach photo or file</span></button>
@@ -165,6 +166,14 @@
 		<div id="chat-status" class="chat-status" hidden></div>
 		<div class="jump-wrap"><button type="button" id="jump" class="jump" title="Jump to latest" aria-label="Jump to latest" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5.5 12.5L12 19l6.5-6.5"/></svg></button></div>
 	</div>
+	<section id="files" class="files" aria-label="Files">
+		<div class="files-bar"><nav id="files-path" class="files-path" aria-label="Folder"></nav><div id="files-acts" class="files-acts"></div></div>
+		<div id="files-tools" class="files-tools">
+			<input id="files-find" type="search" placeholder="Find a file" aria-label="Find a file" autocomplete="off" autocapitalize="off" spellcheck="false">
+			<button type="button" id="files-all" class="files-act"></button>
+		</div>
+		<div id="files-body" class="files-body"></div>
+	</section>
 	<div class="term-wrap">
 		<div id="term" class="term"></div>
 		<div id="term-msg" class="term-msg" hidden></div>
@@ -238,6 +247,12 @@
 	</form>
 </dialog>
 
+<dialog id="shells-dialog" class="dialog shells-dialog">
+	<p class="dialog-title">Running in the background</p>
+	<div id="shells"></div>
+	<div class="dialog-actions"><button type="button" class="btn ghost" id="shells-close">Close</button></div>
+</dialog>
+
 <dialog id="rename-dialog" class="dialog">
 	<form id="rename-form" autocomplete="off">
 		<p class="dialog-title">Rename session</p>
@@ -287,10 +302,13 @@
 <script src="/vendor/marked.js"></script>
 <script src="/vendor/purify.js"></script>
 <script src="/vendor/highlight.js"></script>
+<script src="/vendor/file-icons.js"></script>
 <script src="/core.js"></script>
 <script src="/home.js"></script>
 <script src="/view.js"></script>
 <script src="/chat.js"></script>
+<script src="/files.js"></script>
+<script src="/fixes.js"></script>
 <script src="/alerts.js"></script>
 <script src="/car.js"></script>
 <script src="/settings.js"></script>

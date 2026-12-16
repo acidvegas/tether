@@ -119,6 +119,16 @@ func serve(listen string, skipPermissions bool, newRoot string) error {
 	})
 	mux.HandleFunc("GET /api/sessions", s.handleSessions)
 	mux.HandleFunc("GET /api/docs", handleDocs)
+	mux.HandleFunc("GET /api/shells", s.handleShells)
+	mux.HandleFunc("POST /api/shells/stop", s.handleShellStop)
+	mux.HandleFunc("GET /api/models", s.handleModels)
+	mux.HandleFunc("POST /api/model", s.handleModel)
+	mux.HandleFunc("GET /api/files", s.withFiles(handleFiles))
+	mux.HandleFunc("GET /api/files/changes", s.withFiles(handleFileChanges))
+	mux.HandleFunc("GET /api/files/find", s.withFiles(handleFileFind))
+	mux.HandleFunc("GET /api/file", s.withFiles(handleFile))
+	mux.HandleFunc("GET /api/file/diff", s.withFiles(handleFileDiff))
+	mux.HandleFunc("GET /api/file/raw", s.withFiles(handleFileRaw))
 	mux.HandleFunc("GET /api/dirs", s.handleDirs)
 	mux.HandleFunc("GET /api/icon", s.handleIcon)
 	mux.HandleFunc("GET /api/ls", s.handleLs)
@@ -275,7 +285,7 @@ type liveSession struct {
 	Title      string    `json:"title"`
 	Renaming   bool      `json:"renaming"`   // Title is a rename still waiting for Claude to go idle
 	Replies    []int64   `json:"replies"`    // unix ms of Claude's last replies, for the unread count
-	Background string    `json:"background"` // background work Claude reports while idle, like "2 shells"
+	Background string    `json:"background"` // background work Claude reports, like "2 shells"
 	Prompt     string    `json:"prompt"`
 	SessionID  string    `json:"session_id"`
 	Updated    time.Time `json:"updated"` // last transcript write: new messages
@@ -332,6 +342,8 @@ func scanLive() ([]liveSession, map[string]bool, error) {
 			if b := paneBackground(l.Name); b != "" {
 				ls.State, ls.Background = "background", b // Claude's turn is over but shells or agents it started still run
 			}
+		} else if ls.State == "working" {
+			ls.Background = paneBackground(l.Name)
 		}
 		if title, ok := pendingRename(l.Name); ok {
 			ls.Title, ls.Renaming = title, true
@@ -625,6 +637,7 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 			httpError(w, err, http.StatusInternalServerError)
 			return
 		}
+		linkFiles(events, l.Cwd)
 		if events == nil {
 			events = []ChatEvent{}
 		}
@@ -640,6 +653,7 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err, http.StatusInternalServerError)
 		return
 	}
+	linkFiles(events, l.Cwd)
 	if events == nil {
 		events = []ChatEvent{}
 	}
@@ -902,8 +916,16 @@ func (s *server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 
 // answerAsk types the keys that answer the pending AskUserQuestion with this id, and checks it closed.
 func (s *server) answerAsk(name, path, id string, keys []string) error {
+	// the question is in the transcript a moment before its menu is on screen, and keys sent before that are lost
+	waitCleared(3*time.Second, func() bool { _, ok := panePrompt(name); return ok })
 	focusMenu(name)
-	if err := sendKeys(name, keys); err != nil {
+	if err := sendFirstKey(name, keys[0]); err != nil {
+		return err
+	}
+	if len(keys) > 1 {
+		time.Sleep(keyGap)
+	}
+	if err := sendKeys(name, keys[1:]); err != nil {
 		return err
 	}
 	undo := markAnswered(name) // before the question closes, so no poll sees "waiting" with nothing to show
@@ -952,7 +974,13 @@ func (s *server) pickOption(name string, p Prompt, n int) error {
 		keys = []string{strconv.Itoa(n)}
 	}
 	focusMenu(name)
-	if err := sendKeys(name, keys); err != nil {
+	if err := sendFirstKey(name, keys[0]); err != nil {
+		return err
+	}
+	if len(keys) > 1 {
+		time.Sleep(keyGap)
+	}
+	if err := sendKeys(name, keys[1:]); err != nil {
 		return err
 	}
 	undo := markAnswered(name) // before the menu closes, so no poll sees "waiting" with nothing to show
@@ -996,13 +1024,18 @@ func (s *server) handleKey(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	key, ok := map[string]string{"escape": "Escape", "shift-tab": "BTab", "enter": "Enter", "ctrl-c": "C-c"}[req.Key]
+	key, ok := map[string]string{"escape": "Escape", "shift-tab": "BTab", "enter": "Enter", "ctrl-c": "C-c", "background": "C-b"}[req.Key]
 	if !ok {
 		httpError(w, errors.New("unknown key"), http.StatusBadRequest)
 		return
 	}
-	if _, ok := s.liveSessionNamed(req.Name); !ok {
+	l, ok := s.liveSessionNamed(req.Name)
+	if !ok {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
+		return
+	}
+	if req.Key == "background" && l.State != "working" { // the key means something else in the message box
+		httpError(w, errors.New("nothing is running"), http.StatusConflict)
 		return
 	}
 	if err := sendKeys(req.Name, []string{key}); err != nil {
@@ -1360,7 +1393,7 @@ func (b *buffered) Write(p []byte) (int, error) { return b.body.Write(p) }
 func slim(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if r.Method != http.MethodGet || r.Header.Get("Range") != "" || p == "/ws" || p == "/api/events" || p == "/api/image" || p == "/api/upload" {
+		if r.Method != http.MethodGet || r.Header.Get("Range") != "" || p == "/ws" || p == "/api/events" || p == "/api/image" || p == "/api/file/raw" || p == "/api/upload" {
 			next.ServeHTTP(w, r)
 			return
 		}

@@ -24,6 +24,7 @@ class FakeAPI:
 		self.calls  = 0
 		self.delay  = 0  # seconds before each answer
 		self.mode   = 'reply' # reply, refusal, or a key of ERRORS
+		self.model  = ''      # the model last asked
 		self.tool   = None # (name, input) of a tool to call before replying
 
 
@@ -35,6 +36,7 @@ class FakeAPI:
 		'''
 
 		self.calls += 1
+		self.model  = request['model']
 		content = request['messages'][-1]['content']
 		after   = isinstance(content, list) and any(block.get('type') == 'tool_result' for block in content)
 		tools   = [tool['name'] for tool in request.get('tools', [])]

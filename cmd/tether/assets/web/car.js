@@ -34,7 +34,8 @@ const voiceFor = () => {
 };
 let serverVoice = null; // its name, when the server has one
 let serverSTT = false; // the server can transcribe (stt.env, see README)
-const loadServerVoice = () => api('/api/voice/info').then((r) => { serverVoice = r.server ? r.name : null; serverSTT = !!r.stt; }).catch(() => {});
+let liveSTT = false; // and may be asked again and again while you talk
+const loadServerVoice = () => api('/api/voice/info').then((r) => { serverVoice = r.server ? r.name : null; serverSTT = !!r.stt; liveSTT = !!r.sttLive; }).catch(() => {});
 loadServerVoice();
 const useServerVoice = () => serverVoice && localStorage.getItem('tether.voice') === 'server';
 
@@ -569,6 +570,40 @@ async function phoneMic() {
 	return phone ? { deviceId: { exact: phone.deviceId } } : true;
 }
 
+// Shows the words of a recording while it's still going, so you can check them: a second, small
+// recording of the same mic is transcribed, as far as it got, every 2 seconds. What's sent is still the whole
+// recording, once you stop. Returns what ends it.
+const LIVE_MAX = 3 * 60e3;
+function showWhileTalking(stream, type, v, before) {
+	let over = !liveSTT, busy = false, rec;
+	const parts = [], started = Date.now();
+	if (over) return () => {};
+	try {
+		rec = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 32000 });
+		rec.ondataavailable = async (e) => {
+			if (e.data.size) parts.push(e.data);
+			if (over || busy || !e.data.size || Date.now() - started > LIVE_MAX) return;
+			busy = true; // a slow server is asked less often, with more to go on
+			try {
+				const text = await transcribed(parts, rec.mimeType, 10000);
+				if (!over && view === v && text) setCarText(joinWords(before, text));
+				clog('live words', `${Date.now() - started}ms`, `chars=${text.length}`);
+			} catch (x) { clog('live words', x.message.slice(0, 80)); } // the next one, or the whole recording at the end
+			busy = false;
+		};
+		rec.start(2000);
+	} catch (x) { clog('live words', x.name); over = true; }
+	return () => { over = true; try { rec.stop(); } catch { /* already over */ } };
+}
+
+async function transcribed(parts, type, wait) {
+	const ext = /mp4/.test(type) ? 'mp4' : /ogg/.test(type) ? 'ogg' : 'webm';
+	const res = await fetch(`/api/transcribe?ext=${ext}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob(parts, { type }), signal: AbortSignal.timeout(wait) });
+	const data = await res.json().catch(() => ({}));
+	if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+	return data.text;
+}
+
 async function listenServer(ownMic = false) {
 	// listening while the mic permission is asked for, so a second tap or car mode going off stops it
 	let cancelled = false;
@@ -584,27 +619,27 @@ async function listenServer(ownMic = false) {
 	if (cancelled) { stream.getTracks().forEach((t) => t.stop()); return; }
 	const type = ['audio/mp4', 'audio/webm', 'audio/ogg'].find((t) => MediaRecorder.isTypeSupported(t));
 	const rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-	const parts = [];
+	const parts = [], before = $('car-text').value.trim();
+	let endLive = () => {};
 	rec.ondataavailable = (e) => parts.push(e.data);
 	rec.onstop = async () => {
+		endLive();
 		stream.getTracks().forEach((t) => t.stop());
 		listening = null;
 		micState(true);
-		const ext = /mp4/.test(rec.mimeType) ? 'mp4' : /ogg/.test(rec.mimeType) ? 'ogg' : 'webm';
 		try {
-			const res = await fetch(`/api/transcribe?ext=${ext}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob(parts, { type: rec.mimeType }), signal: AbortSignal.timeout(60000) });
-			const data = await res.json().catch(() => ({}));
-			if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-			if (view === v) setCarText(joinWords($('car-text').value.trim(), data.text)); // not into another session
+			const text = await transcribed(parts, rec.mimeType, 60000);
+			if (view === v) setCarText(joinWords(before, text)); // not into another session
 		} catch (x) { sendAfter = false; toast(x.message); }
 		heard();
 	};
 	rec.start();
+	endLive = showWhileTalking(stream, type, v, before);
 	mine.stop = () => rec.stop();
 	if (autoSend) quietByLevel(stream, rec);
 }
 
-// For server transcription there are no words until the end, so quiet is told from the mic's level:
+// For server transcription words come late or not until the end, so quiet is told from the mic's level:
 // the first moment sets the room's noise, and talking is clearly louder than that.
 function quietByLevel(stream, rec) {
 	const ctx = new AudioContext();

@@ -70,7 +70,7 @@ function renderLive() {
 		if (!c) { c = makeCard(s.name); cards.set(s.name, c); }
 		const cls = `row ${s.state}`;
 		if (c.card.className !== cls) c.card.className = cls;
-		badge(c.badge, s.state, 'state-chip', s.background || undefined);
+		badge(c.badge, s.state, 'state-chip', (s.state === 'background' && s.background) || undefined);
 		avatar(c.avatar, s.name, dirName(s.cwd), iconURL(s.cwd, s.icon));
 		setText(c.title, s.title || s.prompt || dirName(s.cwd));
 		setText(c.time, ago(lastTouch(s)));
@@ -303,6 +303,7 @@ function watchEvents() {
 	ws.onmessage = (e) => {
 		if (e.data === 'live' && (!document.hidden || notifyOn() || soundOn())) refresh();
 		else if (e.data === 'chat' && view && view.name === name && view.mode === 'chat') pollChat(view);
+		else if (e.data === 'chat' && view && view.name === name && view.mode === 'files') filesNudge();
 	};
 	ws.onclose = () => { // back to plain polling until it reconnects
 		if (events.ws !== ws) return;

@@ -9,11 +9,12 @@ function go(name) {
 }
 
 function route() {
-	const m = location.hash.match(/^#\/s\/([a-z0-9_-]+)$/);
+	const m = location.hash.match(/^#\/s\/([a-z0-9_-]+)(?:\/files(?:[/?].*)?)?$/);
 	const doc = location.hash.match(/^#\/docs(?:\/([a-z0-9-]+))?$/);
 	if (!doc) $('docs').hidden = true;
 	if (m) {
 		if (!view || view.name !== m[1]) openView(m[1]);
+		else showMode(view);
 		return;
 	}
 	closeView();
@@ -112,7 +113,7 @@ $('hints-on').onchange = (e) => localStorage.setItem('tether.hints', e.target.ch
 document.addEventListener('keydown', (e) => {
 	if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
 	const t = e.target;
-	if (t.closest?.('.xterm, dialog') || !$('viewer').hidden || !$('settings').hidden || !$('docs').hidden || document.querySelector('dialog[open]')) return; // the terminal and dialogs keep their arrows
+	if (t.closest?.('.xterm, dialog') || !$('viewer').hidden || !$('settings').hidden || !$('docs').hidden || view?.mode === 'files' || document.querySelector('dialog[open]')) return; // the terminal and dialogs keep their arrows
 	if ((t.matches?.('input, textarea') && t.value) || t.isContentEditable) return; // moving the cursor in typed text
 	e.preventDefault();
 	stepSession(e.key === 'ArrowRight' ? 1 : -1);

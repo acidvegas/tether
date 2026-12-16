@@ -44,6 +44,7 @@ type ChatEvent struct {
 	Img       string     `json:"img,omitempty"`      // "offset:block[:part]" of an image in the transcript, for /api/image
 	Code      string     `json:"code,omitempty"`     // a tool call's input: the command for Bash, JSON otherwise
 	Lang      string     `json:"lang,omitempty"`     // highlight.js language of Code
+	File      string     `json:"file,omitempty"`     // the file a tool call reads or changes, when the file browser can open it
 	FileLang  string     `json:"fileLang,omitempty"` // an edit's file language, for the code inside its diff
 	TS        string     `json:"ts,omitempty"`
 	Error     bool       `json:"error,omitempty"`
@@ -189,6 +190,26 @@ func errorText(kind json.RawMessage, text string) string {
 		return "🔌 Couldn't reach Claude. Check this machine's internet connection, then try again."
 	}
 	return "⚠️ " + strings.TrimPrefix(text, "API Error: ")
+}
+
+// errorFix is what helps with such an error, for the buttons under it: "edit" the message, "retry" it as
+// it is, "continue" a reply, "compact" the chat, "model" for another one, or "" when nothing here does.
+func errorFix(kind json.RawMessage, text string, blocked bool) string {
+	var k string
+	json.Unmarshal(kind, &k)
+	switch {
+	case k == "authentication_failed": // it has a sign-in card
+		return ""
+	case blocked || strings.Contains(text, "content filtering"):
+		return "edit"
+	case strings.Contains(text, "Prompt is too long"):
+		return "compact"
+	case strings.Contains(text, "mid-response"):
+		return "continue"
+	case k == "rate_limit" && !strings.HasPrefix(text, "API Error: "): // a plan limit, which can be one model's
+		return "model"
+	}
+	return "retry"
 }
 
 var serverErrRe = regexp.MustCompile(`^API Error: 5\d\d\b`)
@@ -365,7 +386,7 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 				if l.Message.Stop == "refusal" {
 					text = blockedText(b.Text)
 				}
-				events = append(events, ChatEvent{K: "text", Text: text, Error: true})
+				events = append(events, ChatEvent{K: "text", Text: text, Error: true, Name: errorFix(l.Err, b.Text, l.Message.Stop == "refusal")})
 				continue
 			}
 			events = append(events, ChatEvent{K: "text", Text: b.Text})
@@ -413,11 +434,15 @@ func appendUser(events []ChatEvent, e ChatEvent) []ChatEvent {
 func toolEvent(id, name string, input json.RawMessage) ChatEvent {
 	code, lang := toolCode(name, input)
 	ev := ChatEvent{K: "tool", ID: id, Name: name, Summary: toolSummary(name, input), Code: code, Lang: lang}
+	var in struct {
+		FilePath string `json:"file_path"`
+		Notebook string `json:"notebook_path"`
+	}
+	json.Unmarshal(input, &in)
+	if path := cmp.Or(in.FilePath, in.Notebook); filepath.IsAbs(path) {
+		ev.File = path
+	}
 	if lang == "diff" { // an edit: the file's language colours the code inside the diff
-		var in struct {
-			FilePath string `json:"file_path"`
-		}
-		json.Unmarshal(input, &in)
 		ev.FileLang = langForPath(in.FilePath)
 	}
 	return ev
@@ -998,6 +1023,22 @@ func sendKeys(name string, keys []string) error {
 		}
 	}
 	return nil
+}
+
+// sendFirstKey presses the first key of an answer. A menu that was only just drawn can ignore keys for
+// a moment, so the key is pressed again as long as the screen stays exactly as it was.
+func sendFirstKey(name, key string) error {
+	screen := func() string { out, _ := tmux("capture-pane", "-p", "-t", "="+name+":"); return out }
+	before := screen()
+	for range 4 {
+		if err := sendKeys(name, []string{key}); err != nil {
+			return err
+		}
+		if waitCleared(900*time.Millisecond, func() bool { return screen() != before }) {
+			return nil
+		}
+	}
+	return nil // the caller checks that the menu closed
 }
 
 // sendText pastes text into the session as one bracketed paste (so "?" or "/" at the start are not

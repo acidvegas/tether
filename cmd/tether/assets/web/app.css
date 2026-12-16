@@ -288,6 +288,16 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .theme-dots i { width: 12px; height: 12px; border-radius: 50%; }
 .update-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .dialog.update-dialog { width: min(92vw, 880px); }
+.dialog.shells-dialog { width: min(94vw, 760px); }
+.shell { padding: 14px 0; border-top: 1px solid var(--line); }
+.shell:first-child { border-top: 0; }
+.shell-head { display: flex; align-items: center; gap: 12px; }
+.shell-name { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.shell-name small { margin-left: 8px; font-weight: 400; color: var(--text-3); white-space: nowrap; }
+.shell-cmd { margin: 6px 0 8px; font: 400 12.5px/1.5 var(--mono); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 4.5em; overflow: auto; }
+.shell-out { margin: 0; padding: 10px 12px; max-height: 200px; overflow: auto; border-radius: 10px; background: var(--code-bg); color: var(--code-fg); font: 400 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.shell-out:empty::before { content: 'Nothing printed yet'; color: var(--text-3); }
+.shell .btn { padding: 8px 14px; color: var(--danger); }
 .update-notes { max-height: 70dvh; overflow-y: auto; font-size: 14px; }
 @media (max-width: 899px) { /* a full-screen sheet on phones */
 	.dialog.update-dialog { width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0; border-radius: 0; padding: calc(20px + env(safe-area-inset-top)) 20px calc(16px + env(safe-area-inset-bottom)); }
@@ -428,6 +438,9 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .view-proj, .view-git { flex: none; color: var(--text-2); }
 .view-git { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
 .view-sub > :not([hidden]):not(:empty) ~ :not([hidden]):not(:empty)::before { content: '·'; margin-right: 6px; color: var(--text-2); font-weight: 400; }
+.view-shells { padding: 0; border: 0; background: none; color: var(--ok); font: inherit; cursor: pointer; }
+.view-state.background { cursor: pointer; }
+.view-shells:hover, .view-state.background:hover { text-decoration: underline; text-underline-offset: 3px; }
 .view-state { min-width: 0; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
 .view-state.working, .view-state.background { color: var(--ok); }
 .view-state.waiting { color: var(--danger); font-weight: 600; }
@@ -457,6 +470,70 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 /* a real keyboard and mouse: the on-screen key bar isn't needed */
 @media (hover: hover) and (pointer: fine) { .view .keybar, .view[data-mode="term"] .compose { display: none; } }
 .view[data-mode="term"] .chat { display: none; }
+.files { display: none; }
+.view[data-mode="files"] :is(.chat, .term-wrap, .keybar, .compose, .cache-hint) { display: none; }
+.view[data-mode="files"] .files { display: flex; }
+
+/* ---------- files ---------- */
+
+.files { flex: 1; min-height: 0; flex-direction: column; width: 100%; max-width: 1200px; margin: 0 auto; }
+.files-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 16px; }
+.files-path { flex: 1; min-width: 0; display: flex; align-items: center; overflow-x: auto; white-space: nowrap; scrollbar-width: none; font-size: 15px; }
+.files-path a { padding: 6px 4px; border-radius: 6px; color: var(--accent-hi); text-decoration: none; }
+.files-path a.on { color: var(--text); font-weight: 600; }
+.files-sep { color: var(--text-3); }
+.files-acts { flex: none; display: flex; gap: 2px; }
+.files-act { display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-2); cursor: pointer; }
+.files-act svg { width: 20px; height: 20px; }
+.files-tools { flex: none; display: flex; align-items: center; gap: 6px; padding: 0 10px 10px 16px; }
+.file-row.files-readme { margin-top: 20px; border-radius: 12px 12px 0 0; background: var(--surface); border-bottom: 1px solid var(--line); }
+.files-readme + .file-md, .files-readme + .file-code { border-top-left-radius: 0; border-top-right-radius: 0; }
+.files-tools[hidden] { display: none; }
+#files-find { flex: 1; min-width: 0; height: 40px; padding: 0 14px; border: 0; border-radius: 12px; background: var(--surface); color: var(--text); font: 400 16px/1 var(--ui); }
+#files-find:focus { outline: 2px solid var(--accent); }
+.files-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 16px calc(24px + var(--safe-b)); }
+.files-body.loading { opacity: 0.5; transition: opacity 0.2s 0.15s; }
+.files-list { border-radius: 14px; background: var(--surface); overflow: hidden; }
+.file-row { display: flex; align-items: center; gap: 11px; min-height: 44px; padding: 6px 14px; color: var(--text); text-decoration: none; font-size: 15px; }
+.file-row + .file-row { border-top: 1px solid var(--line); }
+.file-row.dimmed > :is(.file-icon, .file-name) { opacity: 0.55; }
+a.file-row:active { background: var(--surface-2); }
+.file-icon { flex: none; width: 20px; height: 20px; }
+.file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-name small { margin-left: 8px; font-size: 13px; color: var(--text-3); }
+.file-meta { flex: none; font-size: 12.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.file-meta:empty { display: none; }
+.file-git.A { color: var(--ok); }
+.file-git.D, .file-git.U { color: var(--danger); }
+.file-git { flex: none; min-width: 15px; font: 700 13px var(--mono); text-align: center; color: var(--warn); }
+.file-git.R { color: var(--accent-hi); }
+.file-git.dir { padding: 1px 6px; border-radius: 999px; font-size: 11.5px; background: color-mix(in srgb, var(--warn) 18%, transparent); }
+.files-note { margin: 24px 0; text-align: center; font-size: 14px; color: var(--text-3); }
+.files-hidden { display: block; margin: 10px auto 0; padding: 10px 14px; border: 0; background: none; color: var(--text-3); font: 400 14px var(--ui); cursor: pointer; }
+.files-info { display: flex; align-items: center; gap: 12px; min-height: 36px; margin-bottom: 10px; }
+.files-info .file-meta { margin-left: auto; }
+.files-tabs { display: flex; padding: 3px; border-radius: 10px; background: var(--surface); }
+.files-tabs button { padding: 6px 12px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font: 500 13px/1.2 var(--ui); cursor: pointer; }
+.files-tabs button.on { background: var(--surface-2); color: var(--text); }
+.file-code { display: flex; border-radius: 12px; background: var(--code-bg); font: 400 calc(var(--chat-fs) * 0.93)/1.55 var(--mono); overflow: hidden; }
+.file-code pre { margin: 0; tab-size: 4; padding: 10px 14px; font: inherit; color: var(--code-fg); overflow-x: auto; overscroll-behavior-x: contain; flex: 1; min-width: 0; }
+.file-code code { font: inherit; padding: 0; background: none; }
+.file-code .file-nums { flex: none; padding: 10px 8px 10px 12px; text-align: right; color: var(--text-3); border-right: 1px solid var(--line); user-select: none; -webkit-user-select: none; overflow: hidden; }
+.files .diff { max-height: none; margin-top: 0; font-size: calc(var(--chat-fs) * 0.93); }
+.file-md { padding: 4px 18px 12px; border-radius: 12px; background: var(--surface); font-size: calc(var(--chat-fs) * 1.07); }
+.file-md img { max-width: 100%; }
+.file-md.msg-body h1 { margin: 12px 0 8px; font-size: 1.7em; }
+.file-md.msg-body h2 { margin: 20px 0 8px; font-size: 1.35em; }
+.file-md.msg-body h3 { margin: 16px 0 6px; font-size: 1.15em; }
+.file-image { display: flex; border-radius: 12px; overflow: auto; background: repeating-conic-gradient(var(--surface) 0 25%, var(--surface-2) 0 50%) 0 0 / 24px 24px; }
+.file-image img { margin: auto; max-width: 100%; max-height: 75dvh; cursor: zoom-in; }
+.file-image.full img { max-width: none; max-height: none; cursor: zoom-out; }
+.tool-file { color: inherit; text-decoration: underline; text-decoration-color: var(--text-3); text-underline-offset: 2px; }
+@media (hover: hover) {
+	a.file-row:hover, .files-act:hover { background: var(--surface-2); }
+	.files-path a:hover { text-decoration: underline; }
+	.tool-file:hover { color: var(--accent-hi); }
+}
 
 /* ---------- chat ---------- */
 
@@ -518,6 +595,14 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 	overflow-wrap: anywhere;
 	margin-top: 4px;
 }
+/* what to do about an error, under the last message only */
+.fixes { display: none; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 4px; }
+.chat-log > .msg-ai.blocked:last-child .fixes { display: flex; }
+.fixes button { padding: 8px 14px; border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); font: 500 13.5px/1.2 var(--ui); cursor: pointer; touch-action: manipulation; }
+.fixes button:disabled { opacity: 0.5; }
+.fixes button small { display: block; margin-top: 3px; font-size: 11.5px; font-weight: 400; color: var(--text-2); }
+.fixes p { flex-basis: 100%; margin: 0; font-size: 13px; color: var(--text-2); }
+@media (hover: hover) { .fixes button:hover:enabled { background: color-mix(in srgb, var(--text) 16%, transparent); } }
 /* yellow: the safeguards flagged it and another model took over; red: they or an API error stopped the turn */
 .msg-ai.flagged { background: color-mix(in srgb, var(--warn) 22%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 45%, transparent); }
 .msg-ai.blocked { background: color-mix(in srgb, var(--danger) 22%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 45%, transparent); }
@@ -568,6 +653,10 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .tool-item > .tool-head::before { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 8px 2px 1px; border-right: 2px solid var(--text-3); border-bottom: 2px solid var(--text-3); transform: rotate(-45deg); transition: transform 0.15s; }
 .tool-item[open] > .tool-head::before { transform: rotate(45deg); }
 .tool-dot { color: var(--ok); margin-right: 6px; font-size: 0.75em; vertical-align: 1px; }
+.tool-bg { display: none; margin: 8px 0 2px; padding: 6px 12px; border: 1px solid var(--line-2); border-radius: 999px; background: none; color: var(--text-2); font: 500 12.5px/1.2 var(--ui); cursor: pointer; }
+.tool-item.running .tool-bg { display: inline-block; }
+.tool-bg:disabled { opacity: 0.5; }
+@media (hover: hover) { .tool-bg:hover { color: var(--text); background: var(--surface-2); } }
 .tool-item.running .tool-dot { color: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
 .tool-name { font-weight: 600; }
 .tool-sum { color: var(--text-2); }
@@ -623,6 +712,9 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .ask-missing { color: var(--danger); }
 
 .chat-img { display: block; margin-top: 6px; }
+/* your message's pictures come first, with the text under them */
+.msg-user:has(.chat-img, .chat-img-expired) { display: flex; flex-direction: column; }
+.msg-user .chat-img, .msg-user .chat-img-expired { order: -1; margin: 0 0 6px; }
 .chat-img img { display: block; max-width: 100%; max-height: 50vh; border-radius: 12px; }
 .chat-img-expired { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: 140px; height: 100px; margin-top: 6px; border-radius: 12px; background: rgba(255, 255, 255, .06); color: rgba(255, 255, 255, .45); font-size: 13px; }
 .chat-img-expired svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
@@ -719,7 +811,7 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .compose-img button svg { width: 10px; height: 10px; stroke-width: 3; }
 .round-btn.attach { background: none; color: var(--text-2); display: none; }
 .round-btn.attach:hover { color: var(--text); }
-.view[data-mode="term"] #compose-attach { display: none; }
+.view:is([data-mode="term"], [data-mode="files"]) #compose-attach { display: none; }
 /* desktop chat: attach sits at the left of the message box instead of in the header */
 @media (hover: hover) and (pointer: fine) {
 	.view[data-mode="chat"] .round-btn.attach { display: inline-flex; }

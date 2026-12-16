@@ -256,6 +256,14 @@ async def check_question(bench: Bench):
 		await card.locator('button', has_text='Submit').click()
 	await bench.last('Done.')
 	assert 'Blue' in await bench.page.locator('#chat-log .ask.done').last.inner_text(), "the card doesn't show the answer"
+	await bench.idle()
+	bench.api.set(tool=('AskUserQuestion', {'questions': [question, question | {'question': 'Which size?', 'header': 'Size'}]}))
+	await bench.send('ask me two things')
+	for answer in ('Green', 'Huge'): # typed, with Enter to go on
+		await card.locator('.ask-other').fill(answer, timeout=15_000)
+		await card.locator('.ask-other').press('Enter')
+	await card.locator('button', has_text='Submit').click()
+	await bench.until(lambda: bench.page.evaluate("[...document.querySelectorAll('#chat-log .ask.done')].pop().innerText"), lambda text: 'Green' in text and 'Huge' in text, 20, 'both typed answers')
 
 
 async def check_retry(bench: Bench):
@@ -265,6 +273,83 @@ async def check_retry(bench: Bench):
 	await bench.send('is anyone there')
 	await bench.until(bench.status, lambda found: re.search(r'trying again \(\d+ of \d+\)', found), 20, 'the retry line')
 	await bench.last('servers are overloaded', 40)
+
+
+async def check_running(bench: Bench):
+	'''A running command is open, also when the page is opened meanwhile, and can go on in the background.'''
+
+	item = bench.page.locator('#chat-log .tool-item').last
+	bench.api.set(tool=('Bash', {'command': 'sleep 60', 'description': 'Wait a moment'}))
+	await bench.send('run something slow')
+	await bench.page.wait_for_selector('#chat-log .tool-item.running[open]', timeout=15_000)
+	await bench.page.reload()
+	await bench.page.wait_for_selector('#chat-log .tool-item.running[open]', timeout=10_000)
+	assert 'sleep 60' in await item.inner_text(), "the command isn't shown"
+	await asyncio.sleep(3) # Claude Code offers the background after a moment
+	await item.locator('.tool-bg').click()
+	await bench.last('Done.', 15)
+	assert await bench.page.locator('#chat-log .group[open]').count() == 0, "the turn's steps didn't fold"
+	await bench.until(lambda: bench.page.inner_text('#view-state'), lambda state: 'shell' in state, 10, 'the header to count the shell')
+
+
+async def check_fixes(bench: Bench):
+	'''The buttons under an error send the message again, bring it back to edit, and switch the model for this session.'''
+
+	fixes = bench.page.locator('#chat-log > .msg-ai.blocked:last-child .fixes')
+	bench.api.set('credit')
+	await bench.send('please work')
+	await bench.last('credit balance')
+	await bench.idle()
+	bench.api.set()
+	await fixes.locator('button', has_text='Try again').click()
+	await bench.last('Done.')
+	bench.api.set('refusal')
+	await bench.send('a delicate matter')
+	await bench.last('safeguards')
+	await bench.idle()
+	await fixes.locator('button', has_text='Edit message').click()
+	assert await bench.page.input_value('#compose-input') == 'a delicate matter', 'the message is not back in the box'
+	await fixes.locator('button', has_text='Switch model').click()
+	await fixes.locator('button', has_text='Sonnet').click(timeout=15_000)
+	await fixes.locator('button', has_text='Try again').wait_for(timeout=20_000)
+	with open(os.path.join(bench.root, 'claude', 'settings.json')) as file:
+		assert 'sonnet' not in file.read(), 'it became the default for new sessions'
+	bench.api.set()
+	await fixes.locator('button', has_text='Try again').click()
+	await bench.last('Done.')
+	assert 'sonnet' in bench.api.model, f'still asks {bench.api.model}'
+	await bench.page.fill('#compose-input', '')
+
+
+async def check_shells(bench: Bench):
+	'''Background commands are listed with what they print, and Stop ends the one it's on, also while Claude works.'''
+
+	for number in (71, 72, 73):
+		bench.api.set(tool=('Bash', {'command': f'echo number {number}; sleep 3{number}', 'description': f'Nap {number}', 'run_in_background': True}))
+		await bench.send(f'start {number}')
+		await bench.last('Done.')
+		await asyncio.sleep(1)
+	await bench.page.locator('#view-state.background').click(timeout=10_000)
+	rows = bench.page.locator('#shells .shell')
+	row  = rows.filter(has_text='Nap 72')
+	await bench.until(lambda: row.inner_text(), lambda text: 'number 72' in text, 10, 'what the command printed')
+	await row.locator('button').click()
+	await row.wait_for(state='detached', timeout=15_000)
+	assert await rows.filter(has_text='Nap 71').count() and await rows.filter(has_text='Nap 73').count(), 'it stopped another one'
+	await bench.page.click('#shells-close')
+	bench.api.set(delay=12)
+	await bench.send('think')
+	await asyncio.sleep(1)
+	await run('tmux', '-L', SOCKET, 'send-keys', '-t', f'={bench.name}:', '-l', 'half a thought') # typed in the terminal
+	await bench.page.click('#view-shells', timeout=10_000)
+	await rows.filter(has_text='Nap 73').locator('button').click()
+	await rows.filter(has_text='Nap 73').wait_for(state='detached', timeout=15_000)
+	await rows.filter(has_text='Nap 71').locator('button').click()
+	await rows.filter(has_text='Nap 71').wait_for(state='detached', timeout=15_000)
+	await bench.page.click('#shells-close')
+	await bench.last('Done.', 25) # stopping them didn't stop Claude
+	await bench.until(bench.screen, lambda screen: '❯\xa0half a thought' in screen, 5, 'the text typed in the terminal to be back')
+	await run('tmux', '-L', SOCKET, 'send-keys', '-t', f'={bench.name}:', 'C-u')
 
 
 async def check_trust(bench: Bench):
@@ -285,7 +370,7 @@ async def main(only: list) -> int:
 	:param only: Names of the checks to run; none runs them all.
 	'''
 
-	checks = {'trust': check_trust, 'permission': check_permission, 'question': check_question, 'activity': check_activity, 'retry': check_retry, 'errors': check_errors, 'plugin': check_plugin, 'login': check_login, 'alerts': check_alerts, 'background': check_background}
+	checks = {'trust': check_trust, 'permission': check_permission, 'question': check_question, 'activity': check_activity, 'retry': check_retry, 'errors': check_errors, 'fixes': check_fixes, 'shells': check_shells, 'plugin': check_plugin, 'login': check_login, 'alerts': check_alerts, 'background': check_background, 'running': check_running}
 	if unknown := set(only) - set(checks):
 		sys.exit(f'no such check: {", ".join(sorted(unknown))}. There is {", ".join(checks)}.')
 	api    = FakeAPI()

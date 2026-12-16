@@ -206,3 +206,14 @@ func TestHandleAddHooks(t *testing.T) {
 		t.Fatalf("missing %v, mode %v, link %v", m, info.Mode(), link.Mode())
 	}
 }
+
+func TestSTTLive(t *testing.T) {
+	for url, want := range map[string]bool{"http://127.0.0.1:8000/v1": true, "https://stt.example.net/v1": true, "https://api.openai.com/v1": false, "https://api.groq.com/openai/v1": false, "https://myopenai.example.com/v1": true} {
+		if got := sttLive(map[string]string{"STT_URL": url}); got != want {
+			t.Errorf("%s: %v, want %v", url, got, want)
+		}
+	}
+	if sttLive(nil) {
+		t.Error("live without a server")
+	}
+}

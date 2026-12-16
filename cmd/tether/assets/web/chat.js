@@ -144,6 +144,37 @@ function previewBlock(text, lang, cls) {
 	return wrap;
 }
 
+// Puts asides (like this one) in italics: each "(" with its ")" in the same paragraph, also around
+// links and code, which keep their own look. "file(s)" and "main()" are no asides.
+function italicAsides(box) {
+	const nodes = [], open = [], asides = [];
+	const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+	let block = null, before = '';
+	for (let node; (node = walk.nextNode());) {
+		const code = node.parentElement.closest('pre, code'), its = node.parentElement.closest('p, li, td, th, h1, h2, h3, h4, h5, h6, blockquote, div');
+		if (its !== block) { open.length = 0; block = its; before = ''; }
+		if (code) { before = node.data.slice(-1) || before; continue; }
+		const n = nodes.push(node) - 1;
+		for (let i = 0; i < node.data.length; i++) {
+			const ch = node.data[i];
+			if (ch === '(') open.push({ n, i, aside: !/[\p{L}\p{N}_]/u.test(before) });
+			else if (ch === ')' && open.length) {
+				const from = open.pop();
+				if (from.aside && !open.some((o) => o.aside) && !(from.n === n && from.i === i - 1)) asides.push([from, { n, i }]);
+			}
+			before = ch;
+		}
+	}
+	for (const [from, to] of asides.reverse()) { // from the end, so the places before stay right
+		for (let n = to.n; n >= from.n; n--) {
+			const part = document.createRange();
+			part.setStart(nodes[n], n === from.n ? from.i : 0);
+			part.setEnd(nodes[n], n === to.n ? to.i + 1 : nodes[n].data.length);
+			if (part.toString().trim()) part.surroundContents(el('i'));
+		}
+	}
+}
+
 function renderMarkdown(target, text) {
 	target.innerHTML = DOMPurify.sanitize(marked.parse(text, { gfm: true }));
 	target.querySelectorAll('pre > code').forEach((code) => {
@@ -216,6 +247,10 @@ async function pollChat(v, now) {
 		const box = $('chat');
 		const nearBottom = !c.live || c.stuck !== false; // at the bottom as of your last scroll: follow new content
 		for (const e of data.events) renderEvent(v, e);
+		if (!c.live && data.state === 'working') { // opened while Claude works: what it's on now is open, as if you had watched it start
+			const last = c.group?.body.lastElementChild;
+			if (last?.matches('.tool-item, .think-item')) { last.open = true; c.followed = last; }
+		}
 		showOutbox(v); // messages still waiting to be sent, at the bottom
 		c.offset = data.offset;
 		c.state = data.state;
@@ -367,13 +402,38 @@ function unfollow(c) {
 // File changes show like Claude Code: outside the folded line, open, as a diff. The turn's line
 // closes before the card and a new one starts after it.
 const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write']);
+// On a running command: Claude Code's Ctrl+B, which leaves it running and lets Claude go on.
+function backgroundButton(v) {
+	const b = el('button', 'tool-bg', 'Run in background');
+	b.type = 'button';
+	b.title = 'Leave it running and let Claude go on';
+	b.onclick = async () => {
+		b.disabled = true;
+		try { await api('/api/key', { name: v.name, key: 'background' }); } catch (x) { toast(x.message); }
+		setTimeout(() => { b.disabled = false; }, 3000); // gone by then if it worked
+	};
+	return b;
+}
+
+// what a tool call is about; a file the file browser can open is a link to it
+function toolSum(v, e) {
+	if (!e.summary) return '';
+	const sum = el('span', 'tool-sum', ' · ');
+	if (!e.file) { sum.append(e.summary); return sum; }
+	const a = el('a', 'tool-file', e.summary);
+	a.href = filesHash(v.name, e.file, EDIT_TOOLS.has(e.name)); // an edit opens at its changes, while they aren't committed
+	a.title = 'Open in Files';
+	sum.append(a);
+	return sum;
+}
+
 const DIFF_PREVIEW = 40;
 
 function editCard(v, e) {
 	endGroup(v);
 	const card = el('div', 'edit-card running');
 	const head = el('div', 'tool-head');
-	head.append(el('span', 'tool-dot', '●'), el('span', 'tool-name', e.name), e.summary ? el('span', 'tool-sum', ` · ${e.summary}`) : '');
+	head.append(el('span', 'tool-dot', '●'), el('span', 'tool-name', e.name), toolSum(v, e));
 	const body = editBody(e);
 	card.append(head, body);
 	$('chat-log').append(card);
@@ -402,7 +462,7 @@ function editResult(t, e) {
 // A diff, from lines prefixed ' ', '-' or '+' (anything else is a gap between parts), or from patch
 // hunks, which number each line. Long diffs show the first lines with a button for the rest. Each
 // line's code is coloured in the file's language, when known.
-function diffView(lines, hunks, lang) {
+function diffView(lines, hunks, lang, all) {
 	const rows = [];
 	if (hunks) {
 		hunks.forEach((h, i) => {
@@ -428,8 +488,8 @@ function diffView(lines, hunks, lang) {
 			wrap.insertBefore(row, wrap.querySelector(':scope > .pv-more'));
 		}
 	};
-	add(0, DIFF_PREVIEW);
-	if (rows.length > DIFF_PREVIEW) {
+	add(0, all ? rows.length : DIFF_PREVIEW);
+	if (!all && rows.length > DIFF_PREVIEW) {
 		const more = el('button', 'pv-more', `▸ show all ${rows.length} lines`);
 		more.type = 'button';
 		more.onclick = () => { add(DIFF_PREVIEW); more.remove(); };
@@ -663,6 +723,8 @@ function renderEvent(v, e) {
 		break;
 	case 'user': {
 		endGroup(v);
+		if (e.text) c.lastSent = { text: unwrapPastes(dropImageTags(e.text)), img: false }; // for the buttons under an error
+		if (e.img) c.lastSent = { text: c.lastSent?.text || '', img: true };
 		const i = e.text ? c.pending.findIndex((p) => pendingMatch(p, e.text.trim())) : -1;
 		if (i >= 0) { // the queued bubble, now delivered: move it to where Claude took it in
 			const [p] = c.pending.splice(i, 1);
@@ -702,6 +764,8 @@ function renderEvent(v, e) {
 		d.append(body, stamp(e.ts), msgCopyButton(e.text));
 		log.append(d);
 		renderMarkdown(body, e.text);
+		italicAsides(body);
+		if (e.error && e.name) body.after(errorButtons(v, e.name));
 		break;
 	}
 	case 'flagged': { // the safeguards flagged it and another model took over
@@ -747,9 +811,10 @@ function renderEvent(v, e) {
 		const g = currentGroup(v);
 		const item = el('details', 'tool-item running'); // collapsed: tap the line for the command and output
 		const head = el('summary', 'tool-head');
-		head.append(el('span', 'tool-dot', '●'), el('span', 'tool-name', e.name), e.summary ? el('span', 'tool-sum', ` · ${e.summary}`) : '');
+		head.append(el('span', 'tool-dot', '●'), el('span', 'tool-name', e.name), toolSum(v, e));
 		item.append(head);
 		if (e.code) item.append(previewBlock(e.code, e.lang));
+		if (e.name === 'Bash') item.append(backgroundButton(v));
 		item.toolName = e.name;
 		g.body.append(item);
 		follow(c, item);
@@ -921,6 +986,12 @@ function askCard(v, e) {
 			texts[i] = other.value.trim();
 			if (!q.multiSelect && texts[i]) { picks[i].clear(); refresh(); }
 		};
+		other.onkeydown = (ev) => { // Enter is the Next or Submit button, and goes on to the next answer
+			if (ev.key !== 'Enter' || ev.isComposing || !answered(i)) return;
+			ev.preventDefault();
+			foot.lastChild.click();
+			if (tabbed && !touch) (panel.querySelector('.ask-other') || panel.querySelector('.ask-foot').lastChild).focus(); // a phone's keyboard would cover the options
+		};
 		panel.append(other);
 		refresh();
 		const foot = el('div', 'ask-foot');
@@ -961,14 +1032,16 @@ let activityTimer = 0;
 const COMPACTING_RE = /^Compacting/; // its status line gets a spinner instead of the typing dots
 function showActivity(txt, activity) {
 	clearInterval(activityTimer);
+	const put = (words, time) => txt.replaceChildren(words, el('i', null, `(${time})`));
 	txt.textContent = activity || 'Working…';
-	const m = /^(.*\()(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?\)$/.exec(activity || '');
+	const m = /^(.* )\((?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?\)$/.exec(activity || '');
 	if (!m || !(m[2] || m[3] || m[4])) return;
+	put(m[1], activity.slice(m[1].length + 1, -1));
 	const start = Date.now() - ((+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0)) * 1000;
 	activityTimer = setInterval(() => {
 		if (!txt.isConnected) { clearInterval(activityTimer); return; }
 		const t = Math.floor((Date.now() - start) / 1000), h = Math.floor(t / 3600), min = Math.floor(t % 3600 / 60), sec = t % 60;
-		txt.textContent = m[1] + (h ? `${h}h ${min}m` : min ? `${min}m ${sec}s` : `${sec}s`) + ')';
+		put(m[1], h ? `${h}h ${min}m` : min ? `${min}m ${sec}s` : `${sec}s`);
 	}, 1000);
 }
 
