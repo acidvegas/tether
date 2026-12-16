@@ -624,11 +624,11 @@ function renderEvent(v, e) {
 	switch (e.k) {
 	case 'queued': {
 		// sent while Claude works: show it now, marked queued, until Claude takes it in
-		const sent = c.pending.find((p) => p.sent && pendingMatch(p, e.text));
+		const sent = c.pending.find((p) => p.sent && (!e.text || pendingMatch(p, e.text))); // no text: sent during a compaction
 		if (sent) { // already on screen from the compose box: just mark it queued
 			sent.sent = false;
 			sent.wrap.classList.add('queued');
-			if (sent.imgKey === undefined && e.text.includes('<pasted_content')) { // Claude took it as a paste: fold it like one
+			if (sent.imgKey === undefined && e.text?.includes('<pasted_content')) { // Claude took it as a paste: fold it like one
 				const bubble = userBubble(e.text, true);
 				bubble.append(el('div', 'msg-time'), msgCopyButton(unwrapPastes(e.text)));
 				sent.wrap.replaceChildren(bubble);
@@ -636,6 +636,7 @@ function renderEvent(v, e) {
 			sent.wrap.querySelector('.msg-time').textContent = 'Queued';
 			break;
 		}
+		if (!e.text) break; // typed elsewhere: it shows once Claude takes it in
 		const wrap = el('div', 'msg-user-wrap queued');
 		const up = uploadImages(v, e.text);
 		const bubble = userBubble(up.text, true);

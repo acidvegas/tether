@@ -248,6 +248,10 @@ func TestQueueOperations(t *testing.T) {
 	if ev := lineEvents([]byte(paste), 0); len(ev) != 1 || ev[0].K != "queued" || ev[0].Text != "<pasted_content id=\"a4d8\">\nline 1\nline 2\n</pasted_content>" {
 		t.Fatalf("pasted enqueue = %+v", ev)
 	}
+	compacting := `{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-16T08:41:54.491Z"}` // sent during a compaction
+	if ev := lineEvents([]byte(compacting), 0); len(ev) != 1 || ev[0].K != "queued" || ev[0].Text != "" {
+		t.Fatalf("enqueue without text = %+v", ev)
+	}
 	task := `{"type":"queue-operation","operation":"enqueue","content":"<task-notification>x</task-notification>"}`
 	rm := `{"type":"queue-operation","operation":"remove","reason":"absorbed_mid_turn","content":"hi"}`
 	for _, l := range []string{task, rm} {
