@@ -1,11 +1,18 @@
+// tether - Developed by acidvegas in Go (https://github.com/acidvegas)
+// cmd/tether/switch.go
+
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -14,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -138,10 +146,15 @@ var restrictionFlags = setOf("--allowed-tools --allowedTools --disallowed-tools 
 
 func effortArgOK(e string) bool { return e == "ultracode" || effortOK(e) }
 
+// oneShotFlags only make sense for the launch that named them: which session to
+// start or fork, and where to rewind it. A restart resumes the transcript instead.
+var oneShotFlags = setOf("-r --resume -c --continue --session-id --fork-session --resume-session-at --rewind-files")
+
 // switchArgv builds the argv that restarts a chat on its transcript with a new
-// model and effort. base[0] is the program. Resume/continue/model/effort flags
-// and the positional prompt (which must not be sent again) are dropped;
-// everything else, including --settings and --mcp-config pairs, is kept in order.
+// model and effort. base[0] is the program. Resume/continue and the other
+// one-shot launch flags, model/effort flags and the positional prompt (which
+// must not be sent again) are dropped, with their values; everything else,
+// including --settings and --mcp-config pairs, is kept in order.
 //
 // It fails closed, returning an error when it cannot be sure what a token is:
 //   - an unknown flag (not in the arity tables), including combined short
@@ -186,7 +199,7 @@ func switchArgv(base []string, transcriptID, model, effort string) ([]string, er
 		if !known || (!strings.HasPrefix(name, "--") && hasEq) {
 			return nil, errors.New("unknown flag " + name)
 		}
-		drop := name == "--resume" || name == "-r" || name == "--continue" || name == "-c" || name == "--model" || name == "--effort"
+		drop := oneShotFlags[name] || name == "--model" || name == "--effort"
 		var vals []string
 		if hasEq {
 			ambiguous = listFlags[name] && restrictionFlags[name]
@@ -276,8 +289,12 @@ func saveChoice(id string, c ChatChoice) error {
 	if err != nil {
 		return err
 	}
+	defer choiceVersion.Add(1)
 	return writeAtomic(p, out)
 }
+
+// choiceVersion changes whenever a choice is saved, so values read from them are read again.
+var choiceVersion atomic.Int64
 
 func loadChoice(id string) (ChatChoice, bool) {
 	var c ChatChoice
@@ -331,6 +348,7 @@ type pendingSwitch struct {
 	tid string // the chat's transcript when asked, so a new chat reusing the name doesn't inherit it
 
 	force    bool       // fire even with background work running
+	killed   time.Time  // when the old process was ended, so only hooks after it confirm
 	fired    time.Time  // when the chat was restarted
 	ended    time.Time  // when it finished
 	flushAt  time.Time  // held messages go out from then on
@@ -339,6 +357,33 @@ type pendingSwitch struct {
 }
 
 func (p *pendingSwitch) active() bool { return p.Status == "pending" || p.Status == "switching" }
+
+// queuedNow is how many messages hold a switch in Claude Code's own queue: only counted while
+// Claude is idle (while it works, the busy warning says it all).
+func (sw *switcher) queuedNow(name, state string) int {
+	if sw.queued == nil || state != "idle" {
+		return 0
+	}
+	return sw.queued(name)
+}
+
+// busy says whether a chat has a switch under way or messages still to type for it: its session
+// may be gone from tmux for a moment (restarting), and its files must stay.
+func (sw *switcher) busy(name string) bool {
+	sw.mu.Lock()
+	defer sw.mu.Unlock()
+	p := sw.pending[name]
+	return p != nil && (p.active() || p.flushing || len(p.Held) > 0)
+}
+
+// typing says whether a switch is restarting the chat (until the new process confirms) or has held
+// messages to type now that it's over.
+func (sw *switcher) typing(name string) bool {
+	sw.mu.Lock()
+	defer sw.mu.Unlock()
+	p := sw.pending[name]
+	return p != nil && (p.Status == "switching" || p.flushing || (!p.active() && len(p.Held) > 0))
+}
 
 // switchPlan is how a switch will happen: typed (ultracode only) or by restarting the chat.
 type switchPlan struct {
@@ -356,28 +401,44 @@ type switchPlan struct {
 // switcher runs per-chat model, effort and ultracode switches. Its functions are fields so tests
 // can fake tmux, Claude Code and the clock.
 type switcher struct {
-	mu      sync.Mutex
-	tickMu  sync.Mutex // one tick at a time
-	pending map[string]*pendingSwitch
-	ultra   map[string]bool // ultracode as tether last set or saw it typed, by transcript id
-	lastUlt map[string]bool // ultracode last shown for each chat, for when its transcript can't be read
+	mu       sync.Mutex
+	tickMu   sync.Mutex // one tick at a time
+	pending  map[string]*pendingSwitch
+	ultra    map[string]bool // ultracode as tether last set or saw it typed, by transcript id
+	lastUlt  map[string]bool // ultracode last shown for each chat, for when its transcript can't be read
+	savedUlt map[string]bool // ultracode read from saved choices, by transcript id, for savedVer
+	savedVer int64
+	ended    map[string]endMark // how each chat's last switch ended, for a page that missed it
 
 	now      func() time.Time
 	kill     func(string) error
 	start    func(name, dir string, argv []string) error
 	typeText func(name, text string) error
 	state    func(name string) (st, background string, waiting bool) // st "" when the chat is gone
-	send     func(name, text string) error                           // a held message, through the normal send path
+	send     func(name, text string) error                           // a held message, past the same guards as a message sent from the page (readyForText)
 	model    func(name string) *SessionModel
 	argv     func(name string) ([]string, error)
 	info     func(name string) (dir, transcriptID string, ok bool) // id as soon as Claude Code starts; ok once it has a transcript
 	pane     func(name string) string
 	alive    func(name string) bool
-	forget   func(name string) // drop the model last reported, so only the restarted process can confirm
+	forget   func(name string)           // drop the model last reported, so only the restarted process can confirm
+	queued   func(name string) int       // messages waiting in Claude Code's own input queue
+	hook     func(name string) HookState // what Claude Code's hooks last reported
+}
+
+// endMark is how a chat's last switch ended (done, failed, cancelled, or lost in a tether restart).
+type endMark struct {
+	tid, status string
 }
 
 func newSwitcher(s *server) *switcher {
 	typeIn := func(name, text string) error { return sendText(name, text, false) }
+	sendIn := func(name, text string) error {
+		if err := readyForText(name); err != nil {
+			return err
+		}
+		return sendText(name, text, false)
+	}
 	return &switcher{
 		pending: map[string]*pendingSwitch{},
 		ultra:   map[string]bool{},
@@ -388,7 +449,7 @@ func newSwitcher(s *server) *switcher {
 			return newSessionNamed(name, dir, argv)
 		},
 		typeText: typeIn,
-		send:     typeIn,
+		send:     sendIn,
 		state:    s.switchState,
 		model:    sessionModel,
 		argv:     sessionArgv,
@@ -396,6 +457,8 @@ func newSwitcher(s *server) *switcher {
 		pane:     paneText,
 		alive:    sessionExists,
 		forget:   func(name string) { os.Remove(filepath.Join(modelDir(), name+".json")) },
+		queued:   s.switchQueued,
+		hook:     func(name string) HookState { return readStates()[name] },
 	}
 }
 
@@ -439,6 +502,103 @@ func (s *server) switchInfo(name string) (string, string, bool) {
 		return dir, l.SessionID, true
 	}
 	return "", "", false
+}
+
+// switchQueued counts the messages waiting in Claude Code's own input queue (typed while it
+// worked, taken in when its turn ends): a restart then would lose them. Only operations since the
+// process started and, once Claude is idle, since its turn ended count: whatever was queued before
+// then was taken in (background task notifications are enqueued without a matching dequeue). Any
+// queue operation moments ago still holds the switch, until the hooks have had time to report the
+// turn it starts.
+func (s *server) switchQueued(name string) int {
+	live, _, err := s.live()
+	if err != nil {
+		return 0
+	}
+	for _, l := range live {
+		if l.Name != name {
+			continue
+		}
+		st, ok := readStates()[name]
+		if !ok || st.Transcript == "" {
+			return 0
+		}
+		if _, ok := transcripts.byPath(st.Transcript); !ok {
+			return 0
+		}
+		// Claude Code runs the Stop hook before it takes in what was queued during the turn (a
+		// fraction of a second later), so the turn end only clears the queue once queueSettle has
+		// passed since it
+		since := l.Created
+		if st.State == "idle" && st.when().After(since) && time.Since(st.when()) >= queueSettle {
+			since = st.when()
+		}
+		n, last := queueDepth(st.Transcript, since)
+		if n == 0 && time.Since(last) < queueSettle {
+			n = 1
+		}
+		return n
+	}
+	return 0
+}
+
+// queueSettle is how long after the last queue operation a switch still waits.
+const queueSettle = 3 * time.Second
+
+// queueTail is how much of a transcript's end queueDepth reads.
+const queueTail = 1 << 20
+
+// queueDepth replays the queue operations Claude Code writes to a transcript since a time: enqueue
+// adds a message (not a background task notification), dequeue and remove take one, popAll (the
+// queue pulled back into the input box) empties it. It returns the messages left and the time of
+// the last queue operation, counted or not.
+func queueDepth(path string, since time.Time) (int, time.Time) {
+	var last time.Time
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, last
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err == nil && info.Size() > queueTail {
+		f.Seek(info.Size()-queueTail, 0)
+	}
+	data, _ := io.ReadAll(io.LimitReader(f, queueTail))
+	n := 0
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		if !bytes.Contains(line, []byte(`"queue-operation"`)) {
+			continue
+		}
+		var q struct {
+			Type    string `json:"type"`
+			Op      string `json:"operation"`
+			TS      string `json:"timestamp"`
+			Content string `json:"content"`
+		}
+		if json.Unmarshal(line, &q) != nil || q.Type != "queue-operation" {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339Nano, q.TS)
+		if err != nil {
+			continue
+		}
+		if t.After(last) {
+			last = t
+		}
+		if t.Before(since) {
+			continue
+		}
+		switch q.Op {
+		case "enqueue":
+			if !strings.HasPrefix(strings.TrimSpace(q.Content), "<task-notification>") {
+				n++
+			}
+		case "dequeue", "remove":
+			n = max(0, n-1)
+		case "popAll":
+			n = 0
+		}
+	}
+	return n, last
 }
 
 func paneText(name string) string {
@@ -614,10 +774,24 @@ func (sw *switcher) ultracode(name string) bool {
 	}
 	on, ok := sw.ultra[tid]
 	if !ok {
-		c, _ := loadChoice(tid)
-		on = c.Ultracode
+		on = sw.savedUltLocked(tid)
 	}
 	sw.rememberUltLocked(name, on)
+	return on
+}
+
+// savedUltLocked is ultracode from a transcript's saved choice, read once and kept in memory until
+// any choice is saved again (the chat poll asks every few seconds).
+func (sw *switcher) savedUltLocked(tid string) bool {
+	if v := choiceVersion.Load(); sw.savedUlt == nil || sw.savedVer != v {
+		sw.savedUlt, sw.savedVer = map[string]bool{}, v
+	}
+	on, ok := sw.savedUlt[tid]
+	if !ok {
+		c, _ := loadChoice(tid)
+		on = c.Ultracode
+		sw.savedUlt[tid] = on
+	}
 	return on
 }
 
@@ -649,12 +823,19 @@ func (sw *switcher) setUltra(name, tid string, on bool) {
 
 var ultraTypedRe = regexp.MustCompile(`^/effort ultracode( on| off)?$`)
 
-// noteSent tracks an "/effort ultracode [on|off]" typed into a chat, so its chip stays right.
+// noteSent tracks an "/effort ultracode [on|off]" typed into a chat, so its chip stays right. Claude
+// Code leaves ultracode off on a model without xhigh effort, so "on" counts only when the model
+// the status line reports takes xhigh (or isn't reported yet).
 func (sw *switcher) noteSent(name, text string) {
 	text = strings.TrimSpace(text)
-	if ultraTypedRe.MatchString(text) {
-		sw.setUltra(name, "", !strings.HasSuffix(text, " off"))
+	if !ultraTypedRe.MatchString(text) {
+		return
 	}
+	on := !strings.HasSuffix(text, " off")
+	if m := sw.model(name); on && m != nil && !slices.Contains(effortLevels(m.ID), "xhigh") {
+		return
+	}
+	sw.setUltra(name, "", on)
 }
 
 // setPlanMode makes a validated argv run in plan mode, replacing any other --permission-mode.
@@ -704,11 +885,8 @@ func (sw *switcher) plan(name string, req SwitchReq) (switchPlan, error) {
 		base = setPlanMode(base)
 	}
 	p.model, p.effort = req.Model, req.Effort
-	if req.Model == "" { // keep the model it runs
-		p.model = flagValue(base, "--model")
-		if p.model == "" && p.cur != nil && modelArgRe.MatchString(p.cur.ID) {
-			p.model = p.cur.ID
-		}
+	if req.Model == "" || (p.cur != nil && resolved.Model == p.cur.ID) { // keep the model it runs
+		p.model = keptModel(base, p.cur)
 		if p.effort == "" { // and its effort
 			if e := flagValue(base, "--effort"); e != "" && effortOK(e) {
 				p.effort = e
@@ -734,6 +912,22 @@ func (sw *switcher) plan(name string, req SwitchReq) (switchPlan, error) {
 	return p, nil
 }
 
+// keptModel is the --model for a restart that keeps the chat's model: the exact version it runs,
+// so an effort change on claude-opus-4-7 doesn't move it to whatever "opus" means today. A 1M
+// context the command asked for ("opus[1m]") stays. With the model not reported (or not a plain
+// id) it's the command's own --model, if any.
+func keptModel(base []string, cur *SessionModel) string {
+	own := flagValue(base, "--model")
+	if cur == nil || !modelArgRe.MatchString(cur.ID) {
+		return own
+	}
+	id := cur.ID
+	if strings.HasSuffix(own, "[1m]") && !strings.HasSuffix(id, "[1m]") && modelArgRe.MatchString(id+"[1m]") {
+		id += "[1m]"
+	}
+	return id
+}
+
 // switchRestarts says whether a request (with its model resolved) restarts Claude Code. A request
 // that changes nothing doesn't: at most it makes the current choice the default.
 func switchRestarts(cur *SessionModel, curUltra bool, req SwitchReq) bool {
@@ -757,7 +951,9 @@ func (sw *switcher) request(name string, req SwitchReq) (string, error) {
 	sw.mu.Lock()
 	defer sw.mu.Unlock()
 	var unsent []string
-	if p := sw.pending[name]; p != nil && !sw.staleLocked(p, tid) {
+	if p := sw.pending[name]; p != nil && sw.staleLocked(p, tid) {
+		sw.dropLocked(name, p, "the chat changed") // an earlier chat's: its messages go to the home screen
+	} else if p != nil {
 		if p.active() || p.flushing || len(p.Held) > 0 {
 			return "", errSwitchPending
 		}
@@ -784,6 +980,7 @@ func (sw *switcher) cancel(name string) error {
 		return errors.New("The switch has already started.")
 	}
 	p.Status, p.ended, p.flushAt = "cancelled", sw.now(), sw.now()
+	sw.markEndLocked(name, p.tid, "cancelled")
 	sw.persist(name, p)
 	return nil
 }
@@ -805,10 +1002,16 @@ func (sw *switcher) dismiss(name string) error {
 	return nil
 }
 
-// dropLocked forgets a record whose chat is gone or changed, saying what messages went with it.
+// dropLocked forgets a record whose chat is gone or changed. Messages it still had (held for the
+// switch, or ones that couldn't be sent) move to the home screen's unsent list.
 func (sw *switcher) dropLocked(name string, p *pendingSwitch, why string) {
-	if n, u := len(p.Held), len(p.Unsent); n+u > 0 {
-		log.Printf("switch %s: %s; dropped %d held and %d unsent message(s)", name, why, n, u)
+	if texts := append(slices.Clone(p.Unsent), p.Held...); len(texts) > 0 {
+		log.Printf("switch %s: %s; %d message(s) kept as unsent", name, why, len(texts))
+		msg := fmt.Sprintf("Couldn't send them: %s.", why)
+		if p.Status == "failed" && p.Err != "" {
+			msg = p.Err
+		}
+		saveUnsent(name, msg, texts, sw.now())
 	}
 	sw.removeLocked(name)
 }
@@ -822,6 +1025,7 @@ func (sw *switcher) drop(name string) {
 	sw.mu.Lock()
 	defer sw.mu.Unlock()
 	sw.removeLocked(name)
+	delete(sw.ended, name)
 }
 
 func (sw *switcher) removeLocked(name string) {
@@ -891,6 +1095,85 @@ func (sw *switcher) persist(name string, p *pendingSwitch) {
 	}
 }
 
+// unsentDir holds messages held for a switch whose chat ended (or whose name went to a new chat)
+// before they could be typed: one file each, listed on the home screen until dismissed.
+func unsentDir() string { return filepath.Join(stateDir(), "unsent") }
+
+// unsentRecord is one chat's messages that a switch couldn't send.
+type unsentRecord struct {
+	ID    string   `json:"id"`
+	Name  string   `json:"name"`
+	Error string   `json:"error"`
+	Texts []string `json:"texts"`
+	At    int64    `json:"at"` // unix ms
+}
+
+var unsentIDRe = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+// maxUnsent caps the list; the oldest go first.
+const maxUnsent = 20
+
+func saveUnsent(name, why string, texts []string, at time.Time) {
+	var b [8]byte
+	rand.Read(b[:])
+	r := unsentRecord{ID: hex.EncodeToString(b[:]), Name: name, Error: why, Texts: texts, At: at.UnixMilli()}
+	data, _ := json.Marshal(r)
+	if err := writeAtomic(filepath.Join(unsentDir(), r.ID+".json"), data); err != nil {
+		log.Printf("switch %s: saving unsent messages: %v", name, err)
+		return
+	}
+	if all := listUnsent(); len(all) > maxUnsent {
+		for _, old := range all[:len(all)-maxUnsent] {
+			os.Remove(filepath.Join(unsentDir(), old.ID+".json"))
+		}
+	}
+}
+
+// listUnsent returns the saved unsent messages, oldest first.
+func listUnsent() []unsentRecord {
+	out := []unsentRecord{}
+	entries, _ := os.ReadDir(unsentDir())
+	for _, e := range entries {
+		id, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok || !unsentIDRe.MatchString(id) {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(unsentDir(), e.Name()))
+		var r unsentRecord
+		if err != nil || json.Unmarshal(data, &r) != nil || r.ID != id || len(r.Texts) == 0 {
+			continue
+		}
+		out = append(out, r)
+	}
+	slices.SortFunc(out, func(a, b unsentRecord) int { return cmp.Or(cmp.Compare(a.At, b.At), strings.Compare(a.ID, b.ID)) })
+	return out
+}
+
+func dismissUnsent(id string) error {
+	if !unsentIDRe.MatchString(id) {
+		return errors.New("unknown unsent messages")
+	}
+	if err := os.Remove(filepath.Join(unsentDir(), id+".json")); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// handleUnsentDismiss forgets unsent messages listed on the home screen.
+func (s *server) handleUnsentDismiss(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID string `json:"id"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if err := dismissUnsent(req.ID); err != nil {
+		httpError(w, err, http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
 // recover runs once when tether starts. A switch saved by the previous run is dropped (the page
 // says so). Its held messages go to the chat if it's still the same one; if tether can't tell
 // yet, they stay as unsent; if the chat is gone or is a new one, they're dropped with it, logged.
@@ -905,12 +1188,23 @@ func (sw *switcher) recover() {
 		data, err := os.ReadFile(path)
 		os.Remove(path)
 		var hf heldFile
-		if err != nil || json.Unmarshal(data, &hf) != nil || len(hf.Held)+len(hf.Unsent) == 0 {
+		if err != nil || json.Unmarshal(data, &hf) != nil {
 			continue
 		}
 		_, tid, _ := sw.info(name)
 		if !sw.alive(name) || (tid != "" && tid != hf.TID) {
-			log.Printf("switch %s: dropped a switch left by the last run with %d held and %d unsent message(s): the chat is gone or is a new one", name, len(hf.Held), len(hf.Unsent))
+			if texts := append(slices.Clone(hf.Unsent), hf.Held...); len(texts) > 0 {
+				log.Printf("switch %s: dropped a switch left by the last run: the chat is gone or is a new one; %d message(s) kept as unsent", name, len(texts))
+				saveUnsent(name, "Couldn't send them: tether restarted, and the chat ended or changed meanwhile.", texts, sw.now())
+			}
+			continue
+		}
+		sw.mu.Lock()
+		if hf.Status == "pending" || hf.Status == "switching" {
+			sw.markEndLocked(name, hf.TID, "lost")
+		}
+		sw.mu.Unlock()
+		if len(hf.Held)+len(hf.Unsent) == 0 {
 			continue
 		}
 		now := sw.now()
@@ -970,6 +1264,10 @@ func (sw *switcher) run(ctx context.Context) {
 
 // tick moves every switch along: fires pending ones whose chat is idle, confirms restarted ones,
 // types held messages and forgets finished ones.
+//
+// Each chat's step holds its terminal (screenLocks, see withScreen in screens.go), so what the
+// switcher types or restarts never mixes with a screen tether drives there, like the error card's
+// model picker. Lock order: tickMu, then the chat's screen lock, then mu.
 func (sw *switcher) tick() {
 	sw.tickMu.Lock()
 	defer sw.tickMu.Unlock()
@@ -981,8 +1279,51 @@ func (sw *switcher) tick() {
 	sw.mu.Unlock()
 	slices.Sort(names)
 	for _, n := range names {
+		// a screen tether is driving in chat n (withScreen: the error card's model picker, /tasks)
+		// makes this wait until it's closed, bounded by that screen's own timeouts, about 15 s at
+		// most; meanwhile a kill (drop takes tickMu) and the chats after n wait too
+		unlock := lockScreen(n)
 		sw.step(n)
+		unlock()
 	}
+}
+
+// lockScreen takes a chat's terminal, as withScreen does, and returns what gives it back.
+func lockScreen(name string) func() {
+	m, _ := screenLocks.LoadOrStore(name, &sync.Mutex{})
+	mu := m.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+// errSwitchUnderWay refuses the screens tether drives in a chat (the error card's model picker,
+// stopping a background command) while a switch has it, or still has messages to type there.
+var errSwitchUnderWay = errors.New("a model switch is under way: try again once it's done")
+
+// switchBusy says whether a chat has a model switch under way, pending included: the error card's
+// model picker waits for it, since the switch restarts on a model of its own.
+func (s *server) switchBusy(name string) bool { return s.sw != nil && s.sw.busy(name) }
+
+// switchTyping says whether a model switch is in the chat's terminal right now: restarting it and
+// waiting for the new process, or typing the messages it held. Only then do other screens wait. A
+// switch that is only pending may itself be waiting for background work, which /tasks stops.
+func (s *server) switchTyping(name string) bool { return s.sw != nil && s.sw.typing(name) }
+
+// yield gives way to a model picked from the error card (screens.go) while a switch of ours was
+// only pending: ours planned to keep the model the chat had then, so firing it would undo the
+// pick. It ends as failed, saying so, and its held messages go out as after any switch. It runs
+// with the chat's screen lock held, so the switch can't be firing meanwhile.
+func (sw *switcher) yield(name string) {
+	sw.mu.Lock()
+	defer sw.mu.Unlock()
+	p := sw.pending[name]
+	if p == nil || p.Status != "pending" {
+		return
+	}
+	now := sw.now()
+	p.Status, p.Err, p.ended, p.flushAt = "failed", "Not switched: this session's model was changed from the error card meanwhile.", now, now
+	sw.markEndLocked(name, p.tid, "failed")
+	sw.persist(name, p)
 }
 
 func (sw *switcher) step(name string) {
@@ -1011,8 +1352,9 @@ func (sw *switcher) step(name string) {
 			sw.finish(name, p, "failed", "Couldn't switch: the chat changed before the switch could run.", 0)
 			break
 		}
+		queued := sw.queuedNow(name, st) // Claude takes these in as soon as its turn ends
 		sw.mu.Lock()
-		ready := p.Status == "pending" && st == "idle" && !waiting && (bg == "" || p.force)
+		ready := p.Status == "pending" && st == "idle" && !waiting && ((queued == 0 && bg == "") || p.force)
 		if ready {
 			p.Status = "switching"
 		}
@@ -1029,9 +1371,9 @@ func (sw *switcher) step(name string) {
 		sw.mu.Lock()
 		if sw.pending[name] == p {
 			if st == "" {
-				sw.dropLocked(name, p, "the chat is gone")
+				sw.dropLocked(name, p, "the chat ended")
 			} else if sw.staleLocked(p, tid) {
-				sw.dropLocked(name, p, "the name went to a new chat")
+				sw.dropLocked(name, p, "the chat changed")
 			}
 		}
 		sw.mu.Unlock()
@@ -1046,8 +1388,29 @@ func (sw *switcher) finish(name string, p *pendingSwitch, status, msg string, se
 	now := sw.now()
 	p.Status, p.Err, p.ended, p.flushAt = status, msg, now, now.Add(settle)
 	if sw.pending[name] == p {
+		sw.markEndLocked(name, p.tid, status)
 		sw.persist(name, p)
 	}
+}
+
+func (sw *switcher) markEndLocked(name, tid, status string) {
+	if sw.ended == nil {
+		sw.ended = map[string]endMark{}
+	}
+	sw.ended[name] = endMark{tid, status}
+}
+
+// lastEnded is how the chat's last switch ended, if tether remembers: done, failed, cancelled, or
+// lost (dropped by a tether restart). A page that asked for a switch and missed its end uses it.
+func (sw *switcher) lastEnded(name string) string {
+	_, tid, _ := sw.info(name)
+	sw.mu.Lock()
+	defer sw.mu.Unlock()
+	e, ok := sw.ended[name]
+	if !ok || (tid != "" && e.tid != "" && e.tid != tid) {
+		return ""
+	}
+	return e.status
 }
 
 // settle types the held messages of a finished switch, and forgets it once they're out and it's
@@ -1153,6 +1516,7 @@ func (sw *switcher) fire(name string, p *pendingSwitch) {
 		return
 	}
 	still := modelLabel(pl.cur, pl.curUltra)
+	killed := sw.now()
 	if err := sw.kill(name); err != nil {
 		sw.finish(name, p, "failed", fmt.Sprintf("Couldn't switch: %v. Still on %s.", err, still), 0)
 		return
@@ -1174,12 +1538,14 @@ func (sw *switcher) fire(name string, p *pendingSwitch) {
 	sw.mu.Lock()
 	sw.ultra[pl.tid] = p.Req.Ultracode
 	sw.rememberUltLocked(name, p.Req.Ultracode)
-	p.plan, p.fired = pl, sw.now()
+	p.plan, p.killed, p.fired = pl, killed, sw.now()
 	sw.mu.Unlock()
 }
 
 // confirm finishes a restarted switch once the status line reports it, or fails it after
-// confirmWait; a chat whose new process exited goes back to its own command.
+// confirmWait; a chat whose new process exited goes back to its own command. Without the status
+// line (no model was ever reported for the chat, so `tether limits` isn't set up), the new process
+// resuming the transcript is all there is to see: its SessionStart hook with source resume.
 func (sw *switcher) confirm(name string, p *pendingSwitch) {
 	pl := p.plan
 	if !sw.alive(name) {
@@ -1201,7 +1567,15 @@ func (sw *switcher) confirm(name string, p *pendingSwitch) {
 		sw.finish(name, p, "failed", msg, restoreSettle)
 		return
 	}
-	if modelConfirmed(sw.model(name), p.Req) {
+	m := sw.model(name)
+	ok := modelConfirmed(m, p.Req)
+	if !ok && pl.cur == nil && m == nil && sw.hook != nil {
+		// by the millisecond: the old process's own resume hook may be from the same second as the kill
+		h := sw.hook(name)
+		after := h.At >= p.killed.UnixMilli() || (h.At == 0 && h.Updated > p.killed.Unix())
+		ok = h.Event == "SessionStart" && h.Source == "resume" && after
+	}
+	if ok {
 		msg := ""
 		if p.Req.MakeDefault {
 			msg = sw.makeDefault(name, p.Req)
@@ -1225,6 +1599,7 @@ func (s *server) modelInfo(name string) map[string]any {
 		out["id"], out["name"], out["effort"] = m.ID, m.Name, m.Effort
 	}
 	out["ultracode"] = s.sw.ultracode(name)
+	out["ended"] = s.sw.lastEnded(name)
 	if v, ok := s.sw.view(name); ok {
 		if v.Status != "" {
 			out["requested"], out["status"], out["error"] = v.Req, v.Status, v.Err
@@ -1239,8 +1614,8 @@ func (s *server) modelInfo(name string) map[string]any {
 		if v.Status == "pending" {
 			st, bg, waiting := s.sw.state(name)
 			ws := []Warning{}
-			for _, w := range switchWarnings(SwitchInput{State: st, Background: bg, Waiting: waiting}) {
-				if w.Kind == "busy" || w.Kind == "waiting" || w.Kind == "background" {
+			for _, w := range switchWarnings(SwitchInput{State: st, Background: bg, Waiting: waiting, Queued: s.sw.queuedNow(name, st)}) {
+				if w.Kind == "busy" || w.Kind == "waiting" || w.Kind == "background" || w.Kind == "queued" {
 					ws = append(ws, w)
 				}
 			}
@@ -1255,6 +1630,7 @@ func (s *server) switchInput(name string, req SwitchReq) SwitchInput {
 	in := SwitchInput{Cur: s.sw.model(name), CurUltracode: s.sw.ultracode(name), Req: req, Now: s.sw.now(), Env: os.Getenv}
 	in.TargetID = resolveModel(in.Cur, req.Model)
 	in.State, in.Background, in.Waiting = s.sw.state(name)
+	in.Queued = s.sw.queuedNow(name, in.State)
 	if c := sessionContext(name); c != nil {
 		in.Tokens = c.Tokens
 	}

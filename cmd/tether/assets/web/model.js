@@ -75,9 +75,9 @@ function renderModelChip(v, m) {
 			}
 		}
 	}
-	if (!status && stored && m.id && Date.now() - (stored.at || 0) > 5000) {
+	if (!status && stored && (m.id || m.ended) && Date.now() - (stored.at || 0) > 5000) {
 		localStorage.removeItem(pendingKey(v.name));
-		if (!modelMatches(m, stored)) modelNotice(v.name, LOST_SWITCH);
+		if (lostSwitch(stored, m)) modelNotice(v.name, LOST_SWITCH);
 	}
 	if (!status || status === 'done') {
 		const fb = fallbackText(st.want, m);
@@ -93,7 +93,10 @@ function renderModelChip(v, m) {
 	let text, busy = false, done = false, muted = false;
 	if (status === 'pending') {
 		busy = true;
-		text = (m.warnings || []).some((w) => w.kind === 'background') ? 'Switch pending — waiting for background work' : 'Switch pending'; // "Switching…" is the restart itself
+		const ws = m.warnings || [];
+		text = ws.some((w) => w.kind === 'background') ? 'Switch pending — waiting for background work'
+			: ws.some((w) => w.kind === 'queued') ? 'Switch pending — waiting for queued messages'
+			: 'Switch pending'; // "Switching…" is the restart itself
 	} else if (status === 'switching') {
 		busy = true;
 		text = 'Switching…';
@@ -171,18 +174,32 @@ $('unsent-discard').onclick = () => {
 $('unsent-restore').onclick = async () => {
 	const btn = $('unsent-restore');
 	const name = $('switch-unsent').dataset.name;
-	if (!view || view.name !== name || btn.getAttribute('aria-busy')) return;
+	if (!name || btn.getAttribute('aria-busy')) return;
 	if (unsentConfirm) { dismissUnsent(name); return; }
 	const texts = [...$('unsent-list').children].map((li) => li.textContent);
-	btn.setAttribute('aria-busy', 'true');
-	const ok = await dismissUnsent(name); // first: a failed dismiss leaves them on tether, not in the box too
-	btn.removeAttribute('aria-busy');
-	if (!ok || !view || view.name !== name) return;
+	// Into that chat's saved draft first, so they're kept whichever chat is open by the time tether
+	// answers; then tether forgets them. A failed dismiss takes them back out: they stay on tether.
 	const input = $('compose-input');
-	input.value = [input.value.trimEnd(), ...texts].filter(Boolean).join('\n\n');
-	saveDraft();
-	growCompose();
-	input.focus();
+	const here = () => view?.name === name;
+	const key = draftKey(name);
+	const before = here() ? input.value : localStorage.getItem(key) || '';
+	const after = [before.trimEnd(), ...texts].filter(Boolean).join('\n\n');
+	try { localStorage.setItem(key, after); } catch { if (!here()) { toast("Couldn't keep them on this device."); return; } }
+	if (here()) { input.value = after; growCompose(); }
+	btn.setAttribute('aria-busy', 'true');
+	const ok = await dismissUnsent(name);
+	btn.removeAttribute('aria-busy');
+	if (!ok) {
+		if (here() && input.value === after) { input.value = before; growCompose(); }
+		try {
+			if ((localStorage.getItem(key) || '') === after) {
+				if (before) localStorage.setItem(key, before);
+				else localStorage.removeItem(key);
+			}
+		} catch { /* left as is */ }
+		return;
+	}
+	if (here()) input.focus();
 };
 
 // ---------- the sheet ----------
@@ -291,7 +308,7 @@ function sheetBusy(on) {
 	setText(b.querySelector('.label'), on ? 'Switching…' : applyLabel());
 }
 
-const applyLabel = () => (sheetPick?.warnings || []).some((w) => w.kind === 'busy') ? 'Switch when done' : 'Apply';
+const applyLabel = () => (sheetPick?.warnings || []).some((w) => w.kind === 'busy' || w.kind === 'queued') ? 'Switch when done' : 'Apply';
 
 // The model the sheet would ask for: the typed one when "More models" has text, else the picked alias.
 const pickModel = () => (sheetPick.custom ? sheetPick.custom : sheetPick.model);
@@ -491,7 +508,7 @@ $('sheet-apply').onclick = async () => {
 
 // A switch waiting in this chat: what holds it, and Cancel or "Switch now anyway".
 function sheetPending(m) {
-	const bg = (m.warnings || []).some((w) => w.kind === 'background');
+	const bg = (m.warnings || []).some((w) => w.kind === 'background' || w.kind === 'queued'); // what "Switch now anyway" goes past
 	const what = modelLabel(m.requested || {});
 	setText($('sheet-pending'), m.status === 'switching'
 		? `Switching${what ? ` to ${what}` : ''}…`
@@ -500,6 +517,8 @@ function sheetPending(m) {
 	sheetWarnings(m.status === 'pending' ? m.warnings || [] : []);
 	$('sheet-apply').hidden = true;
 	$('sheet-now').hidden = !(m.status === 'pending' && bg);
+	// forced past Claude Code's own queue, the restart drops what is in it
+	setText($('sheet-now'), (m.warnings || []).some((w) => w.kind === 'queued') ? 'Switch now anyway (queued messages will be lost)' : 'Switch now anyway');
 	$('sheet-cancel').hidden = m.status !== 'pending';
 }
 

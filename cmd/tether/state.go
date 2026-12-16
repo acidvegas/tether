@@ -25,11 +25,21 @@ const idleAfter = 45 * time.Second
 type HookState struct {
 	State      string     `json:"state"` // working, waiting, idle
 	Event      string     `json:"event"`
+	Source     string     `json:"source,omitempty"` // SessionStart: startup, resume, clear, compact
 	SessionID  string     `json:"session_id"`
 	Transcript string     `json:"transcript"`
 	Cwd        string     `json:"cwd"`
 	Updated    int64      `json:"updated"`
+	At         int64      `json:"at,omitempty"`   // when it was written, in unix ms (Updated is whole seconds)
 	Tool       *ChatEvent `json:"tool,omitempty"` // the call PreToolUse reported, kept while a prompt asks about it
+}
+
+// when is the time a state was written: At, or Updated for a state written before At existed.
+func (st HookState) when() time.Time {
+	if st.At > 0 {
+		return time.UnixMilli(st.At)
+	}
+	return time.Unix(st.Updated, 0)
 }
 
 func sessionsDir() string { return filepath.Join(stateDir(), "sessions") }
@@ -231,7 +241,11 @@ func cmdHook() {
 	case in.Event == "Notification":
 		tool = last.Tool
 	}
-	writeState(name, HookState{State: st, Event: in.Event, SessionID: in.SessionID, Transcript: in.Transcript, Cwd: in.Cwd, Updated: time.Now().Unix(), Tool: tool})
+	src := ""
+	if in.Event == "SessionStart" {
+		src = in.Source
+	}
+	writeState(name, HookState{State: st, Event: in.Event, Source: src, SessionID: in.SessionID, Transcript: in.Transcript, Cwd: in.Cwd, Updated: time.Now().Unix(), Tool: tool})
 	if _, ok := pendingRename(name); ok && st == "idle" {
 		if self, err := os.Executable(); err == nil {
 			cmd := exec.Command(self, "rename", name)
@@ -331,6 +345,7 @@ func markAnswered(name string) (undo func()) {
 }
 
 func writeState(name string, st HookState) {
+	st.At = time.Now().UnixMilli()
 	data, _ := json.Marshal(st)
 	writeAtomic(filepath.Join(sessionsDir(), name+".json"), data)
 }
@@ -541,15 +556,21 @@ func readStates() map[string]HookState {
 }
 
 // reapStates deletes state for sessions that no longer exist, plus temp files left by a
-// hook that died mid-write. The grace period covers a session that is still starting.
-func reapStates(live []Session) {
+// hook that died mid-write. The grace period covers a session that is still starting. keep (may be
+// nil) names sessions to leave alone though tmux doesn't list them: a chat a model switch is
+// restarting is gone for a moment, and its files (argv, uploads, held messages) must survive it.
+func reapStates(live []Session, keep func(name string) bool) {
 	alive := map[string]bool{}
 	for _, s := range live {
 		alive[s.Name+".json"] = true
 	}
+	kept := func(file string) bool {
+		name := strings.TrimSuffix(file, ".json")
+		return keep != nil && validName(name) && keep(name)
+	}
 	entries, _ := os.ReadDir(sessionsDir())
 	for _, e := range entries {
-		if alive[e.Name()] {
+		if alive[e.Name()] || kept(e.Name()) {
 			continue
 		}
 		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > 30*time.Second {
@@ -560,7 +581,7 @@ func reapStates(live []Session) {
 	for _, dir := range []string{uploadsDir(), webUseDir(), seenDir(), renameDir(), contextDir(), modelDir(), argvDir(), heldDir()} {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
-			if alive[e.Name()+".json"] || alive[e.Name()] { // context files are named like the session's
+			if alive[e.Name()+".json"] || alive[e.Name()] || kept(e.Name()) { // context files are named like the session's
 				continue
 			}
 			if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > 30*time.Second {

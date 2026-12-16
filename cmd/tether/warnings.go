@@ -1,3 +1,6 @@
+// tether - Developed by acidvegas in Go (https://github.com/acidvegas)
+// cmd/tether/warnings.go
+
 package main
 
 import (
@@ -35,6 +38,7 @@ type SwitchInput struct {
 	State        string
 	Background   string
 	Waiting      bool
+	Queued       int // messages in Claude Code's own queue while it is idle: it takes them in next
 	LimitPct     float64
 	Cache        *CacheState
 	Now          time.Time
@@ -128,7 +132,7 @@ func switchWarnings(in SwitchInput) []Warning {
 	eChanged := effortChanged(in.Cur, in.Req.Effort)
 	resolved := in.Req
 	resolved.Model = target
-	restart := needsRestart(in.Cur, in.CurUltracode, resolved)
+	restart := switchRestarts(in.Cur, in.CurUltracode, resolved) // a request that changes nothing restarts nothing
 
 	if in.Waiting {
 		add("waiting", "Answer Claude's question first.", true)
@@ -138,6 +142,9 @@ func switchWarnings(in SwitchInput) []Warning {
 	}
 	if in.Background != "" {
 		add("background", fmt.Sprintf("Waiting for background work (%s) to finish first.", in.Background), false)
+	}
+	if in.Queued > 0 {
+		add("queued", "Waiting for queued messages to go in first.", false)
 	}
 	if mChanged {
 		if at := compactFor(target, in.Settings, in.Env); in.Tokens > at {
@@ -162,7 +169,25 @@ func switchWarnings(in SwitchInput) []Warning {
 		add("ultracode", fmt.Sprintf("Ultracode runs many agents and uses your limit faster. You're at %d%% of your 5-hour limit.", int(math.Round(in.LimitPct))), false)
 	}
 	if in.Req.MakeDefault {
-		add("default", fmt.Sprintf("New chats will start with %s too.", target), false)
+		if what := defaultLabel(in.Req); what != "" {
+			add("default", fmt.Sprintf("New chats will start with %s too.", what), false)
+		}
 	}
 	return out
+}
+
+// defaultLabel names what making the choice the default saves, as makeDefault types it: the model
+// as asked for (an alias stays an alias), and the effort unless ultracode is on (which /effort
+// can't save). "" when nothing is saved.
+func defaultLabel(r SwitchReq) string {
+	effort := r.Effort != "" && !r.Ultracode
+	switch {
+	case r.Model != "" && effort:
+		return r.Model + " · " + r.Effort
+	case r.Model != "":
+		return r.Model
+	case effort:
+		return r.Effort + " effort"
+	}
+	return ""
 }

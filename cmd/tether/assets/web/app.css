@@ -1120,6 +1120,12 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .unsent-list li { padding-left: 10px; border-left: 2px solid var(--line-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .unsent-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .unsent-actions .btn { min-height: 44px; }
+.unsent-panel { display: grid; gap: 8px; margin: 0 0 12px; }
+.unsent-panel[hidden] { display: none; }
+.home-unsent { border: 1px solid var(--line); border-radius: 12px; }
+.unsent-why { margin: 0 0 6px; color: var(--text-2); font-size: 13px; }
+.home-unsent .unsent-list { max-height: 12em; }
+.home-unsent .unsent-list li { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 
 /* the sheet: a centred card, a bottom sheet on phones */
 .dialog.sheet { width: min(92vw, 440px); padding: 0; overflow: hidden; }

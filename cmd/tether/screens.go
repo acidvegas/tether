@@ -192,6 +192,9 @@ func (s *server) withScreen(name, command, hint string, use func() error) error 
 	mu := m.(*sync.Mutex)
 	mu.Lock()
 	defer mu.Unlock()
+	if s.switchTyping(name) { // a switch got the terminal first: it restarted the chat or types into it (switch.go)
+		return errSwitchUnderWay
+	}
 	if _, ok := panePrompt(name); ok {
 		return errors.New("answer the prompt on screen first")
 	}
@@ -343,6 +346,10 @@ func (s *server) handleShellStop(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
+	if s.switchTyping(req.Name) { // a pending switch may be waiting for this very command, so only then
+		httpError(w, errSwitchUnderWay, http.StatusConflict)
+		return
+	}
 	l, ok := s.liveSessionNamed(req.Name)
 	path, started := sessionTranscript(req.Name)
 	if !ok || !started {
@@ -397,6 +404,10 @@ func (s *server) handleModels(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
 		return
 	}
+	if s.switchBusy(l.Name) {
+		httpError(w, errSwitchUnderWay, http.StatusConflict)
+		return
+	}
 	modelCache.Lock()
 	defer modelCache.Unlock()
 	if len(modelCache.list) == 0 || time.Since(modelCache.at) > 10*time.Minute {
@@ -441,6 +452,10 @@ func (s *server) handleModel(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("wait until Claude is done"), http.StatusConflict)
 		return
 	}
+	if s.switchBusy(l.Name) { // the chip's switch: it restarts the chat with its own model
+		httpError(w, errSwitchUnderWay, http.StatusConflict)
+		return
+	}
 	err := s.withScreen(l.Name, "/model", modelHint, func() error {
 		list := parseModels(paneLines(l.Name))
 		from := slices.IndexFunc(list, func(m modelChoice) bool { return m.marked })
@@ -476,6 +491,9 @@ func (s *server) handleModel(w http.ResponseWriter, r *http.Request) {
 		})
 		if !done {
 			return errors.New("claude code didn't switch: use /model in the terminal")
+		}
+		if s.sw != nil {
+			s.sw.yield(l.Name) // a switch asked for while this ran would undo the pick
 		}
 		return nil
 	})

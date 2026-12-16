@@ -181,6 +181,7 @@ func serve(listen string, skipPermissions, insecure bool, newRoot string) error 
 	mux.HandleFunc("POST /api/switch/cancel", s.handleSwitchCancel)
 	mux.HandleFunc("POST /api/switch/now", s.handleSwitchNow)
 	mux.HandleFunc("POST /api/switch/dismiss", s.handleSwitchDismiss)
+	mux.HandleFunc("POST /api/unsent/dismiss", s.handleUnsentDismiss)
 	mux.HandleFunc("POST /api/online", s.handleOnline)
 	mux.HandleFunc("POST /api/rename", s.handleRename)
 	mux.HandleFunc("POST /api/answer", once(s.handleAnswer))
@@ -378,7 +379,7 @@ func (s *server) live() ([]liveSession, map[string]bool, error) {
 	if s.liveList != nil && time.Since(s.liveAt) < time.Second {
 		return s.liveList, s.liveIDs, nil
 	}
-	list, ids, err := scanLive()
+	list, ids, err := scanLive(s.keepState)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -393,13 +394,20 @@ func (s *server) forgetLive() {
 	s.liveMu.Unlock()
 }
 
-// scanLive lists the live sessions with their state and transcript summary.
-func scanLive() ([]liveSession, map[string]bool, error) {
+// keepState says whether a session's state files must outlive it for now: a model switch is
+// restarting it.
+func (s *server) keepState(name string) bool {
+	return s.sw != nil && s.sw.busy(name)
+}
+
+// scanLive lists the live sessions with their state and transcript summary. keep is passed on to
+// reapStates.
+func scanLive(keep func(string) bool) ([]liveSession, map[string]bool, error) {
 	list, err := listSessions()
 	if err != nil {
 		return nil, nil, err
 	}
-	reapStates(list)
+	reapStates(list, keep)
 	states := readStates()
 	ids := map[string]bool{}
 	out := make([]liveSession, 0, len(list))
@@ -447,7 +455,7 @@ func (s *server) handleSessions(w http.ResponseWriter, r *http.Request) {
 			recent = append(recent, t)
 		}
 	}
-	writeJSON(w, map[string]any{"live": live, "recent": recent, "limits": planLimits(), "version": version, "build": buildID(), "updates": availableUpdates(), "loginExpires": loginExpiring(loginWarning)})
+	writeJSON(w, map[string]any{"live": live, "recent": recent, "limits": planLimits(), "version": version, "build": buildID(), "updates": availableUpdates(), "loginExpires": loginExpiring(loginWarning), "unsent": listUnsent()})
 }
 
 // handleDocs returns the contents list and text of the website's documentation page, for the page's own.
@@ -616,6 +624,7 @@ func (s *server) handleNew(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	argv := append(slices.Clone(s.claude), choiceFlags(choice)...)
+	before := readStates() // a reused name still has the previous chat's state until the new one reports
 	name, ok := s.start(w, dir, argv)
 	if ok && (choice.Model != "" || choice.Effort != "" || choice.Ultracode) {
 		ctx := s.root
@@ -623,8 +632,19 @@ func (s *server) handleNew(w http.ResponseWriter, r *http.Request) {
 			ctx = context.Background()
 		}
 		s.choices.Go(func() {
-			saveChoiceWhenKnown(ctx, func() string { return readStates()[name].SessionID }, choice, time.Second, 60*time.Second)
+			saveChoiceWhenKnown(ctx, newSessionID(name, before[name].SessionID), choice, time.Second, 60*time.Second)
 		})
+	}
+}
+
+// newSessionID looks up the transcript id a new session's hooks report, ignoring old: the id the
+// name's state file held before the session started, which belongs to an earlier chat.
+func newSessionID(name, old string) func() string {
+	return func() string {
+		if id := readStates()[name].SessionID; id != old {
+			return id
+		}
+		return ""
 	}
 }
 
@@ -907,6 +927,22 @@ func (s *server) handleUnwatch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
+// readyForText gets a chat ready for a typed message: before the first hook the folder trust screen
+// must be answered (Enter would pick its "No, exit"), and the plugin prompt, which would swallow the
+// message, is closed. Messages from the page and those a model switch held go through it.
+func readyForText(name string) error {
+	if _, started := sessionTranscript(name); !started { // the trust screen shows before the first hook
+		if p, ok := panePrompt(name); ok && p.trust { // Enter would pick its "No, exit"
+			return errors.New("answer the folder trust prompt first")
+		}
+	}
+	if p, ok := panePrompt(name); ok && p.Title == pluginPrompt { // it would swallow the message
+		sendKeys(name, []string{"Escape"})
+		waitCleared(2*time.Second, func() bool { p, ok := panePrompt(name); return !ok || p.Title != pluginPrompt })
+	}
+	return nil
+}
+
 func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name string `json:"name"`
@@ -920,15 +956,9 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
 		return
 	}
-	if _, started := sessionTranscript(req.Name); !started { // the trust screen shows before the first hook
-		if p, ok := panePrompt(req.Name); ok && p.trust { // Enter would pick its "No, exit"
-			httpError(w, errors.New("answer the folder trust prompt first"), http.StatusConflict)
-			return
-		}
-	}
-	if p, ok := panePrompt(req.Name); ok && p.Title == pluginPrompt { // it would swallow the message
-		sendKeys(req.Name, []string{"Escape"})
-		waitCleared(2*time.Second, func() bool { p, ok := panePrompt(req.Name); return !ok || p.Title != pluginPrompt })
+	if err := readyForText(req.Name); err != nil {
+		httpError(w, err, http.StatusConflict)
+		return
 	}
 	// during a model switch the message waits in tether and goes in right after it
 	if req.Text != "" && s.sw != nil && s.sw.hold(req.Name, req.Text) {

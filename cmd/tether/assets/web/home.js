@@ -87,6 +87,63 @@ function renderLive() {
 	$('live-panel').hidden = live.length === 0;
 }
 
+// Messages a model switch held but couldn't send because their chat ended (or the name went to a
+// new chat): kept by tether until copied out and discarded here.
+const unsentCards = new Map(); // id -> { card, confirm }
+function renderUnsentHome(list) {
+	const box = $('unsent-panel');
+	const ids = new Set(list.map((r) => r.id));
+	for (const [id, c] of unsentCards) {
+		if (!ids.has(id)) { c.card.remove(); unsentCards.delete(id); }
+	}
+	for (const r of list) {
+		if (unsentCards.has(r.id)) continue;
+		const card = el('div', 'switch-unsent home-unsent');
+		card.setAttribute('role', 'region');
+		const n = r.texts.length;
+		const title = el('p', 'unsent-text', `${n === 1 ? 'A message' : `${n} messages`} for ${r.name} couldn't be sent`);
+		title.id = `unsent-${r.id}`;
+		card.setAttribute('aria-labelledby', title.id);
+		const ul = el('ul', 'unsent-list');
+		ul.append(...r.texts.map((t) => el('li', null, t)));
+		const copy = el('button', 'btn ghost', 'Copy');
+		const discard = el('button', 'btn ghost', 'Discard');
+		copy.type = discard.type = 'button';
+		const actions = el('div', 'unsent-actions');
+		actions.append(discard, copy);
+		card.append(title, el('p', 'unsent-why', r.error || ''), ul, actions);
+		const c = { card, confirm: false };
+		const label = () => { // Discard asks first; Keep backs out
+			discard.classList.toggle('danger', c.confirm);
+			discard.classList.toggle('ghost', !c.confirm);
+			copy.textContent = c.confirm ? 'Keep' : 'Copy';
+			title.textContent = c.confirm ? `Discard ${n === 1 ? 'this message' : `these ${n} messages`}? They won't be sent.` : `${n === 1 ? 'A message' : `${n} messages`} for ${r.name} couldn't be sent`;
+		};
+		copy.onclick = async () => {
+			if (c.confirm) { c.confirm = false; label(); copy.focus(); return; }
+			try { await copyText(r.texts.join('\n\n')); toast('Copied'); } catch { toast("Couldn't copy. Select the text instead."); }
+		};
+		discard.onclick = async () => {
+			if (!c.confirm) { c.confirm = true; label(); copy.focus(); return; } // the safe choice gets focus
+			if (discard.getAttribute('aria-busy')) return;
+			discard.setAttribute('aria-busy', 'true');
+			try {
+				await api('/api/unsent/dismiss', { id: r.id });
+				card.remove();
+				unsentCards.delete(r.id);
+				box.hidden = unsentCards.size === 0;
+			} catch (err) {
+				toast(err.message);
+			} finally {
+				discard.removeAttribute('aria-busy');
+			}
+		};
+		unsentCards.set(r.id, c);
+		box.append(card);
+	}
+	box.hidden = unsentCards.size === 0;
+}
+
 // Recent starts folded; a search opens it so the matches show.
 let recentOpen = false;
 $('recent-toggle').onclick = () => { recentOpen = !recentOpen; renderRecent(); };
@@ -319,6 +376,7 @@ function showSessions(current) {
 		loginExpires = data.loginExpires || 0;
 		loginHints();
 		renderVersion(data.version, data.updates);
+		renderUnsentHome(data.unsent || []);
 		if (view) updateViewState();
 		else { renderLive(); renderRecent(); }
 	} catch { /* the next tick retries */ }
@@ -544,6 +602,10 @@ function renderNewOpts() {
 	u.setAttribute('aria-checked', String(newSel.ultracode));
 	u.setAttribute('aria-disabled', String(!can));
 	$('new-ultra-why').hidden = can;
+	// with Model on Default, tether can't tell which levels the default model takes
+	const hint = $('new-default-hint');
+	hint.textContent = 'Applies if your default model supports it.';
+	hint.hidden = !!newSel.model || !(newSel.effort || newSel.ultracode);
 }
 
 $('new-ultra').onclick = () => {

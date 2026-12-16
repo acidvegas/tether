@@ -99,6 +99,7 @@ function closeCommands() {
 function leaveCommands() {
 	closeCommands();
 	ac.dismissed = null;
+	ac.composing = false; // a composition the keyboard never ended (the chat closed mid-word) can't hold the next pick
 	ac.pending = null;
 	clearTimeout(ac.pendingTimer);
 }

@@ -71,6 +71,17 @@ function modelMatches(m, req) {
 	return m.effort === req.effort;
 }
 
+// Whether to say that a switch this page asked for (stored: the request, kept until it ends) was
+// dropped when tether restarted. Only once the server shows no switch for the chat: then its last
+// switch was lost, or, when the server doesn't remember one (it restarted itself), the chat doesn't
+// run what was asked. A switch the server saw end (done, failed or cancelled, even long ago) says
+// nothing: its outcome was shown, or is old news.
+function lostSwitch(stored, m) {
+	if (!stored || !m || m.status) return false;
+	if (m.ended) return m.ended === 'lost';
+	return !!m.id && !modelMatches(m, stored);
+}
+
 // The toast when Claude Code answered with another model than the one asked for (automatic
 // fallback): "Fable was busy, so this reply used Opus." '' when there's nothing to say.
 function fallbackText(want, m) {
@@ -116,4 +127,4 @@ function newChoice(sel) {
 	return { model, effort, ultracode: ultra };
 }
 
-if (typeof module === 'object') module.exports = { newChoice, MODEL_ALIASES, EFFORTS, MODEL_RE, validModel, levelsFor, familyOf, shortName, modelLabel, modelMatches, fallbackText, onlyUltracode, interceptSlash };
+if (typeof module === 'object') module.exports = { newChoice, MODEL_ALIASES, EFFORTS, MODEL_RE, validModel, levelsFor, familyOf, shortName, modelLabel, modelMatches, lostSwitch, fallbackText, onlyUltracode, interceptSlash };

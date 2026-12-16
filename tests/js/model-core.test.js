@@ -8,7 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const {
 	newChoice,
-	interceptSlash, validModel, levelsFor, familyOf, shortName, modelLabel, modelMatches, fallbackText, onlyUltracode,
+	interceptSlash, validModel, levelsFor, familyOf, shortName, modelLabel, modelMatches, lostSwitch, fallbackText, onlyUltracode,
 } = require('../../cmd/tether/assets/web/model-core.js');
 
 test('slash commands that open the sheet', () => {
@@ -125,4 +125,21 @@ test('new-session choice', () => {
 	assert.deepStrictEqual(newChoice({ model: 'claude-opus-4-6', effort: 'xhigh', ultracode: true }), { model: 'claude-opus-4-6', effort: '', ultracode: false });
 	assert.deepStrictEqual(newChoice({ model: '--x', effort: 'max' }), { model: '', effort: 'max', ultracode: false });
 	assert.deepStrictEqual(newChoice({ model: 'claude-3-haiku', effort: 'high' }), { model: 'claude-3-haiku', effort: '', ultracode: false }); // no levels
+});
+
+test('a switch dropped by a tether restart', () => {
+	const stored = { model: 'fable', effort: 'high', ultracode: false };
+	const opus = { id: 'claude-opus-5-5', name: 'Opus 5.5', effort: 'high', ultracode: false };
+	// the server says its last switch was lost
+	assert.strictEqual(lostSwitch(stored, { ...opus, ended: 'lost' }), true);
+	assert.strictEqual(lostSwitch(stored, { id: '', ended: 'lost' }), true); // no status line needed
+	// it ended while this page was away, even long ago: its outcome isn't news
+	for (const ended of ['failed', 'done', 'cancelled']) assert.strictEqual(lostSwitch(stored, { ...opus, ended }), false, ended);
+	// the server doesn't remember (it restarted too): judged by the model the chat runs
+	assert.strictEqual(lostSwitch(stored, { ...opus, ended: '' }), true);
+	assert.strictEqual(lostSwitch(stored, { id: 'claude-fable-5-2', effort: 'high', ultracode: false, ended: '' }), false);
+	assert.strictEqual(lostSwitch(stored, { id: '', ended: '' }), false);
+	// still on the server: not lost
+	assert.strictEqual(lostSwitch(stored, { ...opus, status: 'pending' }), false);
+	assert.strictEqual(lostSwitch(null, opus), false);
 });
