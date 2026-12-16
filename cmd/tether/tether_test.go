@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -3469,5 +3470,169 @@ func TestSendNotHeldWhileWaiting(t *testing.T) {
 	f.set(func() { f.st, f.waiting = "working", false })
 	if !sw.hold(name, "later") {
 		t.Fatal("not held while working")
+	}
+}
+
+func writeFixture(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestScanCommands(t *testing.T) {
+	home, cwd := t.TempDir(), t.TempDir()
+	c := filepath.Join(home, ".claude")
+	writeFixture(t, c+"/skills/mine/SKILL.md", "---\nname: mine\ndescription: \"Does my thing\"\n---\nbody")
+	writeFixture(t, c+"/skills/plain/SKILL.md", "no frontmatter here")
+	writeFixture(t, c+"/skills/hidden/SKILL.md", "---\nname: hidden\ndescription: x\nuser-invocable: false\n---\n")
+	writeFixture(t, c+"/skills/broken/SKILL.md", "---\nthis is: [not\njust garbage\n---\n")
+	writeFixture(t, c+"/skills/folded/SKILL.md", "---\nname: folded\ndescription: >\n  First line here\n  second line\n---\n")
+	writeFixture(t, c+"/commands/git/commit.md", "---\ndescription: Commit things\n---\n")
+	pl := filepath.Join(home, "plug")
+	writeFixture(t, pl+"/on/skills/deep/SKILL.md", "---\nname: deep\ndescription: Deep skill\n---\n")
+	writeFixture(t, pl+"/on/commands/go.md", "---\ndescription: Go there\n---\n")
+	writeFixture(t, pl+"/off/skills/nope/SKILL.md", "---\nname: nope\ndescription: no\n---\n")
+	writeFixture(t, c+"/plugins/installed_plugins.json", `{"version":2,"plugins":{"on@mk":[{"scope":"user","installPath":"`+pl+`/on"}],"off@mk":[{"scope":"user","installPath":"`+pl+`/off"}]}}`)
+	writeFixture(t, c+"/settings.json", `{"enabledPlugins":{"on@mk":true,"off@mk":false}}`)
+	writeFixture(t, c+"/plugins/synced/abc/skills/sy/SKILL.md", "---\nname: sy\ndescription: Synced one\n---\n")
+	writeFixture(t, cwd+"/.claude/commands/proj.md", "---\ndescription: Project thing\n---\n")
+
+	got := map[string]Command{}
+	for _, cmd := range scanCommands(filepath.Join(home, ".claude"), cwd) {
+		got[cmd.Name] = cmd
+	}
+	want := map[string]string{"/mine": "your skill", "/folded": "your skill", "/git:commit": "your command",
+		"/on:deep": "on", "/on:go": "on", "/sy": "synced", "/proj": "project", "/compact": "Claude Code"}
+	for n, src := range want {
+		if got[n].Source != src {
+			t.Errorf("%s: source %q, want %q", n, got[n].Source, src)
+		}
+	}
+	for _, n := range []string{"/plain", "/hidden", "/broken", "/off:nope", "/nope", "/plugin"} {
+		if _, ok := got[n]; ok {
+			t.Errorf("%s should not be listed", n)
+		}
+	}
+	if got["/folded"].Desc != "First line here" || got["/mine"].Desc != "Does my thing" {
+		t.Errorf("descriptions: %q %q", got["/folded"].Desc, got["/mine"].Desc)
+	}
+}
+
+func TestCommandsCap(t *testing.T) {
+	home := t.TempDir()
+	for i := 0; i < 2500; i++ {
+		writeFixture(t, filepath.Join(home, ".claude/skills", fmt.Sprintf("s%04d", i), "SKILL.md"), "---\ndescription: d\n---\n")
+	}
+	if n := len(scanCommands(filepath.Join(home, ".claude"), "")); n != 2000 {
+		t.Errorf("got %d commands, want 2000", n)
+	}
+}
+
+func TestScanCommandsRobust(t *testing.T) {
+	home := t.TempDir()
+	c := filepath.Join(home, ".claude")
+	writeFixture(t, c+"/skills/listy/SKILL.md", "---\nname: listy\ndescription: Has a list\ntags:\n- IoT-security\n- more\n# comment\n---\n")
+	writeFixture(t, c+"/skills/badname/SKILL.md", "---\nname: \"bad name/../x\"\ndescription: d\n---\n")
+	writeFixture(t, c+"/skills/long/SKILL.md", "---\nname: "+strings.Repeat("a", 65)+"\ndescription: d\n---\n")
+	writeFixture(t, c+"/skills/big/SKILL.md", "---\nname: big\ndescription: d\n"+strings.Repeat("x: y\n", 20000)+"---\n")
+	writeFixture(t, c+"/commands/we ird.md", "---\ndescription: d\n---\n")
+	// a real skill folder reached through a symlink is followed in ~/.claude/skills, a symlinked SKILL.md to a regular file too
+	real := filepath.Join(home, "elsewhere")
+	writeFixture(t, real+"/SKILL.md", "---\nname: linked\ndescription: Linked skill\n---\n")
+	os.Symlink(real, c+"/skills/linked")
+	// a FIFO named SKILL.md must not block the scan
+	os.MkdirAll(c+"/skills/fifo", 0o755)
+	if err := syscall.Mkfifo(c+"/skills/fifo/SKILL.md", 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// plugin: relative install path ignored, duplicate plugin name keeps the first marketplace, symlinked skill not followed
+	pl := filepath.Join(home, "plug")
+	writeFixture(t, pl+"/a/skills/one/SKILL.md", "---\nname: one\ndescription: d\n---\n")
+	writeFixture(t, pl+"/b/skills/two/SKILL.md", "---\nname: two\ndescription: d\n---\n")
+	writeFixture(t, pl+"/a/skills/target/SKILL.md", "---\nname: viaLink\ndescription: d\n---\n")
+	os.Symlink(pl+"/a/skills/target", pl+"/a/skills/link")
+	writeFixture(t, c+"/plugins/installed_plugins.json", `{"plugins":{"dup@b":[{"installPath":"`+pl+`/b"}],"dup@a":[{"installPath":"`+pl+`/a"}],"rel@m":[{"installPath":"relative/path"}]}}`)
+	writeFixture(t, c+"/settings.json", `{"enabledPlugins":{"dup@a":true,"dup@b":true,"rel@m":true}}`)
+	got := map[string]Command{}
+	for _, cmd := range scanCommands(filepath.Join(home, ".claude"), "") {
+		got[cmd.Name] = cmd
+	}
+	for _, n := range []string{"/listy", "/linked", "/dup:one", "/dup:viaLink"} {
+		if _, ok := got[n]; !ok {
+			t.Errorf("%s missing", n)
+		}
+	}
+	for _, n := range []string{"/big", "/fifo", "/dup:two", "/dup:link", "/dup:target", "/bad name/../x", "/we ird"} {
+		if _, ok := got[n]; ok {
+			t.Errorf("%s should not be listed", n)
+		}
+	}
+	for n := range got {
+		if !commandName.MatchString(n[1:]) {
+			t.Errorf("odd name %q", n)
+		}
+	}
+}
+
+func TestCommandsHandler(t *testing.T) {
+	home, cwd := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	writeFixture(t, home+"/.claude/skills/mine/SKILL.md", "---\nname: mine\ndescription: Mine\n---\n")
+	s := &server{liveList: []liveSession{{Name: "claude-work-1", Cwd: cwd}}, liveAt: time.Now().Add(time.Hour)}
+	w := httptest.NewRecorder()
+	s.handleCommands(w, httptest.NewRequest("GET", "/api/commands?name=nope", nil))
+	if w.Code != 404 {
+		t.Errorf("unknown session: %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	s.handleCommands(w, httptest.NewRequest("GET", "/api/commands?name=claude-work-1", nil))
+	if w.Code != 200 {
+		t.Fatalf("code %d", w.Code)
+	}
+	var resp struct {
+		Commands []map[string]any `json:"commands"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || len(resp.Commands) == 0 {
+		t.Fatalf("bad response: %v %s", err, w.Body.String())
+	}
+	found := false
+	for _, c := range resp.Commands {
+		if len(c) != 3 || c["name"] == nil || c["desc"] == nil || c["source"] == nil {
+			t.Fatalf("unexpected keys: %v", c)
+		}
+		found = found || c["name"] == "/mine"
+	}
+	if !found {
+		t.Error("/mine missing")
+	}
+	// a new skill folder shows up, and a removed one goes away, without restarting
+	writeFixture(t, home+"/.claude/skills/later/SKILL.md", "---\nname: later\ndescription: L\n---\n")
+	names := func() map[string]bool {
+		m := map[string]bool{}
+		for _, c := range cachedCommands(filepath.Join(home, ".claude"), cwd) {
+			m[c.Name] = true
+		}
+		return m
+	}
+	if !names()["/later"] {
+		t.Error("cache missed a new skill")
+	}
+	os.RemoveAll(home + "/.claude/skills/later")
+	if names()["/later"] {
+		t.Error("cache kept a removed skill")
+	}
+	// CLAUDE_CONFIG_DIR moves Claude Code's folder, skills and all
+	conf := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", conf)
+	writeFixture(t, conf+"/skills/moved/SKILL.md", "---\nname: moved\ndescription: M\n---\n")
+	w = httptest.NewRecorder()
+	s.handleCommands(w, httptest.NewRequest("GET", "/api/commands?name=claude-work-1", nil))
+	if body := w.Body.String(); !strings.Contains(body, `"/moved"`) || strings.Contains(body, `"/mine"`) {
+		t.Errorf("CLAUDE_CONFIG_DIR not used: %s", body)
 	}
 }

@@ -172,6 +172,7 @@ func serve(listen string, skipPermissions, insecure bool, newRoot string) error 
 	mux.HandleFunc("GET /api/search", s.handleSearch)
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("GET /api/chat", s.handleChat)
+	mux.HandleFunc("GET /api/commands", s.handleCommands)
 	mux.HandleFunc("POST /api/send", once(s.handleSend))
 	mux.HandleFunc("POST /api/switch", s.handleSwitch)
 	mux.HandleFunc("POST /api/switch/cancel", s.handleSwitchCancel)
