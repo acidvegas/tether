@@ -48,6 +48,9 @@ func modelDir() string { return filepath.Join(stateDir(), "model") }
 // argvDir holds one file per session with the argv it was launched with, as a JSON string array.
 func argvDir() string { return filepath.Join(stateDir(), "argv") }
 
+// heldDir holds one file per session with a model switch under way and the messages held for it.
+func heldDir() string { return filepath.Join(stateDir(), "held") }
+
 // webUseDir holds one empty file per session, touched whenever the web UI views or drives it.
 func webUseDir() string { return filepath.Join(stateDir(), "webuse") }
 
@@ -554,7 +557,7 @@ func reapStates(live []Session) {
 		}
 	}
 	// files uploaded from the page, the web-use and seen marks, queued renames and context use go away with their session
-	for _, dir := range []string{uploadsDir(), webUseDir(), seenDir(), renameDir(), contextDir(), modelDir(), argvDir()} {
+	for _, dir := range []string{uploadsDir(), webUseDir(), seenDir(), renameDir(), contextDir(), modelDir(), argvDir(), heldDir()} {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
 			if alive[e.Name()+".json"] || alive[e.Name()] { // context files are named like the session's

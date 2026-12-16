@@ -75,7 +75,8 @@ type server struct {
 	pin         pinLock                            // the optional PIN lock, see auth.go
 	stopReplies atomic.Pointer[context.CancelFunc] // drops the ntfy reply stream, so it reconnects with new settings
 
-	car sync.Map // session name: when a page in car mode last fetched its chat
+	car sync.Map  // session name: when a page in car mode last fetched its chat
+	sw  *switcher // per-chat model, effort and ultracode switches, see switch.go
 }
 
 func serve(listen string, skipPermissions, insecure bool, newRoot string) error {
@@ -107,6 +108,9 @@ func serve(listen string, skipPermissions, insecure bool, newRoot string) error 
 	s := &server{bin: bin, restart: func() { again.Store(true); stop() }, exposed: exposed, claude: argv, newRoot: filepath.Clean(newRoot), hostname: strings.ToLower(hostname), root: root, unix: strings.HasPrefix(listen, "unix:")}
 	go s.watchReplies(root)
 	go watchLogin(root)
+	s.sw = newSwitcher(s)
+	s.sw.recover()
+	go s.sw.run(root)
 
 	static, _ := fs.Sub(webFS, "assets/web")
 	mux := http.NewServeMux()
@@ -169,6 +173,10 @@ func serve(listen string, skipPermissions, insecure bool, newRoot string) error 
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("GET /api/chat", s.handleChat)
 	mux.HandleFunc("POST /api/send", once(s.handleSend))
+	mux.HandleFunc("POST /api/switch", s.handleSwitch)
+	mux.HandleFunc("POST /api/switch/cancel", s.handleSwitchCancel)
+	mux.HandleFunc("POST /api/switch/now", s.handleSwitchNow)
+	mux.HandleFunc("POST /api/switch/dismiss", s.handleSwitchDismiss)
 	mux.HandleFunc("POST /api/online", s.handleOnline)
 	mux.HandleFunc("POST /api/rename", s.handleRename)
 	mux.HandleFunc("POST /api/answer", once(s.handleAnswer))
@@ -642,6 +650,9 @@ func (s *server) handleKill(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
+	if validName(req.Name) && s.sw != nil {
+		s.sw.drop(req.Name) // ending a chat cancels its switch first, so the switcher can't start it again
+	}
 	if !validName(req.Name) || !sessionExists(req.Name) {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
 		return
@@ -695,7 +706,7 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	path, ok := sessionTranscript(l.Name)
 	if !ok {
-		resp := map[string]any{"events": []ChatEvent{}, "offset": -1, "transcript": "", "state": l.State}
+		resp := map[string]any{"events": []ChatEvent{}, "offset": -1, "transcript": "", "state": l.State, "model": s.modelInfo(l.Name)}
 		if !addLogin(resp, l.Name, "") { // a first run with no login shows Claude Code's sign-in
 			if p, ok := panePrompt(l.Name); ok { // before the first hook: Claude may be asking to trust the folder
 				resp["state"], resp["prompt"] = "waiting", p
@@ -734,7 +745,7 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	if events == nil {
 		events = []ChatEvent{}
 	}
-	resp := map[string]any{"events": events, "start": start, "offset": next, "transcript": l.SessionID, "state": l.State, "title": l.Title}
+	resp := map[string]any{"events": events, "start": start, "offset": next, "transcript": l.SessionID, "state": l.State, "title": l.Title, "model": s.modelInfo(l.Name)}
 	if c := sessionContext(l.Name); c != nil {
 		resp["context"] = c
 	}
@@ -856,9 +867,17 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 		sendKeys(req.Name, []string{"Escape"})
 		waitCleared(2*time.Second, func() bool { p, ok := panePrompt(req.Name); return !ok || p.Title != pluginPrompt })
 	}
+	// during a model switch the message waits in tether and goes in right after it
+	if req.Text != "" && s.sw != nil && s.sw.hold(req.Name, req.Text) {
+		writeJSON(w, map[string]bool{"ok": true, "held": true})
+		return
+	}
 	if err := sendText(req.Name, req.Text, req.Now); err != nil {
 		httpError(w, err, http.StatusInternalServerError)
 		return
+	}
+	if s.sw != nil {
+		s.sw.noteSent(req.Name, req.Text)
 	}
 	writeJSON(w, map[string]bool{"ok": true})
 }

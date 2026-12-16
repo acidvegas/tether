@@ -2568,3 +2568,906 @@ func TestSwitchArgvDashValues(t *testing.T) {
 		t.Fatalf("got %q, %v", got, err)
 	}
 }
+
+// fakeSw stands in for tmux, Claude Code and the clock behind a switcher.
+type fakeSw struct {
+	mu        sync.Mutex
+	calls     []string // kill, start and type calls in order
+	starts    [][]string
+	sent      []string
+	st, bg    string
+	waiting   bool
+	cur       *SessionModel
+	argv      []string
+	startErrs []error
+	dead      bool
+	pane      string
+	clock     time.Time
+	tid       string
+	sendErr   error
+}
+
+const swTID = "0a1b2c3d-1111-2222-3333-444455556666"
+
+func newFakeSwitcher(f *fakeSw) *switcher {
+	f.clock = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	if f.tid == "" {
+		f.tid = swTID
+	}
+	sw := &switcher{pending: map[string]*pendingSwitch{}, ultra: map[string]bool{}}
+	sw.now = func() time.Time { f.mu.Lock(); defer f.mu.Unlock(); return f.clock }
+	sw.kill = func(n string) error {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.calls = append(f.calls, "kill "+n)
+		return nil
+	}
+	sw.start = func(n, dir string, argv []string) error {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.calls = append(f.calls, "start "+n+" "+dir)
+		f.starts = append(f.starts, argv)
+		if len(f.startErrs) > 0 {
+			err := f.startErrs[0]
+			f.startErrs = f.startErrs[1:]
+			return err
+		}
+		return nil
+	}
+	sw.typeText = func(n, text string) error {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.calls = append(f.calls, "type "+text)
+		return nil
+	}
+	sw.send = func(n, text string) error {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.calls = append(f.calls, "send "+text)
+		if f.sendErr != nil {
+			return f.sendErr
+		}
+		f.sent = append(f.sent, text)
+		return nil
+	}
+	sw.state = func(string) (string, string, bool) { f.mu.Lock(); defer f.mu.Unlock(); return f.st, f.bg, f.waiting }
+	sw.model = func(string) *SessionModel {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.cur == nil {
+			return nil
+		}
+		m := *f.cur
+		return &m
+	}
+	sw.argv = func(string) ([]string, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.argv == nil {
+			return nil, fmt.Errorf("no argv")
+		}
+		return append([]string{}, f.argv...), nil
+	}
+	sw.info = func(string) (string, string, bool) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return "/work", f.tid, f.tid != ""
+	}
+	sw.pane = func(string) string { f.mu.Lock(); defer f.mu.Unlock(); return f.pane }
+	sw.alive = func(string) bool { f.mu.Lock(); defer f.mu.Unlock(); return !f.dead }
+	sw.forget = func(string) { f.mu.Lock(); defer f.mu.Unlock(); f.cur = nil }
+	return sw
+}
+
+func (f *fakeSw) set(fn func()) { f.mu.Lock(); defer f.mu.Unlock(); fn() }
+
+func (f *fakeSw) callList() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string{}, f.calls...)
+}
+
+func swStatus(sw *switcher, name string) (string, string) {
+	v, ok := sw.view(name)
+	if !ok {
+		return "", ""
+	}
+	return v.Status, v.Err
+}
+
+func TestSwitchWaitsForIdleAndBackground(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const name = "claude-work-1"
+	f := &fakeSw{st: "working", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude", "--settings", "x.json", "hello"}}
+	sw := newFakeSwitcher(f)
+	if _, err := sw.request(name, SwitchReq{Model: "fable", Effort: "high"}); err != nil {
+		t.Fatal(err)
+	}
+	sw.tick()
+	if st, _ := swStatus(sw, name); st != "pending" || len(f.callList()) != 0 {
+		t.Fatalf("working: %s %q", st, f.callList())
+	}
+	f.set(func() { f.st, f.bg = "idle", "1 shell" })
+	sw.tick()
+	if st, _ := swStatus(sw, name); st != "pending" || len(f.callList()) != 0 {
+		t.Fatalf("background: %s %q", st, f.callList())
+	}
+	f.set(func() { f.bg = "" })
+	sw.tick()
+	want := []string{"kill " + name, "start " + name + " /work"}
+	if got := f.callList(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("calls = %q", got)
+	}
+	if want := []string{"claude", "--settings", "x.json", "--resume", swTID, "--model", "fable", "--effort", "high"}; !reflect.DeepEqual(f.starts[0], want) {
+		t.Fatalf("argv = %q", f.starts[0])
+	}
+	if st, _ := swStatus(sw, name); st != "switching" {
+		t.Fatalf("status %s", st)
+	}
+	if c, ok := loadChoice(swTID); !ok || c != (ChatChoice{Model: "fable", Effort: "high"}) {
+		t.Fatalf("choice %+v %v", c, ok)
+	}
+	f.set(func() { f.cur = &SessionModel{"claude-fable-5-2", "Fable 5.2", "high"} })
+	sw.tick()
+	if st, err := swStatus(sw, name); st != "done" || err != "" {
+		t.Fatalf("status %s %q", st, err)
+	}
+}
+
+func TestSwitchKeepsPermissionModeAndMakesDefault(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const name = "claude-work-1"
+	f := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"},
+		pane: paneWith("  ⏸ plan mode on (shift+tab to cycle)")}
+	sw := newFakeSwitcher(f)
+	if _, err := sw.request(name, SwitchReq{Model: "sonnet", Effort: "max", MakeDefault: true}); err != nil {
+		t.Fatal(err)
+	}
+	sw.tick()
+	if want := []string{"claude", "--permission-mode", "plan", "--resume", swTID, "--model", "sonnet", "--effort", "max"}; len(f.starts) != 1 || !reflect.DeepEqual(f.starts[0], want) {
+		t.Fatalf("starts = %q", f.starts)
+	}
+	f.set(func() { f.cur = &SessionModel{"claude-sonnet-5-5", "Sonnet 5.5", "max"} })
+	sw.tick()
+	got := f.callList()
+	if want := []string{"type /model sonnet", "type /effort max"}; !reflect.DeepEqual(got[2:], want) {
+		t.Fatalf("calls = %q", got)
+	}
+	// plan mode on screen wins over whatever mode the command names: a restart never relaxes it
+	for _, argv := range [][]string{
+		{"claude", "--permission-mode", "acceptEdits", "--add-dir", "a"},
+		{"claude", "--add-dir", "a", "--permission-mode=bypassPermissions"},
+	} {
+		f2 := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: argv,
+			pane: paneWith("  ⏸ plan mode on (shift+tab to cycle)")}
+		sw2 := newFakeSwitcher(f2)
+		if _, err := sw2.request(name, SwitchReq{Model: "opus", Effort: "low"}); err != nil {
+			t.Fatal(err)
+		}
+		sw2.tick()
+		if want := []string{"claude", "--permission-mode", "plan", "--add-dir", "a", "--resume", swTID, "--model", "opus", "--effort", "low"}; len(f2.starts) != 1 || !reflect.DeepEqual(f2.starts[0], want) {
+			t.Fatalf("%q: starts = %q", argv, f2.starts)
+		}
+	}
+	// without plan mode on screen the command's own mode stays
+	f3 := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude", "--permission-mode", "default"},
+		pane: paneWith("  ? for shortcuts")}
+	sw3 := newFakeSwitcher(f3)
+	sw3.request(name, SwitchReq{Model: "opus", Effort: "low"})
+	sw3.tick()
+	if want := []string{"claude", "--permission-mode", "default", "--resume", swTID, "--model", "opus", "--effort", "low"}; !reflect.DeepEqual(f3.starts[0], want) {
+		t.Fatalf("starts = %q", f3.starts)
+	}
+}
+
+// paneWith is an idle Claude Code screen with footer as the line under the input box.
+func paneWith(footer string, below ...string) string {
+	rule := strings.Repeat("─", 40)
+	lines := append([]string{"● Done.", "", rule, "❯ ", rule, footer}, below...)
+	return strings.Join(lines, "\n") + "\n"
+}
+
+func TestFooterPermissionMode(t *testing.T) {
+	rule := strings.Repeat("─", 40)
+	cases := map[string]string{
+		paneWith("  ⏸ plan mode on (shift+tab to cycle)"):                                                 "plan",
+		paneWith("  ⏸ plan mode on (shift+tab to cycle) · 1 shell", "  ● main", "  ◯ general-purpose  x"): "plan",
+		// accept edits is never carried over: it would make the restarted chat more permissive
+		paneWith("  ⏵⏵ accept edits on (shift+tab to cycle)"): "",
+		// the same words printed by Claude above the input box don't count
+		"  ⏵⏵ accept edits on (shift+tab to cycle)\n" + paneWith("  ? for shortcuts"):                                     "",
+		"  ⏸ plan mode on (shift+tab to cycle)\n" + paneWith("  ? for shortcuts"):                                         "",
+		"tool output:\n  ⏸ plan mode on (shift+tab to cycle)\n" + rule + "\n❯ \n" + rule + "\n  ⏵⏵ bypass permissions on": "",
+		// no input box: no footer
+		"  ⏸ plan mode on (shift+tab to cycle)\n": "",
+		"": "",
+	}
+	for screen, want := range cases {
+		if got := footerPermissionMode(screen); got != want {
+			t.Errorf("%q = %q, want %q", screen, got, want)
+		}
+	}
+	// end to end: accept-edits text above the footer adds no mode to the restart
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	f := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"},
+		pane: "  ⏵⏵ accept edits on (shift+tab to cycle)\n" + paneWith("  ⏵⏵ accept edits on (shift+tab to cycle)")}
+	sw := newFakeSwitcher(f)
+	sw.request("claude-work-1", SwitchReq{Model: "fable", Effort: "high"})
+	sw.tick()
+	if want := []string{"claude", "--resume", swTID, "--model", "fable", "--effort", "high"}; len(f.starts) != 1 || !reflect.DeepEqual(f.starts[0], want) {
+		t.Fatalf("starts = %q", f.starts)
+	}
+}
+
+func TestSwitchUltracodeOnlyTypes(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const name = "claude-work-1"
+	f := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "xhigh"}, argv: []string{"claude"}}
+	sw := newFakeSwitcher(f)
+	if _, err := sw.request(name, SwitchReq{Model: "opus", Effort: "xhigh", Ultracode: true, MakeDefault: true}); err != nil {
+		t.Fatal(err)
+	}
+	sw.tick()
+	if got := f.callList(); !reflect.DeepEqual(got, []string{"type /effort ultracode on", "type /model opus"}) {
+		t.Fatalf("calls = %q", got)
+	}
+	if st, _ := swStatus(sw, name); st != "done" || !sw.ultracode(name) {
+		t.Fatalf("status %s ultra %v", st, sw.ultracode(name))
+	}
+	if c, ok := loadChoice(swTID); !ok || !c.Ultracode {
+		t.Fatalf("choice %+v", c)
+	}
+	// and off again
+	f.set(func() { f.calls = nil })
+	if _, err := sw.request(name, SwitchReq{Effort: "xhigh"}); err != nil {
+		t.Fatal(err)
+	}
+	sw.tick()
+	if got := f.callList(); !reflect.DeepEqual(got, []string{"type /effort ultracode off"}) || sw.ultracode(name) {
+		t.Fatalf("calls = %q", got)
+	}
+	// a request that changes nothing types no toggle and doesn't restart; make-default still types
+	f.set(func() { f.calls = nil })
+	if _, err := sw.request(name, SwitchReq{Model: "opus", Effort: "xhigh", MakeDefault: true}); err != nil {
+		t.Fatal(err)
+	}
+	sw.tick()
+	if got := f.callList(); !reflect.DeepEqual(got, []string{"type /model opus", "type /effort xhigh"}) {
+		t.Fatalf("no-change calls = %q", got)
+	}
+	if st, _ := swStatus(sw, name); st != "done" {
+		t.Fatalf("status %s", st)
+	}
+}
+
+func TestSwitchRestoresOnFailure(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const name = "claude-work-1"
+	f := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"},
+		argv: []string{"claude", "--model", "opus", "--effort", "high", "do X"}, startErrs: []error{fmt.Errorf("boom")}}
+	sw := newFakeSwitcher(f)
+	if _, err := sw.request(name, SwitchReq{Model: "fable", Effort: "max"}); err != nil {
+		t.Fatal(err)
+	}
+	sw.tick()
+	if len(f.starts) != 2 {
+		t.Fatalf("starts = %q", f.starts)
+	}
+	if want := []string{"claude", "--resume", swTID, "--model", "opus", "--effort", "high"}; !reflect.DeepEqual(f.starts[1], want) {
+		t.Fatalf("restore argv = %q", f.starts[1])
+	}
+	st, msg := swStatus(sw, name)
+	if st != "failed" || msg != "Couldn't switch: boom. Still on Opus 5.5 · high." {
+		t.Fatalf("status %s %q", st, msg)
+	}
+	if _, ok := loadChoice(swTID); ok {
+		t.Fatal("a failed switch saved its choice")
+	}
+
+	// Claude Code exiting right after the restart (resume id gone) restores the chat too.
+	f2 := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"}}
+	sw2 := newFakeSwitcher(f2)
+	sw2.request(name, SwitchReq{Model: "fable", Effort: "max"})
+	sw2.tick()
+	f2.set(func() { f2.dead = true })
+	sw2.tick()
+	if len(f2.starts) != 2 || !reflect.DeepEqual(f2.starts[1], []string{"claude", "--resume", swTID}) {
+		t.Fatalf("starts = %q", f2.starts)
+	}
+	if st, msg := swStatus(sw2, name); st != "failed" || !strings.HasPrefix(msg, "Couldn't switch: ") {
+		t.Fatalf("status %s %q", st, msg)
+	}
+	if c, ok := loadChoice(swTID); !ok || c != (ChatChoice{}) {
+		t.Fatalf("choice after restore %+v %v", c, ok)
+	}
+}
+
+func TestSwitchRefusesUnsafeArgv(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	f := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude", "--mystery", "x"}}
+	sw := newFakeSwitcher(f)
+	_, err := sw.request("claude-work-1", SwitchReq{Model: "fable", Effort: "high"})
+	if err == nil || err.Error() != "Couldn't switch: this chat's command line couldn't be read safely. Start it again from tether." {
+		t.Fatalf("err = %v", err)
+	}
+	f.set(func() { f.argv = nil })
+	if _, err := sw.request("claude-work-1", SwitchReq{Model: "fable"}); err == nil || !strings.Contains(err.Error(), "couldn't be read safely") {
+		t.Fatalf("err = %v", err)
+	}
+	sw.tick()
+	if len(f.callList()) != 0 {
+		t.Fatalf("calls = %q", f.callList())
+	}
+}
+
+func TestSwitchConfirmTimeout(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const name = "claude-work-1"
+	f := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"}}
+	sw := newFakeSwitcher(f)
+	sw.request(name, SwitchReq{Model: "fable", Effort: "high"})
+	sw.tick()
+	f.set(func() { f.clock = f.clock.Add(19 * time.Second) })
+	sw.tick()
+	if st, _ := swStatus(sw, name); st != "switching" {
+		t.Fatalf("status %s", st)
+	}
+	f.set(func() { f.clock = f.clock.Add(2 * time.Second) })
+	sw.tick()
+	if st, msg := swStatus(sw, name); st != "failed" || msg != "Couldn't switch: Claude Code didn't confirm. Still on fable · high?" {
+		t.Fatalf("status %s %q", st, msg)
+	}
+	// a wrong effort does not confirm
+	f2 := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"}}
+	sw2 := newFakeSwitcher(f2)
+	sw2.request(name, SwitchReq{Model: "fable", Effort: "max"})
+	sw2.tick()
+	f2.set(func() { f2.cur = &SessionModel{"claude-fable-5-2", "Fable 5.2", "high"} })
+	sw2.tick()
+	if st, _ := swStatus(sw2, name); st != "switching" {
+		t.Fatalf("status %s", st)
+	}
+}
+
+func TestModelConfirmed(t *testing.T) {
+	cases := []struct {
+		m    SessionModel
+		req  SwitchReq
+		want bool
+	}{
+		{SessionModel{"claude-fable-5-2", "", "high"}, SwitchReq{Model: "fable", Effort: "high"}, true},
+		{SessionModel{"claude-opus-5-5", "", "high"}, SwitchReq{Model: "fable", Effort: "high"}, false},
+		{SessionModel{"claude-opus-5-5", "", "xhigh"}, SwitchReq{Model: "opus", Effort: "xhigh", Ultracode: true}, true},
+		{SessionModel{"claude-opus-5-5", "", "max"}, SwitchReq{Model: "opus", Ultracode: true}, false},
+		{SessionModel{"claude-opus-5-5", "", "high"}, SwitchReq{Model: "claude-opus-5-5"}, true},
+		{SessionModel{"claude-opus-5-5", "", "high"}, SwitchReq{Model: "claude-opus-5"}, false},
+		{SessionModel{"claude-haiku-4-5", "", ""}, SwitchReq{Model: "haiku", Effort: "high"}, true}, // no effort levels
+		{SessionModel{"claude-sonnet-5-5", "", "high"}, SwitchReq{Model: "sonnet[1m]", Effort: "high"}, true},
+		{SessionModel{"claude-opus-4-5-20251101", "", "high"}, SwitchReq{Model: "claude-opus-4-5"}, true},
+		{SessionModel{"claude-opus-4-5-2025110", "", "high"}, SwitchReq{Model: "claude-opus-4-5"}, false},
+		{SessionModel{"claude-opus-4-5-20251101x", "", "high"}, SwitchReq{Model: "claude-opus-4-5"}, false},
+		{SessionModel{"claude-opus-4-5-latest01", "", "high"}, SwitchReq{Model: "claude-opus-4-5"}, false},
+		{SessionModel{"claude-opus-5-5", "", "high"}, SwitchReq{Model: "claude-opus-5"}, false},
+		{SessionModel{"claude-opus-5-20260101", "", "high"}, SwitchReq{Model: "claude-opus-5"}, true},
+	}
+	for _, c := range cases {
+		m := c.m
+		if got := modelConfirmed(&m, c.req); got != c.want {
+			t.Errorf("%+v %+v = %v", c.m, c.req, got)
+		}
+	}
+	if modelConfirmed(nil, SwitchReq{Model: "fable"}) {
+		t.Error("nil confirmed")
+	}
+}
+
+func TestSwitchCancel(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const name = "claude-work-1"
+	f := &fakeSw{st: "working", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"}}
+	sw := newFakeSwitcher(f)
+	sw.request(name, SwitchReq{Model: "fable", Effort: "high"})
+	if !sw.hold(name, "later") {
+		t.Fatal("not held")
+	}
+	if err := sw.cancel(name); err != nil {
+		t.Fatal(err)
+	}
+	f.set(func() { f.st = "idle" })
+	sw.tick()
+	if got := f.callList(); !reflect.DeepEqual(got, []string{"send later"}) {
+		t.Fatalf("calls = %q", got)
+	}
+	if _, ok := sw.view(name); ok {
+		t.Fatal("cancelled switch still shown")
+	}
+	if err := sw.cancel(name); err != nil {
+		t.Fatal("cancel with nothing pending:", err)
+	}
+	// a new switch can be requested after a cancel
+	if _, err := sw.request(name, SwitchReq{Model: "fable", Effort: "high"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSwitchNow(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const name = "claude-work-1"
+	f := &fakeSw{st: "idle", bg: "2 shells", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"}}
+	sw := newFakeSwitcher(f)
+	if err := sw.forceNow(name); err == nil {
+		t.Fatal("now with nothing pending")
+	}
+	sw.request(name, SwitchReq{Model: "fable", Effort: "high"})
+	sw.tick()
+	if len(f.callList()) != 0 {
+		t.Fatal("fired with background work")
+	}
+	if err := sw.forceNow(name); err != nil {
+		t.Fatal(err)
+	}
+	sw.tick()
+	if got := f.callList(); len(got) != 2 || got[0] != "kill "+name {
+		t.Fatalf("calls = %q", got)
+	}
+	// "now" still waits for Claude's question to be answered
+	f2 := &fakeSw{st: "idle", bg: "1 shell", waiting: true, cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"}}
+	sw2 := newFakeSwitcher(f2)
+	sw2.request(name, SwitchReq{Model: "fable", Effort: "high"})
+	sw2.forceNow(name)
+	sw2.tick()
+	if len(f2.callList()) != 0 {
+		t.Fatal("fired while waiting")
+	}
+}
+
+// switchServer runs a real tmux session (sleep) for the handlers to find, with a fake switcher.
+func switchServer(t *testing.T, f *fakeSw) (*server, string) {
+	t.Setenv("TETHER_TMUX_SOCKET", "tether-gotest-switch")
+	t.Setenv("TMUX_TMPDIR", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Cleanup(func() { tmux("kill-server") })
+	name, err := newSession(t.TempDir(), []string{"sleep", "60"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &server{sw: newFakeSwitcher(f)}, name
+}
+
+func postJSON(h http.HandlerFunc, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("POST", "/api/x", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h(w, r)
+	return w
+}
+
+func TestSwitchConflict(t *testing.T) {
+	f := &fakeSw{st: "working", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "xhigh"}}
+	s, name := switchServer(t, f)
+	body := `{"name":"` + name + `","model":"opus","effort":"xhigh","ultracode":true}`
+	if w := postJSON(s.handleSwitch, body); w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), `"status":"pending"`) {
+		t.Fatalf("first: %d %s", w.Code, w.Body)
+	}
+	w := postJSON(s.handleSwitch, body)
+	var e map[string]string
+	json.Unmarshal(w.Body.Bytes(), &e)
+	if w.Code != http.StatusConflict || e["error"] != "A switch is already pending for this chat." {
+		t.Fatalf("second: %d %s", w.Code, w.Body)
+	}
+	// a dry run while pending still answers
+	w = postJSON(s.handleSwitch, `{"name":"`+name+`","model":"fable","effort":"high","dry":true}`)
+	var dry struct {
+		Warnings []Warning `json:"warnings"`
+		Restart  bool      `json:"restart"`
+		Levels   []string  `json:"levels"`
+	}
+	if json.Unmarshal(w.Body.Bytes(), &dry) != nil || w.Code != http.StatusOK || !dry.Restart || len(dry.Levels) != 5 || len(dry.Warnings) == 0 || dry.Warnings[0].Kind != "busy" {
+		t.Fatalf("dry: %d %s", w.Code, w.Body)
+	}
+	// a chat waiting on a question blocks with its text
+	f.set(func() { f.waiting = true })
+	s.sw.cancel(name)
+	w = postJSON(s.handleSwitch, `{"name":"`+name+`","model":"fable","effort":"high"}`)
+	json.Unmarshal(w.Body.Bytes(), &e)
+	if w.Code != http.StatusConflict || e["error"] != "Answer Claude's question first." {
+		t.Fatalf("waiting: %d %s", w.Code, w.Body)
+	}
+	// ultracode on a model without xhigh is refused
+	f.set(func() { f.waiting = false })
+	w = postJSON(s.handleSwitch, `{"name":"`+name+`","model":"claude-sonnet-4-6","effort":"high","ultracode":true}`)
+	json.Unmarshal(w.Body.Bytes(), &e)
+	if w.Code != http.StatusBadRequest || e["error"] != "This model can't run ultracode (needs xhigh effort)." {
+		t.Fatalf("ultracode: %d %s", w.Code, w.Body)
+	}
+	if w := postJSON(s.handleSwitch, `{"name":"`+name+`","model":"Bad Model"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("bad model: %d", w.Code)
+	}
+	if w := postJSON(s.handleSwitch, `{"name":"claude-nope-9","model":"fable"}`); w.Code != http.StatusNotFound {
+		t.Fatalf("unknown chat: %d", w.Code)
+	}
+}
+
+func TestSendHeldDuringSwitch(t *testing.T) {
+	f := &fakeSw{st: "working", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "xhigh"}}
+	s, name := switchServer(t, f)
+	if w := postJSON(s.handleSwitch, `{"name":"`+name+`","model":"opus","effort":"xhigh","ultracode":true}`); w.Code != http.StatusAccepted {
+		t.Fatalf("switch: %d %s", w.Code, w.Body)
+	}
+	run := fmt.Sprintf("held-%d-", time.Now().UnixNano()) // once() remembers ids for a day, across runs of this test too
+	for i, text := range []string{"one", "two", "two"} {
+		r := httptest.NewRequest("POST", "/api/send", strings.NewReader(`{"name":"`+name+`","text":"`+text+`"}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Once", fmt.Sprintf("%sm%d", run, min(i, 1))) // the third is a retry of the second
+		w := httptest.NewRecorder()
+		once(s.handleSend)(w, r)
+		if w.Code != http.StatusOK || (i < 2 && !strings.Contains(w.Body.String(), `"held":true`)) {
+			t.Fatalf("send %d: %d %s", i, w.Code, w.Body)
+		}
+	}
+	if len(f.sent) != 0 {
+		t.Fatal("sent during the switch")
+	}
+	m := chatModel(t, s, name)
+	if m["status"] != "pending" || m["requested"].(map[string]any)["model"] != "opus" {
+		t.Fatalf("model block %v", m)
+	}
+	if ws, _ := m["warnings"].([]any); len(ws) != 1 || ws[0].(map[string]any)["kind"] != "busy" {
+		t.Fatalf("pending warnings %v", m["warnings"])
+	}
+	f.set(func() { f.st = "idle" })
+	s.sw.tick()
+	if got := f.callList(); !reflect.DeepEqual(got, []string{"type /effort ultracode on", "send one", "send two"}) {
+		t.Fatalf("calls = %q", got)
+	}
+	if m := chatModel(t, s, name); m["status"] != "done" || m["ultracode"] != true || m["id"] != "claude-opus-5-5" || m["effort"] != "xhigh" {
+		t.Fatalf("model block %v", m)
+	}
+}
+
+func chatModel(t *testing.T, s *server, name string) map[string]any {
+	t.Helper()
+	w := httptest.NewRecorder()
+	s.handleChat(w, httptest.NewRequest("GET", "/api/chat?name="+name, nil))
+	var resp struct {
+		Model map[string]any `json:"model"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || resp.Model == nil {
+		t.Fatalf("chat: %d %s", w.Code, w.Body)
+	}
+	return resp.Model
+}
+
+func TestSendTracksUltracode(t *testing.T) {
+	f := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "xhigh"}}
+	s, name := switchServer(t, f)
+	if m := chatModel(t, s, name); m["ultracode"] != false || m["status"] != "" {
+		t.Fatalf("start %v", m)
+	}
+	for _, c := range []struct {
+		text string
+		want bool
+	}{{"/effort ultracode", true}, {"/effort ultracode off", false}, {"/effort ultracode on", true}, {"/effort ultracodes", true}} {
+		if w := postJSON(s.handleSend, `{"name":"`+name+`","text":"`+c.text+`"}`); w.Code != http.StatusOK {
+			t.Fatalf("send: %d %s", w.Code, w.Body)
+		}
+		if m := chatModel(t, s, name); m["ultracode"] != c.want {
+			t.Fatalf("%q: ultracode %v", c.text, m["ultracode"])
+		}
+	}
+	if c, ok := loadChoice(swTID); !ok || !c.Ultracode {
+		t.Fatalf("choice %+v %v", c, ok)
+	}
+}
+
+func TestKillCancelsSwitch(t *testing.T) {
+	f := &fakeSw{st: "working", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"}}
+	s, name := switchServer(t, f)
+	if _, err := s.sw.request(name, SwitchReq{Model: "fable", Effort: "high"}); err != nil {
+		t.Fatal(err)
+	}
+	if w := postJSON(s.handleKill, `{"name":"`+name+`"}`); w.Code != http.StatusOK {
+		t.Fatalf("kill: %d %s", w.Code, w.Body)
+	}
+	f.set(func() { f.st = "idle" })
+	s.sw.tick()
+	if got := f.callList(); len(got) != 0 {
+		t.Fatalf("calls after kill = %q", got)
+	}
+	if _, ok := s.sw.view(name); ok || sessionExists(name) {
+		t.Fatal("switch or chat survived the kill")
+	}
+	// a chat whose session is already gone still has its switch dropped
+	f.set(func() { f.st = "working" })
+	if _, err := s.sw.request(name, SwitchReq{Model: "fable", Effort: "high"}); err != nil {
+		t.Fatal(err)
+	}
+	if w := postJSON(s.handleKill, `{"name":"`+name+`"}`); w.Code != http.StatusNotFound {
+		t.Fatalf("kill gone: %d", w.Code)
+	}
+	if _, ok := s.sw.view(name); ok {
+		t.Fatal("switch survived killing a gone chat")
+	}
+
+	// a switch already under way: the chat exiting after a kill is not restored
+	f2 := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"}}
+	sw := newFakeSwitcher(f2)
+	sw.request(name, SwitchReq{Model: "fable", Effort: "high"})
+	sw.tick()
+	sw.drop(name)
+	f2.set(func() { f2.dead = true; f2.calls = nil })
+	sw.tick()
+	if got := f2.callList(); len(got) != 0 {
+		t.Fatalf("calls after drop = %q", got)
+	}
+}
+
+func TestSwitchNameReuseStartsClean(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const name = "claude-work-1"
+	f := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "xhigh"}, argv: []string{"claude"}}
+	sw := newFakeSwitcher(f)
+	sw.request(name, SwitchReq{Model: "opus", Effort: "xhigh", Ultracode: true})
+	sw.tick()
+	if st, _ := swStatus(sw, name); st != "done" || !sw.ultracode(name) {
+		t.Fatalf("status %s ultra %v", st, sw.ultracode(name))
+	}
+	// the chat ends and a new one gets the same name
+	f.set(func() { f.tid = "9f9f9f9f-0000-1111-2222-333344445555" })
+	if _, ok := sw.view(name); ok || sw.ultracode(name) {
+		t.Fatal("new chat inherited the old chat's switch or ultracode")
+	}
+	if sw.hold(name, "hi") {
+		t.Fatal("held a message for the new chat")
+	}
+	sw.tick()
+	sw.mu.Lock()
+	n := len(sw.pending)
+	sw.mu.Unlock()
+	if n != 0 {
+		t.Fatal("stale record kept")
+	}
+	// and a finished record goes once its chat is gone
+	f.set(func() { f.tid = swTID })
+	sw.request(name, SwitchReq{Model: "opus", Effort: "xhigh"})
+	sw.tick()
+	f.set(func() { f.st = "" })
+	sw.tick()
+	if _, ok := sw.view(name); ok {
+		t.Fatal("record outlived its chat")
+	}
+}
+
+func TestHeldSendErrorKeepsUnsent(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const name = "claude-work-1"
+	f := &fakeSw{st: "working", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "xhigh"}, argv: []string{"claude"}, sendErr: fmt.Errorf("tmux gone")}
+	sw := newFakeSwitcher(f)
+	sw.request(name, SwitchReq{Model: "opus", Effort: "xhigh", Ultracode: true})
+	sw.hold(name, "one")
+	sw.hold(name, "two")
+	path := filepath.Join(heldDir(), name+".json")
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(data), `"held":["one","two"]`) {
+		t.Fatalf("persisted %s %v", data, err)
+	}
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", info.Mode())
+	}
+	if info, _ := os.Stat(heldDir()); info.Mode().Perm() != 0o700 {
+		t.Fatalf("dir mode %v", info.Mode())
+	}
+	f.set(func() { f.st = "idle" })
+	sw.tick()
+	v, ok := sw.view(name)
+	if !ok || v.Status != "done" || !reflect.DeepEqual(v.Unsent, []string{"one", "two"}) {
+		t.Fatalf("view %+v", v)
+	}
+	if data, _ := os.ReadFile(path); !strings.Contains(string(data), `"unsent":["one","two"]`) {
+		t.Fatalf("persisted %s", data)
+	}
+	s := &server{sw: sw}
+	m := s.modelInfo(name)
+	if m["unsentError"] != "Couldn't send 2 messages held during the switch." || len(m["unsent"].([]string)) != 2 {
+		t.Fatalf("model block %v", m)
+	}
+	// unsent messages stay past the finished window, the chip's status doesn't
+	f.set(func() { f.clock = f.clock.Add(time.Hour) })
+	sw.tick()
+	if v, ok := sw.view(name); !ok || len(v.Unsent) != 2 || v.Status != "" {
+		t.Fatalf("after an hour: %+v %v", v, ok)
+	}
+	// cancel doesn't discard them, even of a new pending switch that carried them over; dismiss does
+	f.set(func() { f.st = "working" })
+	if _, err := sw.request(name, SwitchReq{Model: "fable", Effort: "high"}); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := sw.view(name); v.Status != "pending" || len(v.Unsent) != 2 {
+		t.Fatalf("new switch %+v", v)
+	}
+	if err := sw.cancel(name); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := sw.view(name); !ok || len(v.Unsent) != 2 {
+		t.Fatal("cancel discarded unsent messages")
+	}
+	if err := sw.dismiss(name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("dismissed unsent still on disk")
+	}
+	if _, ok := sw.view(name); ok {
+		t.Fatal("dismissed record still shown")
+	}
+	sw.mu.Lock()
+	n := len(sw.pending)
+	sw.mu.Unlock()
+	if n != 0 {
+		t.Fatal("dismissed record kept")
+	}
+}
+
+func TestSwitchRecoverOnStart(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	write := func(name string, hf heldFile) {
+		data, _ := json.Marshal(hf)
+		if err := writeAtomic(filepath.Join(heldDir(), name+".json"), data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := SwitchReq{Model: "fable", Effort: "high"}
+	write("claude-work-1", heldFile{TID: swTID, Req: req, Status: "pending", Held: []string{"a", "b"}})                     // live, same chat
+	write("claude-work-2", heldFile{TID: swTID, Req: req, Status: "switching", Held: []string{"c"}, Unsent: []string{"x"}}) // gone
+	write("claude-work-3", heldFile{TID: swTID, Req: req, Status: "pending"})                                               // nothing held
+	write("claude-work-4", heldFile{TID: swTID, Req: req, Status: "pending", Held: []string{"d"}})                          // transcript unreadable
+	write("claude-work-5", heldFile{TID: swTID, Req: req, Status: "pending", Held: []string{"e"}})                          // a new chat has the name
+	f := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"}}
+	sw := newFakeSwitcher(f)
+	sw.alive = func(name string) bool { return name != "claude-work-2" }
+	sw.state = func(name string) (string, string, bool) {
+		if name == "claude-work-2" {
+			return "", "", false
+		}
+		return "idle", "", false
+	}
+	sw.info = func(name string) (string, string, bool) {
+		switch name {
+		case "claude-work-4":
+			return "", "", false
+		case "claude-work-5":
+			return "/work", "9f9f9f9f-0000-1111-2222-333344445555", true
+		}
+		return "/work", swTID, true
+	}
+	sw.recover()
+	// the switch itself is dropped everywhere: nothing restarts and no status shows
+	if v, ok := sw.view("claude-work-1"); ok {
+		t.Fatalf("dropped switch still shown: %+v", v)
+	}
+	// a gone chat, and a name now used by a new chat, lose the switch and its messages (logged)
+	for _, n := range []string{"claude-work-2", "claude-work-3", "claude-work-5"} {
+		if _, ok := sw.view(n); ok {
+			t.Fatalf("%s recovered", n)
+		}
+	}
+	// a chat tether can't identify yet gets nothing typed into it: its messages wait as unsent
+	if v, ok := sw.view("claude-work-4"); !ok || v.Status != "" || !reflect.DeepEqual(v.Unsent, []string{"d"}) {
+		t.Fatalf("unidentified chat %+v %v", v, ok)
+	}
+	sw.tick()
+	sw.tick()
+	if got := f.callList(); !reflect.DeepEqual(got, []string{"send a", "send b"}) {
+		t.Fatalf("calls = %q", got)
+	}
+	if v, ok := sw.view("claude-work-4"); !ok || len(v.Unsent) != 1 {
+		t.Fatal("unsent messages lost")
+	}
+	for _, n := range []string{"claude-work-1", "claude-work-2", "claude-work-3", "claude-work-5"} {
+		if _, err := os.Stat(filepath.Join(heldDir(), n+".json")); !os.IsNotExist(err) {
+			t.Fatalf("%s still on disk", n)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(heldDir(), "claude-work-4.json")); err != nil {
+		t.Fatal("unsent messages not on disk")
+	}
+}
+
+func TestSwitchKeepsRecordsWhenLiveListFails(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const name = "claude-work-1"
+	f := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "xhigh"}, argv: []string{"claude"}}
+	sw := newFakeSwitcher(f)
+	sw.setUltra(name, "", true)
+	sw.mu.Lock()
+	p := &pendingSwitch{Req: SwitchReq{Model: "fable"}, Status: "failed", tid: swTID, ended: f.clock, flushAt: f.clock.Add(time.Hour), Held: []string{"h"}, Unsent: []string{"u"}}
+	sw.pending[name] = p
+	sw.persist(name, p)
+	sw.mu.Unlock()
+	// tmux hiccups: no transcript id, state unknown
+	f.set(func() { f.tid, f.st = "", "unknown" })
+	sw.tick()
+	sw.tick()
+	v, ok := sw.view(name)
+	if !ok || v.Status != "failed" || !reflect.DeepEqual(v.Unsent, []string{"u"}) {
+		t.Fatalf("view %+v %v", v, ok)
+	}
+	if !sw.hold(name, "h2") {
+		t.Fatal("a message sent during the hiccup jumped the held queue")
+	}
+	if !sw.ultracode(name) {
+		t.Fatal("ultracode chip fell back to off")
+	}
+	data, err := os.ReadFile(filepath.Join(heldDir(), name+".json"))
+	if err != nil || !strings.Contains(string(data), `"held":["h","h2"]`) || !strings.Contains(string(data), `"unsent":["u"]`) {
+		t.Fatalf("persisted %s %v", data, err)
+	}
+	// back to normal: the held messages go out in order
+	f.set(func() { f.tid, f.st, f.clock = swTID, "idle", f.clock.Add(2*time.Hour) })
+	sw.tick()
+	if got := f.callList(); !reflect.DeepEqual(got, []string{"send h", "send h2"}) {
+		t.Fatalf("calls = %q", got)
+	}
+}
+
+func TestSwitchNoChangeFinishesAtOnce(t *testing.T) {
+	f := &fakeSw{st: "working", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "xhigh"}, argv: []string{"claude"}}
+	s, name := switchServer(t, f)
+	w := postJSON(s.handleSwitch, `{"name":"`+name+`","model":"opus","effort":"xhigh"}`)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"done"`) {
+		t.Fatalf("no-change: %d %s", w.Code, w.Body)
+	}
+	if st, _ := swStatus(s.sw, name); st != "done" {
+		t.Fatalf("status %s", st)
+	}
+	if s.sw.hold(name, "hi") {
+		t.Fatal("held a message after a no-change switch")
+	}
+	f.set(func() { f.st = "idle" })
+	s.sw.tick()
+	if got := f.callList(); len(got) != 0 {
+		t.Fatalf("calls = %q", got)
+	}
+	// a new switch can follow right away
+	if w := postJSON(s.handleSwitch, `{"name":"`+name+`","model":"fable","effort":"high"}`); w.Code != http.StatusAccepted {
+		t.Fatalf("follow-up: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestSwitchNameReusedWhilePending(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const name = "claude-work-1"
+	f := &fakeSw{st: "working", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"}}
+	sw := newFakeSwitcher(f)
+	if _, err := sw.request(name, SwitchReq{Model: "fable", Effort: "high"}); err != nil {
+		t.Fatal(err)
+	}
+	sw.hold(name, "for the old chat")
+	const newTID = "9f9f9f9f-0000-1111-2222-333344445555"
+	f.set(func() { f.tid, f.st = newTID, "idle" })
+	sw.tick()
+	if got := f.callList(); len(got) != 0 {
+		t.Fatalf("calls = %q", got)
+	}
+	v, ok := sw.view(name)
+	if !ok || v.Status != "failed" || v.Err != "Couldn't switch: the chat changed before the switch could run." || !reflect.DeepEqual(v.Unsent, []string{"for the old chat"}) {
+		t.Fatalf("view %+v %v", v, ok)
+	}
+}
+
+func TestSendNotHeldWhileWaiting(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const name = "claude-work-1"
+	f := &fakeSw{st: "working", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"}}
+	sw := newFakeSwitcher(f)
+	sw.request(name, SwitchReq{Model: "fable", Effort: "high"})
+	f.set(func() { f.st, f.waiting = "waiting", true })
+	if sw.hold(name, "yes, go ahead") {
+		t.Fatal("a reply to Claude's question was held")
+	}
+	f.set(func() { f.st, f.waiting = "working", false })
+	if !sw.hold(name, "later") {
+		t.Fatal("not held while working")
+	}
+}
