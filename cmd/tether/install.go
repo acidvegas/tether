@@ -241,7 +241,14 @@ func cmdInstall(args []string) error {
 	if err != nil {
 		return err
 	}
+	noStatus, err := missingStatusLine(data)
+	if err != nil {
+		return err
+	}
 	withHooks, err := addHooks(data, bin)
+	if err == nil && noStatus {
+		withHooks, err = addStatusLine(withHooks, bin)
+	}
 	if err != nil {
 		return err
 	}
@@ -264,6 +271,9 @@ func cmdInstall(args []string) error {
 	if len(missing) > 0 {
 		fmt.Printf("  - add this to the %s hooks in %s:\n\n      %s\n", strings.Join(missing, ", "), settings, hookEntry(bin, "      ", "  "))
 	}
+	if noStatus {
+		fmt.Printf("  - set Claude Code's status line in %s to %s, which tells tether each chat's model, effort and usage\n", settings, statusLineCommand(bin))
+	}
 	if err := confirm(*yes); err != nil {
 		return err
 	}
@@ -285,7 +295,7 @@ func cmdInstall(args []string) error {
 			return err
 		}
 	}
-	if len(missing) > 0 {
+	if len(missing) > 0 || noStatus {
 		if err := os.MkdirAll(filepath.Dir(settings), 0o700); err != nil {
 			return err
 		}
@@ -419,7 +429,9 @@ func cmdUninstall(args []string) error {
 	if serviceErr == nil {
 		fmt.Printf("  - stop the web UI and delete %s\n", service)
 	}
-	if !bytes.Equal(without, data) {
+	if !bytes.Equal(without, data) && installedStatusLine(statusLineOf(data)) {
+		fmt.Printf("  - take tether's hooks and status line out of %s\n", settings)
+	} else if !bytes.Equal(without, data) {
 		fmt.Printf("  - take tether's hooks out of %s\n", settings)
 	}
 	for rc := range rcs {
@@ -505,8 +517,105 @@ func removeHooks(data []byte) ([]byte, error) {
 			}
 		}
 	}
+	for _, x := range jsonItems(data) { // the status line install set, not one of your own
+		var sl struct {
+			Command string `json:"command"`
+		}
+		if x.key == "statusLine" && json.Unmarshal(data[x.value:x.end], &sl) == nil && installedStatusLine(sl.Command) {
+			data = x.cut(data)
+			break
+		}
+	}
 	if len(bytes.TrimSpace(data)) > 0 && !json.Valid(data) {
 		return nil, errors.New("settings.json has an unusual layout, so the hooks have to be removed by hand")
+	}
+	return data, nil
+}
+
+// The status line is how Claude Code tells tether each chat's model and effort, and the plan and
+// context use (see cmdLimits). Install sets it to `tether limits` only when there is none: a status
+// line of your own stays as it is, and passes the JSON on to tether itself (see the docs).
+
+// installedStatusLine says whether a status line command is the one install writes: a tether
+// binary, quoted as statusLineCommand does or not at all, then limits, and nothing else. A line of
+// your own that ends in `tether limits`, like "cat | tether limits", isn't.
+func installedStatusLine(cmd string) bool {
+	bin, ok := strings.CutSuffix(strings.TrimSpace(cmd), " limits")
+	if !ok || bin == "" {
+		return false
+	}
+	if inner, quoted := strings.CutPrefix(bin, "'"); quoted {
+		if bin, ok = strings.CutSuffix(inner, "'"); !ok || strings.Contains(strings.ReplaceAll(bin, `'\''`, ""), "'") {
+			return false
+		}
+		bin = strings.ReplaceAll(bin, `'\''`, "'")
+	} else if strings.ContainsFunc(bin, func(r rune) bool {
+		return !strings.ContainsRune("/._-+", r) && (r < '0' || r > '9') && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z')
+	}) {
+		return false // statusLineCommand quotes anything else
+	}
+	return strings.HasPrefix(filepath.Base(bin), "tether")
+}
+
+// statusLineOf is the status line command in settings.json, "" without one.
+func statusLineOf(data []byte) string {
+	var in struct {
+		StatusLine struct {
+			Command string `json:"command"`
+		} `json:"statusLine"`
+	}
+	json.Unmarshal(data, &in)
+	return in.StatusLine.Command
+}
+
+// missingStatusLine tells whether settings.json has no status line at all.
+func missingStatusLine(data []byte) (bool, error) {
+	var in map[string]json.RawMessage
+	if len(bytes.TrimSpace(data)) > 0 {
+		if err := json.Unmarshal(data, &in); err != nil {
+			return false, fmt.Errorf("Claude Code's settings.json can't be read: %w", err)
+		}
+	}
+	_, ok := in["statusLine"]
+	return !ok, nil
+}
+
+// statusLineCommand is the status line command that runs the tether at self.
+func statusLineCommand(self string) string {
+	if strings.ContainsFunc(self, func(r rune) bool {
+		return !strings.ContainsRune("/._-+", r) && (r < '0' || r > '9') && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z')
+	}) {
+		self = "'" + strings.ReplaceAll(self, "'", `'\''`) + "'"
+	}
+	return self + " limits"
+}
+
+// addStatusLine sets the status line to `tether limits`, run from bin, when there is none. Like
+// addHooks it only inserts text, so the rest of the file stays exactly as it was.
+func addStatusLine(data []byte, bin string) ([]byte, error) {
+	if missing, err := missingStatusLine(data); err != nil || !missing {
+		return data, err
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		data = []byte("{}\n")
+	}
+	indent := "  "
+	if m := regexp.MustCompile(`\n([ \t]+)"`).FindSubmatch(data); m != nil {
+		indent = string(m[1])
+	}
+	at, ok := jsonClose(data)
+	if !ok {
+		return nil, errors.New("settings.json has an unusual layout, so the status line has to be set by hand")
+	}
+	cmd, _ := json.Marshal(statusLineCommand(bin))
+	head := bytes.TrimRight(data[:at], " \t\r\n")
+	comma := ","
+	if head[len(head)-1] == '{' {
+		comma = ""
+	}
+	data = slices.Concat(head, []byte(comma+"\n"+indent+`"statusLine": {"type": "command", "command": `+string(cmd)+"}\n"), data[at:])
+	if missing, err := missingStatusLine(data); err != nil || missing {
+		return nil, errors.New("settings.json has an unusual layout, so the status line has to be set by hand")
 	}
 	return data, nil
 }

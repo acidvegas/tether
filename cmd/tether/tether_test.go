@@ -302,6 +302,39 @@ func TestParseContext(t *testing.T) {
 	}
 }
 
+func TestParseSessionModel(t *testing.T) {
+	cases := []struct {
+		in   string
+		want *SessionModel
+	}{
+		{`{"model":{"id":"claude-fable-5-2","display_name":"Fable 5.2"},"effort":{"level":"high"}}`, &SessionModel{"claude-fable-5-2", "Fable 5.2", "high"}},
+		{`{"model":{"id":"claude-haiku-4-5","display_name":"Haiku 4.5"}}`, &SessionModel{"claude-haiku-4-5", "Haiku 4.5", ""}},
+		{`{"model":{"display_name":"x"},"effort":{"level":"high"}}`, nil},
+		{`{}`, nil},
+		{`garbage`, nil},
+	}
+	for _, c := range cases {
+		got := parseSessionModel([]byte(c.in))
+		if (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
+			t.Errorf("parseSessionModel(%s) = %v, want %v", c.in, got, c.want)
+		}
+	}
+}
+
+func TestSessionModel(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if sessionModel("claude-a-1") != nil {
+		t.Fatal("missing file should give nil")
+	}
+	writeAtomic(filepath.Join(modelDir(), "claude-a-1.json"), []byte(`{"id":"m","name":"M","effort":"low"}`))
+	if got := sessionModel("claude-a-1"); got == nil || *got != (SessionModel{"m", "M", "low"}) {
+		t.Fatalf("sessionModel = %v", got)
+	}
+	if sessionModel("../x") != nil {
+		t.Fatal("invalid name should give nil")
+	}
+}
+
 func TestSeen(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	p := filepath.Join(seenDir(), "claude-a-1")

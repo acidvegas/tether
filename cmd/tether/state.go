@@ -42,6 +42,9 @@ func limitsPath() string { return filepath.Join(stateDir(), "limits.json") }
 // contextDir holds one file per session with the context window use last seen by `tether limits`.
 func contextDir() string { return filepath.Join(stateDir(), "context") }
 
+// modelDir holds one file per session with the model and effort last seen by `tether limits`.
+func modelDir() string { return filepath.Join(stateDir(), "model") }
+
 // webUseDir holds one empty file per session, touched whenever the web UI views or drives it.
 func webUseDir() string { return filepath.Join(stateDir(), "webuse") }
 
@@ -369,7 +372,51 @@ func cmdLimits() {
 			os.MkdirAll(contextDir(), 0o700)
 			writeAtomic(filepath.Join(contextDir(), name+".json"), out)
 		}
+		if m := parseSessionModel(data); m != nil {
+			out, _ := json.Marshal(m)
+			writeAtomic(filepath.Join(modelDir(), name+".json"), out)
+		}
 	}
+}
+
+// SessionModel is the model a session runs and its effort level ("" when the model has none).
+type SessionModel struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Effort string `json:"effort"`
+}
+
+// parseSessionModel reads the model and effort from the status line JSON, or nil without a model id.
+func parseSessionModel(data []byte) *SessionModel {
+	var in struct {
+		Model struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
+		} `json:"model"`
+		Effort struct {
+			Level string `json:"level"`
+		} `json:"effort"`
+	}
+	if json.Unmarshal(data, &in) != nil || in.Model.ID == "" {
+		return nil
+	}
+	return &SessionModel{in.Model.ID, in.Model.DisplayName, in.Effort.Level}
+}
+
+// sessionModel returns the model and effort last recorded for a session, or nil.
+func sessionModel(name string) *SessionModel {
+	if !validName(name) {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(modelDir(), name+".json"))
+	if err != nil {
+		return nil
+	}
+	var m SessionModel
+	if json.Unmarshal(data, &m) != nil || m.ID == "" {
+		return nil
+	}
+	return &m
 }
 
 // Context is a session's context window use: tokens in it, the model's window, and the size
@@ -498,7 +545,7 @@ func reapStates(live []Session) {
 		}
 	}
 	// files uploaded from the page, the web-use and seen marks, queued renames and context use go away with their session
-	for _, dir := range []string{uploadsDir(), webUseDir(), seenDir(), renameDir(), contextDir()} {
+	for _, dir := range []string{uploadsDir(), webUseDir(), seenDir(), renameDir(), contextDir(), modelDir()} {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
 			if alive[e.Name()+".json"] || alive[e.Name()] { // context files are named like the session's

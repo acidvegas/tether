@@ -548,7 +548,20 @@ async function renderSetup() {
 	const h = data.hooks;
 	const hooks = row('Claude Code hooks', h.error || (h.ok ? 'Claude Code tells tether what each session is doing' : 'Without them tether can\'t show chats or what each session is doing'), h.ok);
 	box.replaceChildren(row('tmux', data.tmux.text, data.tmux.ok), row('Claude Code', data.claude.text, data.claude.ok), hooks);
-	$('set-setup').hidden = data.tmux.ok && data.claude.ok && h.ok; // only there while something needs a fix
+	// Optional: chats show their model and effort, and the usage bars fill, with the status line. A
+	// status line of your own may pass the JSON on from a script tether can't see into, so the note
+	// can be hidden for good on this device.
+	const LINE_KEY = 'tether.setup.statusline';
+	const line = h.statusLine === false && localStorage.getItem(LINE_KEY) !== 'hidden';
+	if (line) {
+		const r = row('Status line', "Optional: model and effort in chats need the status line to pass its JSON to tether limits. Run tether install, or see Hooks in the docs if you have a status line of your own.", true);
+		const hide = el('button', 'btn ghost', 'Hide');
+		hide.type = 'button';
+		hide.onclick = () => { localStorage.setItem(LINE_KEY, 'hidden'); renderSetup(); };
+		r.lastChild.replaceWith(hide);
+		box.append(r);
+	}
+	$('set-setup').hidden = data.tmux.ok && data.claude.ok && h.ok && !line; // only there while something needs a fix, or with the status line note until it's hidden
 	if (h.ok || h.error) return;
 	const add = el('button', 'btn primary', 'Add hooks');
 	hooks.lastChild.replaceWith(add);
