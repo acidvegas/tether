@@ -276,6 +276,8 @@ NTFY_REPLY_TOKEN=tk_...</code></pre>
 		<h2 id="tests">Tests</h2>
 <pre><code>go test ./cmd/tether</code></pre>
 		<p>Unit and integration tests, including a real tmux server on a private socket. <code>tests/e2e.py</code> drives the web UI in WebKit with an iPhone profile against real Claude; see the file for setup.</p>
+<pre><code>./tests/run.sh</code></pre>
+		<p>Run this one after a Claude Code update. Tether reads prompts, the status line and the sign-in menu off Claude Code's screen, so new wording can break it. It drives the Claude Code you have installed against a fake API, in its own home folder and tmux server: no login, no usage, and your sessions aren't touched. It takes a few minutes and needs Go, Python, tmux and Claude Code. Add names to run only some checks, like <code>./tests/run.sh retry login</code>.</p>
 
 		<h2 id="credits">Credits</h2>
 		<p><a href="https://github.com/xtermjs/xterm.js">xterm.js</a>, <a href="https://github.com/markedjs/marked">marked</a>, <a href="https://github.com/cure53/DOMPurify">DOMPurify</a>, <a href="https://github.com/highlightjs/highlight.js">highlight.js</a>, <a href="https://github.com/JetBrains/JetBrainsMono">JetBrains Mono</a> and <a href="https://github.com/googlefonts/unbounded">Unbounded</a>.</p>

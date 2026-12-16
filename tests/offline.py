@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+# tether - Developed by acidvegas in Python (https://github.com/acidvegas)
+# tests/offline.py
+
+'''
+Checks that tether still understands Claude Code's screen, with the Claude Code installed here and a fake API.
+
+Run it after a Claude Code update: tether reads prompts, the status line and the sign-in menu off the screen, so new wording can
+break it. It builds tether, runs it with its own home folder and tmux server, and needs no Claude login, so it costs no usage.
+
+    ./tests/run.sh              every check
+    ./tests/run.sh retry login  only the ones named
+'''
+
+import asyncio
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+
+try:
+	from playwright.async_api import Page, async_playwright
+except ImportError:
+	sys.exit('missing playwright: run tests/run.sh, which installs it')
+
+from fake_api import FakeAPI
+
+
+API_PORT = int(os.environ.get('TEST_API_PORT', 20002))
+PORT     = int(os.environ.get('TEST_PORT', 20001))
+REPO     = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SOCKET   = 'tether-offline-test'
+
+
+class Bench:
+	'''A throwaway tether, Claude Code and browser page for the checks to use.'''
+
+	def __init__(self, api: FakeAPI, page: Page, root: str):
+		'''
+		Keep what the checks need.
+
+		:param api: The fake API.
+		:param page: The browser page, as a phone.
+		:param root: The temporary folder everything lives in.
+		'''
+
+		self.api  = api
+		self.name = ''
+		self.page = page
+		self.root = root
+
+
+	async def card(self, text: str, seconds: float = 15) -> str:
+		'''
+		Wait for a prompt card and return what it says.
+
+		:param text: Words the card has to have.
+		:param seconds: How long to wait.
+		'''
+
+		return await self.until(lambda: self.status(), lambda found: text.lower() in found.lower(), seconds, f'a card with "{text}"')
+
+
+	async def home(self):
+		'''Leave the session, so its alerts go to the phone.'''
+
+		await self.page.evaluate("location.hash = ''")
+
+
+	async def idle(self, seconds: float = 30):
+		'''
+		Wait until Claude is done and nothing is asked.
+
+		:param seconds: How long to wait.
+		'''
+
+		await self.until(lambda: self.page.inner_text('#view-state'), lambda state: state.startswith('idle'), seconds, 'the session to go idle')
+
+
+	async def last(self, text: str, seconds: float = 20) -> str:
+		'''
+		Wait for Claude's last message to have some words, and return it with its style.
+
+		:param text: Words it has to have.
+		:param seconds: How long to wait.
+		'''
+
+		script = "(() => { const m = [...document.querySelectorAll('#chat-log > .msg-ai, #chat-log > .msg-user-wrap')].pop(); return m ? m.className + ': ' + (m.querySelector('.msg-body')?.textContent || '') : '' })()"
+		return await self.until(lambda: self.page.evaluate(script), lambda found: text in found, seconds, f'a last message with "{text}"')
+
+
+	async def open(self):
+		'''Show the session.'''
+
+		await self.page.evaluate('name => { location.hash = `#/s/${name}` }', self.name)
+		await self.page.wait_for_selector('#compose-input')
+
+
+	async def pick(self, label: str):
+		'''
+		Press a button of the card on screen.
+
+		:param label: The button's words.
+		'''
+
+		await self.page.locator('#chat-status button', has_text=label).first.click()
+
+
+	async def screen(self) -> str:
+		'''Return what Claude Code's terminal shows.'''
+
+		return await run('tmux', '-L', SOCKET, 'capture-pane', '-p', '-t', f'={self.name}:')
+
+
+	async def send(self, text: str):
+		'''
+		Send a message from the chat.
+
+		:param text: The message.
+		'''
+
+		await self.page.fill('#compose-input', text)
+		await self.page.evaluate("$('compose').requestSubmit()")
+
+
+	async def status(self) -> str:
+		'''Return the line or card under the chat.'''
+
+		return await self.page.evaluate("$('chat-status').hidden ? '' : $('chat-status').innerText")
+
+
+	async def until(self, read: callable, done: callable, seconds: float, what: str) -> str:
+		'''
+		Read something over and over until it's as wanted.
+
+		:param read: Coroutine function that reads it.
+		:param done: Says whether what was read will do.
+		:param seconds: How long to keep trying.
+		:param what: What is waited for, for the error.
+		'''
+
+		end   = time.monotonic() + seconds
+		found = ''
+		while time.monotonic() < end:
+			found = await read()
+			if done(found):
+				return found
+			await asyncio.sleep(0.2)
+		raise AssertionError(f'waited {seconds:g}s for {what}, found {found!r}')
+
+
+async def check_activity(bench: Bench):
+	'''The status line shows what Claude is doing right away, and for how long once Claude Code says so.'''
+
+	bench.api.set(delay=25)
+	await bench.send('take your time')
+	await bench.until(bench.status, lambda found: '…' in found and not found.startswith('Working…'), 4, 'the status line')
+	await bench.until(bench.status, lambda found: re.search(r'… \(\d+s\)', found), 24, 'the status line with its seconds')
+	await bench.idle()
+
+
+async def check_alerts(bench: Bench):
+	'''The phone hears when Claude finishes, stops on an error or needs an answer.'''
+
+	async def alert(title: str, text: str):
+		'''
+		Send a message, leave, and wait for the alert.
+
+		:param title: How the alert's title has to end.
+		:param text: Words it has to have.
+		'''
+
+		bench.api.alerts.clear()
+		await bench.open()
+		await bench.send('tell my phone')
+		await asyncio.sleep(1)
+		await bench.home()
+		await bench.until(lambda: asyncio.sleep(0, json.dumps(bench.api.alerts, ensure_ascii=False)), lambda found: any(sent['title'].endswith(title) and text in sent['message'] for sent in bench.api.alerts), 25, f'an alert "{title}"')
+
+	bench.api.set(delay=4)
+	await alert('finished', 'Done.')
+	bench.api.set('credit', delay=4)
+	await alert('stopped', 'credit balance')
+	bench.api.set(tool=('Bash', {'command': 'touch alerted', 'description': 'Make a file'}), delay=4)
+	await alert('needs you', '')
+	await bench.open()
+	await bench.card('proceed')
+	await bench.pick('Yes')
+
+
+async def check_background(bench: Bench):
+	'''A session with a shell still running doesn't count as idle.'''
+
+	bench.api.set(tool=('Bash', {'command': 'sleep 300', 'description': 'Wait', 'run_in_background': True}))
+	await bench.send('start it in the background')
+	await bench.until(lambda: bench.page.inner_text('#view-state'), lambda state: '1 shell' in state, 20, 'the header to say "1 shell"')
+
+
+async def check_errors(bench: Bench):
+	'''Errors that stop Claude show as one short red message.'''
+
+	for mode, text in {'credit': 'credit balance is too low', 'refusal': 'safeguards blocked this message', 'too_long': 'too long for Claude'}.items():
+		bench.api.set(mode)
+		await bench.send(f'fail with {mode}')
+		found = await bench.last(text)
+		assert 'blocked' in found.split(':')[0], f'not red: {found}'
+		await bench.idle()
+
+
+async def check_login(bench: Bench):
+	'''The Sign in button opens Claude Code's sign-in menu as a card.'''
+
+	await bench.page.locator('#chat-login button', has_text='Sign in').click()
+	await bench.card('Select login method')
+	await run('tmux', '-L', SOCKET, 'send-keys', '-t', f'={bench.name}:', 'Escape')
+	await bench.idle()
+
+
+async def check_permission(bench: Bench):
+	'''A permission prompt shows as a card, right away and with the whole command, and its buttons work.'''
+
+	bench.api.set(tool=('Bash', {'command': 'touch allowed', 'description': 'Make a file'}))
+	await bench.send('make a file')
+	found = await bench.card('proceed', 4) # Claude Code's own notice comes after 6 seconds: later means "esc to cancel" wasn't seen
+	assert 'touch allowed' in found, f'the command is missing: {found!r}'
+	await bench.pick('Yes')
+	await bench.last('Done.')
+	assert os.path.exists(os.path.join(bench.root, 'work', 'allowed')), "the command didn't run"
+
+
+async def check_plugin(bench: Bench):
+	'''The offer to install a language plugin shows as a card, and a message sent over it isn't lost.'''
+
+	bench.api.set(tool=('Write', {'file_path': os.path.join(bench.root, 'work', 'main.go'), 'content': 'package main\n'}))
+	await bench.send('write some Go')
+	await bench.card('main.go')
+	await bench.pick('Yes')
+	await bench.card('Install this LSP plugin?')
+	bench.api.set()
+	await bench.send('sent over the prompt')
+	await bench.last('Done.')
+
+
+async def check_question(bench: Bench):
+	'''A question from Claude shows as a card, and the answer reaches it.'''
+
+	question = {'question': 'Which colour?', 'header': 'Colour', 'multiSelect': False, 'options': [{'label': 'Red', 'description': 'Warm'}, {'label': 'Blue', 'description': 'Cold'}]}
+	bench.api.set(tool=('AskUserQuestion', {'questions': [question]}))
+	await bench.send('ask me')
+	card = bench.page.locator('#chat-log .ask:not(.done)')
+	await card.locator('.ask-opt', has_text='Blue').click(timeout=15_000)
+	if await card.locator('button', has_text='Submit').count():
+		await card.locator('button', has_text='Submit').click()
+	await bench.last('Done.')
+	assert 'Blue' in await bench.page.locator('#chat-log .ask.done').last.inner_text(), "the card doesn't show the answer"
+
+
+async def check_retry(bench: Bench):
+	'''The status line says Claude Code is trying again, and a short message says when it gives up.'''
+
+	bench.api.set('overloaded')
+	await bench.send('is anyone there')
+	await bench.until(bench.status, lambda found: re.search(r'trying again \(\d+ of \d+\)', found), 20, 'the retry line')
+	await bench.last('servers are overloaded', 40)
+
+
+async def check_trust(bench: Bench):
+	'''A folder Claude Code hasn't opened yet asks to be trusted, as a card.'''
+
+	await bench.card('Do you trust this folder?', 25)
+	await bench.pick('Yes, I trust this folder')
+	await bench.until(bench.screen, lambda screen: 'Claude Code v' in screen and '❯' in screen, 20, "Claude Code's message box")
+	await asyncio.sleep(1)
+	await bench.send('hello')
+	await bench.last('Done.')
+
+
+async def main(only: list) -> int:
+	'''
+	Set everything up, run the checks and say how they went.
+
+	:param only: Names of the checks to run; none runs them all.
+	'''
+
+	checks = {'trust': check_trust, 'permission': check_permission, 'question': check_question, 'activity': check_activity, 'retry': check_retry, 'errors': check_errors, 'plugin': check_plugin, 'login': check_login, 'alerts': check_alerts, 'background': check_background}
+	if unknown := set(only) - set(checks):
+		sys.exit(f'no such check: {", ".join(sorted(unknown))}. There is {", ".join(checks)}.')
+	api    = FakeAPI()
+	failed = []
+	root   = os.path.realpath(tempfile.mkdtemp(prefix='tether-test-'))
+	server = await asyncio.start_server(api.handle, '127.0.0.1', API_PORT, limit=2 ** 20)
+	tether = None
+	try:
+		await run('go', 'build', '-o', os.path.join(root, 'tether'), './cmd/tether', cwd=REPO)
+		env    = prepare(root)
+		tether = await asyncio.create_subprocess_exec(os.path.join(root, 'tether'), 'serve', '-root', root, '-listen', f'127.0.0.1:{PORT}', env=env, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+		print(await run(shutil.which('claude'), '--version'), end='')
+		async with async_playwright() as playwright:
+			browser = await playwright.webkit.launch()
+			context = await browser.new_context(**playwright.devices['iPhone 15'])
+			page    = await context.new_page()
+			errors  = []
+			page.on('pageerror', lambda error: errors.append(str(error)))
+			await asyncio.sleep(1)
+			assert tether.returncode is None, f"tether didn't start: is port {PORT} taken?"
+			await page.goto(f'http://127.0.0.1:{PORT}/')
+			bench      = Bench(api, page, root)
+			bench.name = (await page.evaluate('dir => api("/api/new", { dir })', os.path.join(root, 'work')))['name']
+			await bench.open()
+			for name, check in checks.items():
+				if only and name not in only and name != 'trust': # every other check needs the folder trusted
+					continue
+				try:
+					await check(bench)
+					print(f'PASS  {name}')
+				except Exception as error:
+					failed.append(name)
+					print(f'FAIL  {name}: {error}\n      {check.__doc__}\n{await bench.screen()}')
+					await page.screenshot(path=os.path.join(tempfile.gettempdir(), f'tether-test-{name}.png'))
+					await run('tmux', '-L', SOCKET, 'send-keys', '-t', f'={bench.name}:', 'Escape')
+				api.set()
+				await asyncio.sleep(1)
+				await bench.open()
+			if errors:
+				failed.append('page')
+				print(f'FAIL  page errors: {errors}')
+			await browser.close()
+	finally:
+		if tether and tether.returncode is None:
+			tether.terminate()
+			await tether.wait()
+		await run('tmux', '-L', SOCKET, 'kill-server', check=False)
+		server.close()
+		shutil.rmtree(root, ignore_errors=True)
+	print(f'{len(failed)} failed: {", ".join(failed)}. Screenshots are in {tempfile.gettempdir()}.' if failed else 'All passed.')
+	return 1 if failed else 0
+
+
+def prepare(root: str) -> dict:
+	'''
+	Write the settings of a Claude Code that uses the fake API, and return the environment to run tether in.
+
+	:param root: The temporary folder everything lives in.
+	'''
+
+	config = os.path.join(root, 'claude') # not ~/.claude, so a moved CLAUDE_CONFIG_DIR is tested as well
+	market = os.path.join(config, 'plugins', 'marketplaces', 'claude-plugins-official')
+	key    = 'key-for-the-fake-api'
+	plugin = {'name': 'gopls-lsp', 'description': 'Go language server', 'version': '1.0.0', 'source': './plugins/gopls-lsp', 'lspServers': {'gopls': {'command': 'sh', 'extensionToLanguage': {'.go': 'go'}}}}
+	hooks  = {event: [{'hooks': [{'type': 'command', 'command': f'{root}/tether hook'}]}] for event in ('SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Notification', 'PreCompact', 'Stop', 'StopFailure')}
+	files  = {
+		f'{config}/.claude.json'                     : {'hasCompletedOnboarding': True, 'theme': 'dark', 'numStartups': 50, 'customApiKeyResponses': {'approved': [key[-20:]], 'rejected': []}},
+		f'{config}/.credentials.json'                : {'claudeAiOauth': {'accessToken': 'x', 'refreshToken': 'x', 'expiresAt': int((time.time() + 900_000) * 1000), 'refreshTokenExpiresAt': int((time.time() + 260_000) * 1000), 'scopes': ['user:inference'], 'subscriptionType': 'max'}}, # 3 days left, so tether offers to sign in
+		f'{config}/plugins/known_marketplaces.json'  : {'claude-plugins-official': {'source': {'source': 'github', 'repo': 'anthropics/claude-plugins-official'}, 'installLocation': market, 'lastUpdated': time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime())}},
+		f'{config}/settings.json'                    : {'hooks': hooks},
+		f'{market}/.claude-plugin/marketplace.json'  : {'name': 'claude-plugins-official', 'owner': {'name': 'test'}, 'plugins': [plugin]},
+	}
+	for path, data in files.items():
+		os.makedirs(os.path.dirname(path), exist_ok=True)
+		with open(path, 'w') as file:
+			json.dump(data, file)
+	for folder in ('config/tether', 'state', 'work'):
+		os.makedirs(os.path.join(root, folder))
+	with open(os.path.join(root, 'config', 'tether', 'ntfy.env'), 'w') as file:
+		file.write(f'NTFY_URL=http://127.0.0.1:{API_PORT}\nNTFY_TOPIC=test\n')
+	wrapper = os.path.join(root, 'claude.sh') # tether starts sessions without the CLAUDE_ settings it was run with
+	with open(wrapper, 'w') as file:
+		file.write(f'#!/bin/sh\nexport CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_MAX_RETRIES=4\nexec "{os.path.realpath(shutil.which("claude"))}" --model claude-haiku-4-5 "$@"\n')
+	os.chmod(wrapper, 0o700)
+	env = {name: value for name, value in os.environ.items() if not name.startswith(('ANTHROPIC_', 'CLAUDE', 'TETHER_', 'TMUX'))}
+	return env | {'ANTHROPIC_API_KEY': key, 'ANTHROPIC_BASE_URL': f'http://127.0.0.1:{API_PORT}', 'CLAUDE_CONFIG_DIR': config, 'DISABLE_AUTOUPDATER': '1', 'HOME': root, 'TETHER_CLAUDE': wrapper, 'TETHER_TMUX_SOCKET': SOCKET, 'XDG_CONFIG_HOME': os.path.join(root, 'config'), 'XDG_STATE_HOME': os.path.join(root, 'state')}
+
+
+async def run(*command: str, check: bool = True, cwd: str = None) -> str:
+	'''
+	Run a command and return what it prints.
+
+	:param command: The command and its arguments.
+	:param check: Stop with its error when it fails.
+	:param cwd: The folder to run it in.
+	'''
+
+	process     = await asyncio.create_subprocess_exec(*command, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+	out, errors = await process.communicate()
+	if check and process.returncode:
+		raise RuntimeError(f'{command[0]}: {errors.decode().strip()}')
+	return out.decode()
+
+
+
+if __name__ == '__main__':
+	sys.exit(asyncio.run(main(sys.argv[1:])))
