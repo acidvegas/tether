@@ -234,6 +234,26 @@ $('update-btn').onclick = () => {
 	$('update-dialog').showModal();
 };
 
+// The server gets the release, checks it and starts again with it; the sessions keep running.
+$('update-now').onclick = async () => {
+	const b = $('update-now'), from = $('version').textContent;
+	b.disabled = true;
+	b.textContent = 'Updating…';
+	try {
+		const { tag } = await api('/api/update', {}, 300000);
+		for (let n = 0; n < 60 && sessions.data.version !== tag; n++) {
+			await new Promise((done) => setTimeout(done, 1000));
+			await refresh(true);
+		}
+		if (sessions.data.version === from) throw new Error("It didn't restart by itself: restart tether on the computer");
+		$('update-dialog').close();
+		toast(`Updated to ${tag}`);
+		if (updated) location.reload();
+	} catch (x) { toast(x.message, 8000); }
+	b.disabled = false;
+	b.textContent = 'Update';
+};
+
 function renderStats() {
 	const waiting = live.filter((s) => s.state === 'waiting').length;
 	const working = live.filter((s) => s.state === 'working').length;

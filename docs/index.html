@@ -225,17 +225,15 @@
 		<div class="wrap start-grid">
 			<div>
 				<h2>Take Claude Code with you.</h2>
-				<p class="sub">Grab a binary from the <a href="https://github.com/acidvegas/tether/releases/latest">latest release</a> or build it yourself. The setup guide covers the shell wrapper, the hooks and putting it behind HTTPS.</p>
+				<p class="sub">Paste one line and answer a few questions. The guide takes you from there to the icon on your phone, on Linux, macOS or Windows.</p>
 				<div class="cta left">
-					<a class="btn primary" href="docs.html#install">Read the setup guide</a>
+					<a class="btn primary" href="docs.html#phone">Read the phone guide</a>
 					<a class="btn ghost" href="https://github.com/acidvegas/tether">View on GitHub</a>
 				</div>
 			</div>
 			<div class="term">
 				<div class="bar"><i></i><i></i><i></i><button class="copy" type="button">Copy</button></div>
-<pre><code><span class="p">$</span> go build -o tether ./cmd/tether
-<span class="p">$</span> install -m755 tether ~/.local/bin/tether
-<span class="p">$</span> tether serve</code></pre>
+<pre><code><span class="p">$</span> curl -fsSL https://tether.acid.vegas/install.sh | sh</code></pre>
 			</div>
 		</div>
 	</section>

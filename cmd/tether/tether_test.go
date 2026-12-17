@@ -6,6 +6,8 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -481,12 +484,12 @@ func TestParseTranscript(t *testing.T) {
 
 func TestAllowedHost(t *testing.T) {
 	s := &server{hostname: "workstation"}
-	for _, h := range []string{"100.1.2.3:8080", "[fd7a::1]:8080", "localhost:8080", "workstation:8080", "WORKSTATION:8080"} {
+	for _, h := range []string{"desk.tail-scale.ts.net", "100.1.2.3:8080", "[fd7a::1]:8080", "localhost:8080", "workstation:8080", "WORKSTATION:8080"} {
 		if !s.allowedHost(h) {
 			t.Errorf("allowedHost(%q) = false", h)
 		}
 	}
-	for _, h := range []string{"evil.com:8080", "workstation.evil.com", "workstation.example.net", "100.1.2.3:8080; script-src *", "100.1.2.3:abc", ""} {
+	for _, h := range []string{"ts.net.example.com", "evilts.net", "evil.com:8080", "workstation.evil.com", "workstation.example.net", "100.1.2.3:8080; script-src *", "100.1.2.3:abc", ""} {
 		if s.allowedHost(h) {
 			t.Errorf("allowedHost(%q) = true", h)
 		}
@@ -1998,5 +2001,48 @@ func TestOpenToNetwork(t *testing.T) {
 	s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })).ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
 	if w.Code != http.StatusForbidden {
 		t.Errorf("open to the network with its PIN removed: %d, want 403", w.Code)
+	}
+}
+
+func TestUpdateTo(t *testing.T) {
+	name := "tether-" + runtime.GOOS + "-" + runtime.GOARCH
+	good := []byte("#!/bin/sh\necho v9.9.9\n")
+	files := map[string][]byte{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, ok := files[r.URL.Path]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+		}
+		w.Write(data)
+	}))
+	defer srv.Close()
+	old := releaseFiles
+	releaseFiles = srv.URL + "/"
+	defer func() { releaseFiles = old }()
+	bin := filepath.Join(t.TempDir(), "tether")
+	offer := func(program, listed []byte) error {
+		os.WriteFile(bin, []byte("old"), 0o755)
+		sum := sha256.Sum256(listed)
+		files["/v9.9.9/"+name] = program
+		files["/v9.9.9/SHA256SUMS"] = []byte(hex.EncodeToString(sum[:]) + "  " + name + "\n")
+		return updateTo(t.Context(), "v9.9.9", bin)
+	}
+	broken := []byte("#!/bin/sh\nexit 1\n")
+	for what, err := range map[string]error{"changed on the way": offer([]byte("evil"), good), "doesn't run": offer(broken, broken), "not a release": updateTo(t.Context(), "../x", bin), "not there": updateTo(t.Context(), "v9.9.8", bin)} {
+		if err == nil {
+			t.Errorf("%s: no error", what)
+		}
+	}
+	if data, _ := os.ReadFile(bin); string(data) != "old" {
+		t.Fatal("a bad download replaced the binary")
+	}
+	if err := offer(good, good); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(bin); string(data) != string(good) {
+		t.Fatal("not replaced")
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(bin), ".tether-update-*")); len(left) > 0 {
+		t.Fatalf("left behind: %v", left)
 	}
 }

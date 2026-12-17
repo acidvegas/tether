@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -182,6 +183,13 @@ func (s *server) pinOK(w http.ResponseWriter, pin string) bool {
 	if p == nil {
 		return true
 	}
+	if len(p.Keys) > 0 { // a passkey used just now, see handleKeyLogin
+		if proof, _ := base64.RawURLEncoding.DecodeString(pin); !unseal("proof", proof, proofLife) {
+			httpError(w, errors.New("use your passkey again"), http.StatusForbidden)
+			return false
+		}
+		return true
+	}
 	if err := s.pin.check(p, pin); err != nil {
 		httpError(w, err, http.StatusForbidden) // not 401, which makes the page sign in again
 		return false
@@ -191,7 +199,8 @@ func (s *server) pinOK(w http.ResponseWriter, pin string) bool {
 
 // handleSettings returns the saved server settings, with only the length of each saved key, for its dots.
 func (s *server) handleSettings(w http.ResponseWriter, r *http.Request) {
-	out := map[string]any{"pin": s.pin.current() != nil}
+	p := s.pin.current()
+	out := map[string]any{"pin": p != nil, "key": p != nil && len(p.Keys) > 0}
 	for name, g := range envGroups {
 		cfg, values, set := readEnv(g.path()), map[string]string{}, map[string]int{}
 		for _, k := range g.keys {

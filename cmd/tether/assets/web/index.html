@@ -123,6 +123,10 @@
 			<label class="set-row set-toggle"><span class="set-name">Session hints<small>Beside the message box, where the left and right arrows go</small></span><input type="checkbox" id="hints-on"></label>
 		</div>
 	</section>
+	<section class="set-sec">
+		<h2 class="set-label">Security</h2>
+		<div class="set-card" id="keys-card"></div>
+	</section>
 	<section class="set-sec set-theme">
 		<h2 class="set-label">Theme<span id="theme-val"></span></h2>
 		<div id="theme-grid" class="theme-grid"></div>
@@ -245,6 +249,18 @@
 	</form>
 </dialog>
 
+<dialog id="key-dialog" class="dialog">
+	<form method="dialog">
+		<p id="key-title" class="dialog-title"></p>
+		<p id="key-text" class="dialog-sub"></p>
+		<p id="key-code" class="key-code" hidden></p>
+		<div class="dialog-actions">
+			<button class="btn ghost" id="key-close">Cancel</button>
+			<button type="button" class="btn primary" id="key-go">Continue</button>
+		</div>
+	</form>
+</dialog>
+
 <dialog id="shells-dialog" class="dialog shells-dialog">
 	<p class="dialog-title">Running in the background</p>
 	<div id="shells"></div>
@@ -280,7 +296,8 @@
 		<div id="update-notes" class="update-notes"></div>
 		<div class="dialog-actions">
 			<a id="update-link" class="btn ghost" target="_blank" rel="noopener">View on GitHub</a>
-			<button class="btn">Close</button>
+			<button class="btn ghost">Close</button>
+			<button type="button" id="update-now" class="btn primary">Update</button>
 		</div>
 	</form>
 </dialog>
@@ -305,6 +322,7 @@
 <script src="/fixes.js"></script>
 <script src="/alerts.js"></script>
 <script src="/car.js"></script>
+<script src="/keys.js"></script>
 <script src="/settings.js"></script>
 <script src="/docs.js"></script>
 <script src="/main.js"></script>

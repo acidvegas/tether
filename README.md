@@ -47,29 +47,27 @@ Every interactive Claude Code session runs inside its own tmux session, and a sm
 - **Car mode** reads replies and prompts out loud and takes spoken answers.
 - **Phone alerts** over ntfy when Claude needs you, finishes or stops on an error, with Approve and Deny buttons on the notification.
 - **25 themes**, for the whole app or a different one per session.
-- **Private by default**: one self-hosted binary on a mode-600 socket, nothing from a CDN.
+- **Passkeys**: sign in with Face ID, a fingerprint or a YubiKey, or just a PIN.
+- **Private by default**: one self-hosted binary that only your own computer can reach until you say otherwise, nothing from a CDN.
 
 ## Install
 
-You need tmux 3.4 or newer and Claude Code. Grab a binary from the [latest release](https://github.com/acidvegas/tether/releases/latest) and run its installer:
+You need Linux, macOS or [Windows with WSL](https://tether.acid.vegas/docs.html#windows), tmux 3.4 or newer and Claude Code. Then:
 
 ```sh
-chmod +x tether-linux-amd64
-./tether-linux-amd64 install
+curl -fsSL https://tether.acid.vegas/install.sh | sh
 ```
 
-To check the download first: `sha256sum -c --ignore-missing SHA256SUMS`, with `SHA256SUMS` from the same page.
+It downloads the latest release, checks it, shows what it will do and asks first: copy `tether` to `~/.local/bin`, run the web UI from boot, and add the [Claude Code hooks](https://tether.acid.vegas/docs.html#hooks). Then open [http://127.0.0.1:3000](http://127.0.0.1:3000) and go to Settings for voices, speech to text and phone alerts. `tether update` gets new versions, and `tether uninstall` takes it all out again.
 
-It shows what it will do and asks first: copy `tether` to `~/.local/bin`, run the web UI from boot, and add the [Claude Code hooks](https://tether.acid.vegas/docs.html#hooks). Then open [http://127.0.0.1:3000](http://127.0.0.1:3000) and go to Settings for voices, speech to text and phone alerts. `tether uninstall` takes it all out again.
-
-To build it yourself: `go build -o tether ./cmd/tether && ./tether install`
+Binaries are on the [releases page](https://github.com/acidvegas/tether/releases/latest) too. To build it yourself: `go build -o tether ./cmd/tether && ./tether install`
 
 ## Setup
 
-- **From your phone**: install with `-listen unix:$HOME/.local/state/tether/tether.sock` and put an HTTPS reverse proxy in front of that socket. [Tailscale Serve](https://tailscale.com/kb/1312/serve) is recommended, since it keeps tether off the public internet. Anyone who can reach tether can type into Claude, so set a PIN with `tether pin` if others can reach the proxy.
+- **From your phone**: install [Tailscale](https://tailscale.com) on both, run `tailscale serve --bg 3000` on the computer and open the address it prints. The [phone guide](https://tether.acid.vegas/docs.html#phone) goes step by step. Anyone who can reach Tether can type into Claude, so set a PIN with `tether pin`, or a passkey, if others can.
 - **From a terminal**: `claude` starts inside tether if you said yes to that in `tether install`, for zsh and bash. Or use `tether run`.
 
-Everything else *(car mode voices, phone alerts, commands, files, security)* is in the [docs](https://tether.acid.vegas/docs.html).
+Everything else *(car mode voices, phone alerts, commands, security, [troubleshooting](https://tether.acid.vegas/docs.html#trouble))* is in the [docs](https://tether.acid.vegas/docs.html).
 
 ## Credits
 

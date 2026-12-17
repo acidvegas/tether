@@ -333,7 +333,7 @@ func cmdInstall(args []string) error {
 	case !hasLine:
 		fmt.Println("To open Claude in Tether from a terminal, use: tether run")
 	}
-	fmt.Println("Phone access and everything else: https://tether.acid.vegas/docs.html")
+	fmt.Println("To open it on your phone: https://tether.acid.vegas/docs.html#phone")
 	return nil
 }
 

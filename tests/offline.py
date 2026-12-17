@@ -214,11 +214,11 @@ async def check_connection(bench: Bench):
 
 	await bench.page.route('**/api/send', lose, times=1)
 	await bench.send('the answer is lost')
-	await bench.last('Done.')
-	await bench.page.route('**/api/**', lambda route: route.abort())
+	await bench.until(lambda: bench.page.inner_text('#chat-log'), lambda text: 'Waiting for connection' in text, 10, 'the message to wait')
+	await bench.page.route('**/api/**', lambda route: route.abort()) # before it's tried again
 	for text in ('written first', 'written second'):
 		await bench.send(text)
-	await bench.until(lambda: bench.page.inner_text('#chat-log'), lambda text: text.count('Waiting for connection') == 2, 10, 'both messages to wait')
+	await bench.until(lambda: bench.page.inner_text('#chat-log'), lambda text: text.count('Waiting for connection') == 3, 10, 'all three messages to wait')
 	await bench.page.unroute('**/api/**')
 	await bench.page.reload()
 	await bench.until(lambda: bench.page.evaluate('outbox().length'), lambda left: left == 0, 20, 'the messages to go out')

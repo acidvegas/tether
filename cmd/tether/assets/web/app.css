@@ -259,6 +259,9 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .set-card > :not([hidden]) ~ :not([hidden]) { border-top: 1px solid var(--line); }
 .set-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 54px; margin: 0; padding: 12px 16px; font: 400 16px/1.3 var(--ui); color: var(--text); }
 .set-name { flex: 1; min-width: 0; }
+button.set-row { appearance: none; border: 0; background: none; text-align: left; cursor: pointer; }
+.set-row > .btn { flex: none; padding: 8px 14px; font-size: 14px; }
+.key-code { margin: 18px 0 8px; font: 700 24px/1.3 var(--mono); letter-spacing: 0.06em; text-align: center; color: var(--text); user-select: all; -webkit-user-select: all; }
 .set-name small { display: block; margin-top: 3px; font-size: 13px; color: var(--text-3); }
 .set-value { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .set-chev { flex: none; width: 18px; height: 18px; margin-left: -6px; fill: none; stroke: var(--text-3); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

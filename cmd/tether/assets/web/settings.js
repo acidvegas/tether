@@ -79,6 +79,7 @@ let settingsPIN = ''; // kept until you leave the page, so it's asked for once
 // Asks for the PIN when one is set and it hasn't been given yet; null when you cancel.
 function askPIN(needed) {
 	if (!needed || settingsPIN) return Promise.resolve(settingsPIN);
+	if (needed === 'key') return proveKey();
 	const d = $('pin-dialog'), input = $('pin-input');
 	input.value = '';
 	d.returnValue = '';
@@ -86,6 +87,12 @@ function askPIN(needed) {
 	return new Promise((done) => {
 		d.onclose = () => { settingsPIN = d.returnValue === 'ok' ? input.value : ''; done(settingsPIN || null); };
 	});
+}
+// With passkeys there is no PIN: using one counts for the changes of the next minutes.
+async function proveKey() {
+	const { proof } = await api('/api/key/login', { ...await useKey(await api('/api/key/challenge', {})), proof: true });
+	setTimeout(() => { settingsPIN = ''; }, 9 * 60e3);
+	return settingsPIN = proof;
 }
 $('pin-form').onsubmit = (e) => { e.preventDefault(); $('pin-dialog').close('ok'); };
 $('pin-cancel').onclick = () => $('pin-dialog').close();
@@ -441,16 +448,89 @@ async function renderServers() {
 		Object.assign(data.ntfy, { paused: !push.on, muted: push.muted });
 	} catch (e) { toast(e.message); return; }
 	for (const id of Object.keys(SERVERS)) {
-		const old = $(`srv-${id}`), card = serverCard(id, data[id], data.pin);
+		const old = $(`srv-${id}`), card = serverCard(id, data[id], data.key ? 'key' : data.pin);
 		const was = old.classList.contains('open');
 		card.classList.toggle('open', was);
 		old.replaceWith(card);
 		if (was) { card.offsetHeight; card.classList.remove('open'); } // just saved or reset: slide shut
 	}
 	$('pin-note').hidden = data.pin;
+	renderKeys(data);
 	await loadServerVoice();
 	renderVoices();
 	renderNotify();
+}
+
+// Asks before something about the keys; go runs on the tap itself, as browsers want for a key.
+function keyDialog(title, text, label, go) {
+	const d = $('key-dialog'), b = $('key-go');
+	$('key-title').textContent = title;
+	$('key-text').textContent = text;
+	$('key-code').hidden = true;
+	$('key-close').textContent = 'Cancel';
+	b.hidden = false;
+	b.disabled = false;
+	b.textContent = label;
+	b.onclick = async () => {
+		b.disabled = true;
+		try { if (await go(d) !== false) d.close(); } catch (x) { toast(x.message, 8000); }
+		b.disabled = false;
+	};
+	if (!d.open) d.showModal();
+}
+
+// The passkeys and security keys that sign in. With one, the PIN no longer does.
+async function renderKeys(data) {
+	const box = $('keys-card');
+	let got;
+	try { got = await api('/api/keys'); } catch { return; }
+	const needed = data.key ? 'key' : data.pin;
+	const change = async (path, body) => {
+		const res = await settingsPost(path, body, needed);
+		return res && res.json();
+	};
+	const row = (name, small, button) => {
+		const r = el('div', 'set-row'), n = el('span', 'set-name', name);
+		n.append(el('small', null, small));
+		r.append(n);
+		if (button) r.append(button);
+		box.append(r);
+	};
+	const button = (label, act, cls = 'btn') => { const b = el('button', cls, label); b.type = 'button'; b.onclick = act; return b; };
+	const day = (t) => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' });
+	box.replaceChildren();
+	for (const k of got.keys) {
+		const last = got.keys.length === 1;
+		row(k.name, [`Added ${day(k.added)}`, k.used && `used ${day(k.used)}`, k.rp !== got.rp && `for ${k.rp}`].filter(Boolean).join(', '), button('Remove', () => keyDialog(`Remove ${k.name}?`, !last ? "It can't sign in any more. Devices that are signed in stay so." : got.pin ? 'It is the last one, so the PIN signs in again.' : 'It is the last one and no PIN is set, so anyone who can open this page can type into Claude.', 'Remove', async () => {
+			if (!await change('/api/key/remove', { id: k.id })) return false;
+			toast(`${k.name} removed`);
+			renderServers();
+			return true;
+		})));
+	}
+	row(got.keys.length ? 'Add another' : 'Passkey or security key', got.keys.length ? 'Another device or a spare key, in case you lose one' : keysWork() ? 'Sign in with Face ID, a fingerprint or a YubiKey instead of the PIN' : NO_KEYS, keysWork() && button('Add', () => keyDialog(
+		got.keys.length ? 'Add another key' : 'Sign in with a key',
+		got.keys.length ? 'Your browser asks which one to use next.' : `${got.pin ? 'The PIN stops working for signing in. ' : ''}If you lose the key, "tether key --code" on the computer lets you back in. Your browser asks which one to use next.`,
+		'Add', async () => {
+			if (needed && !settingsPIN) { // first this, as each use of a key needs a tap of its own
+				if (await askPIN(needed) === null) return false;
+				if (needed === 'key') { $('key-text').textContent = 'Thanks. Now the new key: tap Add again.'; return false; }
+			}
+			if (!await change('/api/key/add', await makeKey(await api('/api/key/challenge', {})))) return false;
+			toast('Key added');
+			renderServers();
+			return true;
+		})));
+	if (got.keys.length) row('Sign in another device', 'A one-time code for its sign-in page', button('Get code', () => keyDialog('Sign in another device', 'Makes a code that works once, for the next 10 minutes. Only use it on a device of yours.', 'Get code', async () => {
+		const made = await change('/api/key/code', {});
+		if (!made) return false;
+		$('key-text').textContent = 'On the other device, tap "Use a one-time code" and enter this. It works once, for the next 10 minutes.';
+		$('key-code').textContent = made.code;
+		$('key-code').hidden = false;
+		$('key-go').hidden = true;
+		$('key-close').textContent = 'Done';
+		return false;
+	})));
 }
 
 // What tether needs on the server, with the missing hooks added in one tap once you've seen them.

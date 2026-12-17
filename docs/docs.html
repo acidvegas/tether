@@ -42,6 +42,8 @@
 	<aside class="side">
 		<p>Getting started</p>
 		<a href="#install">Install</a>
+		<a href="#phone">On your phone</a>
+		<a href="#windows">Windows</a>
 		<a href="#wrapper">Claude in a terminal</a>
 		<a href="#hooks">Hooks</a>
 		<a href="#service">Web UI service</a>
@@ -60,7 +62,9 @@
 		<a href="#stt">Server transcription</a>
 		<a href="#ntfy">Phone alerts</a>
 		<a href="#pin">PIN lock</a>
+		<a href="#passkeys">Passkeys and YubiKeys</a>
 		<p>Reference</p>
+		<a href="#trouble">Troubleshooting</a>
 		<a href="#how">How it works</a>
 		<a href="#security">Security</a>
 		<a href="#files">Files</a>
@@ -72,17 +76,48 @@
 		<p>Tether starts every interactive Claude Code session in its own tmux session and serves a web UI that lists them. You need Linux or macOS, tmux 3.4 or newer and Claude Code.</p>
 
 		<h2 id="install">Install</h2>
-		<p>Download the binary for your system from the <a href="https://github.com/acidvegas/tether/releases/latest">latest release</a> and check it against <code>SHA256SUMS</code>, or build it with Go 1.27:</p>
-<pre><code>go build -o tether ./cmd/tether
-./tether install</code></pre>
-		<p>Either way, run <code>install</code> on it, like <code>./tether-linux-amd64 install</code>. It checks for tmux and Claude Code, shows what it will do and asks first:</p>
+		<p>Install tmux <i>(<code>sudo apt install tmux</code> or <code>brew install tmux</code>)</i> and <a href="https://claude.com/claude-code">Claude Code</a>, then paste this in a terminal:</p>
+<pre><code>curl -fsSL https://tether.acid.vegas/install.sh | sh</code></pre>
+		<p>It <a href="https://tether.acid.vegas/install.sh">downloads</a> the latest release for your system, checks it against its checksum and starts the installer, which shows what it will do and asks first:</p>
 		<ul>
 			<li>copies the binary to <code>~/.local/bin/tether</code></li>
 			<li>runs the web UI from boot, on <code>http://127.0.0.1:3000</code></li>
 			<li>adds the <a href="#hooks">hooks</a> to Claude Code's settings</li>
 		</ul>
-		<p><code>-listen</code> sets another address, <code>-root</code> the folder new sessions can start in, and <code>-yes</code> skips the question. Run it again with a newer binary to upgrade; a service file that's already there is kept as it is. <code>tether uninstall</code> undoes it all and leaves running sessions alone.</p>
+		<p><code>-listen</code> sets another address, <code>-root</code> the folder new sessions can start in, and <code>-yes</code> skips the question. With the line above they go at the end, like <code>| sh -s -- -root ~/code</code>. <code>tether uninstall</code> undoes it all and leaves running sessions alone.</p>
+		<p><b>Updating:</b> a mark next to the title on the home screen says when there's a new version. Tap it for what's new and the <b>Update</b> button, or run <code>tether update</code>. Sessions keep running.</p>
+		<p><b>By hand:</b> download the binary for your system from the <a href="https://github.com/acidvegas/tether/releases/latest">latest release</a> and check it against <code>SHA256SUMS</code>, or build it with Go 1.27 and <code>go build -o tether ./cmd/tether</code>. Then run <code>install</code> on it, like <code>./tether-linux-amd64 install</code>. A service file that's already there is kept as it is.</p>
 		<p>The binary embeds the web UI, fonts and libraries. Nothing loads from a CDN.</p>
+
+		<h2 id="phone">On your phone</h2>
+		<p>Your phone needs a way to reach your computer, over HTTPS. <a href="https://tailscale.com">Tailscale</a> is the easiest: it's free for personal use, and only your own devices can connect, from anywhere.</p>
+		<ol>
+			<li>Install Tether on the computer Claude Code runs on, as above.</li>
+			<li>Install Tailscale on that computer and on your phone, and sign in to both with the same account.</li>
+			<li>On the computer, run this. The first time, it may show a link to turn on HTTPS for your account:
+<pre><code>tailscale serve --bg 3000</code></pre></li>
+			<li>It prints an address like <code>https://your-computer.your-network.ts.net</code>. Open that on your phone.</li>
+			<li>Put it on your home screen, so it opens like an app. On iPhone, in Safari: the share button, then <b>Add to Home Screen</b>. On Android, in Chrome: the ⋮ menu, then <b>Add to Home screen</b>.</li>
+			<li>Set a PIN with <code>tether pin</code>, or add a <a href="#passkeys">passkey</a>, if anyone else uses your Tailscale network or your phone.</li>
+			<li>For alerts while Tether is closed, set up <a href="#ntfy">phone alerts</a>.</li>
+		</ol>
+		<p><b>Don't</b> use <code>tailscale funnel</code> without a passkey: it puts Tether on the public internet.</p>
+		<p>The computer has to stay on and awake. To share it on your home network instead, Tether asks for a PIN first, and without HTTPS there's no microphone, no app without a signal and no passkeys.</p>
+		<p><b>Another proxy:</b> any HTTPS reverse proxy works. Other users of the computer can reach a port like 3000, so on a shared one install with <code>-listen unix:$HOME/.local/state/tether/tether.sock</code> and point the proxy at that socket. A proxy also needs this when it uses a name of its own, as Tether only answers to names it knows on a port.</p>
+
+		<h2 id="windows">Windows</h2>
+		<p>Tether runs inside WSL, the Linux that comes with Windows, next to Claude Code. <i>(These steps haven't been tested on a real Windows computer yet: please <a href="https://github.com/acidvegas/tether/issues">say so</a> if one is wrong.)</i></p>
+		<ol>
+			<li>In PowerShell, run <code>wsl --install</code>, restart and pick a user name. Already have WSL? Ubuntu 24.04 or newer has a new enough tmux.</li>
+			<li>In the Ubuntu window: <code>sudo apt update &amp;&amp; sudo apt install tmux curl</code>, then install Claude Code there and sign in.</li>
+			<li>Install Tether in the same window:
+<pre><code>curl -fsSL https://tether.acid.vegas/install.sh | sh</code></pre></li>
+			<li>Open <code>http://localhost:3000</code> in your browser on Windows.</li>
+			<li>For your phone, install Tailscale on Windows itself and run <code>tailscale serve --bg 3000</code> in PowerShell. The rest is as <a href="#phone">above</a>.</li>
+		</ol>
+		<p>Windows stops WSL when no window of it is open, and Tether and your sessions with it, so leave one open. If the installer says the service can't start, WSL runs without systemd: add these lines to <code>/etc/wsl.conf</code>, run <code>wsl --shutdown</code> in PowerShell and try again.</p>
+<pre><code>[boot]
+systemd=true</code></pre>
 
 		<h2 id="wrapper">Claude in a terminal</h2>
 		<p><code>tether install</code> offers to make <code>claude</code> open in Tether when you type it. That's one line in your <code>.zshrc</code> or <code>.bashrc</code> (<code>.bash_profile</code> on macOS), which you can also add yourself:</p>
@@ -109,7 +144,7 @@ loginctl enable-linger   # start at boot, not only when you log in</code></pre>
 		<p>On macOS, as a launchd agent (logs go to <code>~/Library/Logs/tether.log</code>):</p>
 <pre><code>sed "s|@HOME@|$HOME|g" contrib/tether.plist &gt; ~/Library/LaunchAgents/tether.plist
 launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
-		<p>To use Tether from your phone, install it with <code>-listen unix:$HOME/.local/state/tether/tether.sock</code>. These files listen there too. It's a mode-600 Unix socket, so only you and root can reach it. Put an HTTPS reverse proxy that can reach a Unix socket in front of it. <a href="https://tailscale.com/kb/1312/serve">Tailscale Serve</a> is recommended, since it keeps Tether off the public internet.</p>
+		<p>These files listen on a mode-600 Unix socket, so only you and root can reach it. Put an HTTPS reverse proxy that can reach a Unix socket in front of it.</p>
 		<div class="tip warn">Anyone who can reach Tether can type into Claude. Keep it behind a private proxy, and set a <a href="#pin">PIN</a> if others can reach that proxy.</div>
 		<p>Restarting the service never touches running sessions. Add <code>-skip-permissions</code> to the command to start sessions from the web UI with <code>--dangerously-skip-permissions</code>.</p>
 
@@ -123,6 +158,8 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 			<tr><td><code>tether attach &lt;name&gt;</code></td><td>attach to a live session from a terminal</td></tr>
 			<tr><td><code>tether kill &lt;name&gt;</code></td><td>end a session</td></tr>
 			<tr><td><code>tether serve</code></td><td>serve the web UI. <code>-listen</code> sets the address (default <code>127.0.0.1:3000</code>, or <code>unix:/path</code>), <code>-root</code> the folder new sessions may start in (default <code>~/dev</code>)</td></tr>
+			<tr><td><code>tether update</code></td><td>get the newest release and restart the web UI with it</td></tr>
+			<tr><td><code>tether key</code></td><td>list the <a href="#passkeys">passkeys</a>; <code>--code</code> makes a one-time code to sign in without one, <code>--remove 1</code> removes the first</td></tr>
 			<tr><td><code>tether pin</code></td><td>set the PIN; <code>--clear</code> removes it, <code>--signout</code> signs every device out</td></tr>
 			<tr><td><code>tether hook</code></td><td>record session state, called by the hooks</td></tr>
 			<tr><td><code>tether limits</code></td><td>record usage from the status line</td></tr>
@@ -243,6 +280,27 @@ NTFY_REPLY_TOKEN=tk_...</code></pre>
 		<h2 id="pin">PIN lock</h2>
 		<p>Run <code>tether pin</code> to set a 4-12 digit PIN. Each device enters it once and stays signed in for 30 days of use. Five wrong PINs lock sign-in for 15 minutes, then for twice as long each time it happens again, up to 4 hours, and send a phone alert. Setting the PIN again on the machine ends a lockout. <code>tether pin --clear</code> turns it off and <code>tether pin --signout</code> signs every device out. Only a salted hash is stored; if that file can't be read, sign-in is refused rather than the lock turning off.</p>
 
+		<h2 id="passkeys">Passkeys and YubiKeys</h2>
+		<p>Sign in with a YubiKey or another security key, or with your device's own passkey, like Face ID, a fingerprint or Windows Hello. Unlike a PIN it can't be guessed, and a fake sign-in page gets nothing from it. Add one under Settings → Security.</p>
+		<ul>
+			<li>Once there's a passkey, the PIN no longer signs anyone in. Changing servers and keys in Settings asks for the passkey too.</li>
+			<li><b>Another device:</b> <b>Get code</b> in the same place makes a one-time code for its sign-in page. Then add a passkey there as well.</li>
+			<li><b>Lost it?</b> Run <code>tether key --code</code> on the computer for a one-time code, and <code>tether key --remove</code> to take the lost one out. Adding a second key avoids this.</li>
+			<li>It needs HTTPS, or <code>http://localhost:3000</code> on the computer itself. A passkey only works on the address it was added on.</li>
+		</ul>
+
+		<h2 id="trouble">Troubleshooting</h2>
+		<p><b>No sessions show, or a chat stays empty.</b> Only sessions started through Tether show: use the + button, <code>tether run</code>, or <code>claude</code> if you let the installer set that up. If a chat never updates, open Settings: under Setup, the Claude Code hooks need a check mark, and <b>Add hooks</b> fixes it. Sessions that were open before need a restart.</p>
+		<p><b>The page doesn't open on the computer.</b> See if it's running with <code>systemctl --user status tether</code>, and why not with <code>journalctl --user -u tether</code>. On macOS, look in <code>~/Library/Logs/tether.log</code>. If port 3000 is taken, install with another: <code>-listen 127.0.0.1:3001</code>.</p>
+		<p><b>It stops when I log out.</b> Run <code>sudo loginctl enable-linger $USER</code> once.</p>
+		<p><b>The phone can't connect.</b> Check that Tailscale is on, on both devices, and that the computer is awake. <code>tailscale serve status</code> on the computer shows the address and that it points to port 3000.</p>
+		<p><b>"Unknown address".</b> You opened Tether with a name it doesn't know. Use the computer's IP address or its Tailscale name, or put the proxy on the socket, as in <a href="#phone">On your phone</a>.</p>
+		<p><b>"set a PIN first".</b> You're letting other machines connect. Run <code>tether pin</code>, then start it again.</p>
+		<p><b>No alerts on the phone.</b> In Settings → Notifications → Ntfy, press <b>Test</b>. If that arrives, look at which kinds are on under <b>Send me</b>. There's no alert for a session that's open on your screen. In the ntfy app, check that you're subscribed to exactly the same server and topic.</p>
+		<p><b>No sound or microphone.</b> Tap the page once: browsers stay silent until you do. The microphone needs HTTPS and permission, in the browser's settings for the site. On iPhone, check the silent switch too.</p>
+		<p><b>Locked out.</b> On the computer, <code>tether pin</code> sets a new PIN and ends a lockout, and <code>tether key --code</code> gets you in without your passkey.</p>
+		<p><b>Something else?</b> <a href="https://github.com/acidvegas/tether/issues">Open an issue</a> with your system, the version from the home screen, and what the log above says.</p>
+
 		<h2 id="how">How it works</h2>
 		<ul>
 			<li><code>tether run</code> starts <code>claude</code> as the only process of a tmux session named <code>claude-&lt;dir&gt;-&lt;n&gt;</code> on its own tmux server (<code>tmux -L tether</code>). When Claude exits, the session ends with it.</li>
@@ -253,7 +311,7 @@ NTFY_REPLY_TOKEN=tk_...</code></pre>
 
 		<h2 id="security">Security</h2>
 		<ul>
-			<li>The web UI listens on a mode-600 Unix socket. On a TCP port, unknown <code>Host</code> headers are refused to block DNS rebinding, and an address other machines can reach needs a PIN (<code>-insecure</code> skips that).</li>
+			<li>The web UI only listens on the computer itself, or on a mode-600 Unix socket. On a TCP port, unknown <code>Host</code> headers are refused to block DNS rebinding, and an address other machines can reach needs a PIN (<code>-insecure</code> skips that).</li>
 			<li>API calls, POSTs and WebSockets must come from the same origin, so another page in your browser can't drive a session.</li>
 			<li>Strict Content Security Policy and no third-party assets. Session names are validated and tmux runs without a shell.</li>
 			<li>New sessions get a clean environment, without the parent's tmux, Claude Code or <code>GPG_TTY</code> variables.</li>

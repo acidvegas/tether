@@ -61,6 +61,8 @@ type server struct {
 	unix     bool            // listening on a private socket: only the HTTPS proxy in front can connect
 	exposed  bool            // listening where other machines can connect, so a PIN has to be set
 	root     context.Context // canceled on shutdown, ends every viewer
+	bin      string          // the binary this runs from
+	restart  func()          // shuts down and starts bin in place of this process
 	viewers  sync.WaitGroup
 
 	// The live list is reused for a second: every chat poll (each 0.8s per open tab while Claude
@@ -100,7 +102,9 @@ func serve(listen string, skipPermissions, insecure bool, newRoot string) error 
 	if exposed && new(pinLock).current() == nil {
 		return errNoPIN(listen)
 	}
-	s := &server{exposed: exposed, claude: argv, newRoot: filepath.Clean(newRoot), hostname: strings.ToLower(hostname), root: root, unix: strings.HasPrefix(listen, "unix:")}
+	bin, _ := ownBinary() // now: once it's replaced, the system no longer says
+	var again atomic.Bool
+	s := &server{bin: bin, restart: func() { again.Store(true); stop() }, exposed: exposed, claude: argv, newRoot: filepath.Clean(newRoot), hostname: strings.ToLower(hostname), root: root, unix: strings.HasPrefix(listen, "unix:")}
 	go s.watchReplies(root)
 	go watchLogin(root)
 
@@ -137,6 +141,13 @@ func serve(listen string, skipPermissions, insecure bool, newRoot string) error 
 	mux.HandleFunc("POST /api/shells/stop", s.handleShellStop)
 	mux.HandleFunc("GET /api/models", s.handleModels)
 	mux.HandleFunc("POST /api/model", s.handleModel)
+	mux.HandleFunc("POST /api/update", s.handleUpdate)
+	mux.HandleFunc("GET /api/keys", s.handleKeys)
+	mux.HandleFunc("POST /api/key/challenge", s.handleKeyChallenge)
+	mux.HandleFunc("POST /api/key/login", s.handleKeyLogin)
+	mux.HandleFunc("POST /api/key/add", s.handleKeyAdd)
+	mux.HandleFunc("POST /api/key/remove", s.handleKeyRemove)
+	mux.HandleFunc("POST /api/key/code", s.handleKeyCode)
 	mux.HandleFunc("GET /api/files", s.withFiles(handleFiles))
 	mux.HandleFunc("GET /api/files/changes", s.withFiles(handleFileChanges))
 	mux.HandleFunc("GET /api/files/find", s.withFiles(handleFileFind))
@@ -201,6 +212,9 @@ func serve(listen string, skipPermissions, insecure bool, newRoot string) error 
 	defer cancel()
 	srv.Shutdown(ctx)
 	s.viewers.Wait()
+	if again.Load() { // the same process, so whatever started it still has it
+		return fmt.Errorf("restart: %w", syscall.Exec(bin, append([]string{bin}, os.Args[1:]...), os.Environ()))
+	}
 	return nil
 }
 
@@ -300,7 +314,8 @@ func (s *server) guard(next http.Handler) http.Handler {
 	})
 }
 
-// allowedHost accepts IP literals, localhost, and this machine's own hostname.
+// allowedHost accepts IP literals, localhost, this machine's own hostname, and Tailscale's names, which
+// `tailscale serve` passes on: nobody can point one of those at this machine, the way DNS rebinding does.
 func (s *server) allowedHost(hostport string) bool {
 	host, port, err := net.SplitHostPort(hostport)
 	if err != nil {
@@ -309,7 +324,7 @@ func (s *server) allowedHost(hostport string) bool {
 		return false
 	}
 	host = strings.ToLower(strings.Trim(host, "[]"))
-	if net.ParseIP(host) != nil || host == "localhost" {
+	if net.ParseIP(host) != nil || host == "localhost" || strings.HasSuffix(host, ".ts.net") {
 		return true
 	}
 	return s.hostname != "" && host == s.hostname

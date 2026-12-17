@@ -22,6 +22,7 @@ const usage = `usage: tether <command> [args]
   install [-listen addr] [-root dir] [-skip-permissions] [-insecure] [-yes]
                            set tether up: the command, a service that runs the web UI, Claude Code's
                            hooks, and claude opening in tether when you type it
+  update                   get the newest release and restart the web UI with it
   uninstall [-yes]         take those out again
   run [--] [claude args]   start claude in a new tmux session and attach
   claude [claude args]     what typing claude runs: "run", or Claude Code itself for commands like claude update
@@ -32,6 +33,8 @@ const usage = `usage: tether <command> [args]
                            serve the web UI; -insecure lets other machines connect without a PIN
   hook                     record session state (called by Claude Code hooks)
   limits                   record plan and context usage from the status line JSON on stdin
+  key [--code|--remove n]  list the passkeys that sign in, make a one-time code to sign in without one, or remove one
+  version                  say which version this is
   pin [--clear|--signout]  set the web UI's PIN, remove it, or sign every device out
 `
 
@@ -45,6 +48,10 @@ func main() {
 	switch os.Args[1] {
 	case "install":
 		err = cmdInstall(os.Args[2:])
+	case "update":
+		err = cmdUpdate(os.Args[2:])
+	case "version", "-v", "--version":
+		fmt.Println(version)
 	case "uninstall":
 		err = cmdUninstall(os.Args[2:])
 	case "run":
@@ -67,6 +74,8 @@ func main() {
 		cmdRename(os.Args[2:])
 	case "limits":
 		cmdLimits()
+	case "key":
+		err = cmdKey(os.Args[2:])
 	case "pin":
 		err = cmdPin(os.Args[2:])
 	case "-h", "--help", "help":

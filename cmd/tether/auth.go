@@ -70,6 +70,8 @@ type pinFile struct {
 	Hash []byte `json:"hash"`
 	Iter int    `json:"iter"`
 	Key  []byte `json:"key"`
+
+	Keys []passkey `json:"keys,omitempty"` // with any, the PIN no longer signs in; there may be none then
 }
 
 // pinLock is the PIN file as last read, reloaded when it is replaced on disk, and the wrong-PIN count.
@@ -105,7 +107,7 @@ func (l *pinLock) current() *pinFile {
 	}
 	data, err := os.ReadFile(pinPath())
 	p := new(pinFile)
-	if err != nil || json.Unmarshal(data, p) != nil || len(p.Hash) == 0 || len(p.Key) == 0 {
+	if err != nil || json.Unmarshal(data, p) != nil || (len(p.Hash) == 0 && len(p.Keys) == 0) || len(p.Key) == 0 {
 		p = brokenPIN
 	}
 	if l.pin != nil { // set again on the machine, the way out of a lockout
@@ -160,15 +162,24 @@ func lockText(d time.Duration) string {
 	return fmt.Sprintf("%d %s", n, unit)
 }
 
-// savePIN stores a new PIN with a new signing key, or removes the PIN when pin is "".
+// savePIN stores a new PIN with a new signing key, or removes the PIN when pin is "". Passkeys stay.
 func savePIN(pin string) error {
+	var keys []passkey
+	if p := new(pinLock).current(); p != nil {
+		keys = p.Keys
+	}
+	if pin == "" && len(keys) > 0 {
+		p := *new(pinLock).current()
+		p.Salt, p.Hash = nil, nil
+		return p.save()
+	}
 	if pin == "" {
 		if err := os.Remove(pinPath()); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 		return nil
 	}
-	p := pinFile{Salt: make([]byte, 16), Iter: pinIter, Key: make([]byte, 32)}
+	p := pinFile{Salt: make([]byte, 16), Iter: pinIter, Key: make([]byte, 32), Keys: keys}
 	rand.Read(p.Salt)
 	rand.Read(p.Key)
 	var err error
@@ -246,7 +257,7 @@ func (s *server) mayStay(r *http.Request) bool {
 
 // openPaths are served without signing in: the sign-in page's own files.
 func openPath(p string) bool {
-	return p == "/login.js" || p == "/api/login" || p == "/offline.html" || p == "/sw.js" || p == "/manifest.webmanifest" ||
+	return p == "/login.js" || p == "/keys.js" || p == "/api/login" || p == "/api/key/challenge" || p == "/api/key/login" || p == "/offline.html" || p == "/sw.js" || p == "/manifest.webmanifest" ||
 		strings.HasPrefix(p, "/fonts/") || strings.HasPrefix(p, "/icons/")
 }
 
@@ -276,7 +287,10 @@ func (s *server) auth(next http.Handler) http.Handler {
 			css, _ := webFS.ReadFile("assets/web/error.css")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
-			loginTmpl.Execute(w, struct{ CSS template.CSS }{template.CSS(css)})
+			loginTmpl.Execute(w, struct {
+				CSS template.CSS
+				Key bool
+			}{template.CSS(css), len(p.Keys) > 0})
 			return
 		}
 		if time.Since(issued) > authRenew { // in use: another 30 days from now
@@ -296,6 +310,10 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	p := s.pin.current()
 	if p == nil {
 		writeJSON(w, map[string]bool{"ok": true})
+		return
+	}
+	if len(p.Keys) > 0 {
+		httpError(w, errors.New("the PIN is off, as there's a passkey: reload the page to use it"), http.StatusUnauthorized)
 		return
 	}
 	if err := s.pin.check(p, req.PIN); err != nil {
@@ -328,10 +346,18 @@ func cmdPin(args []string) error {
 		if err := savePIN(pin); err != nil {
 			return err
 		}
+		if p := new(pinLock).current(); p != nil && len(p.Keys) > 0 {
+			fmt.Println("PIN set, and every device is signed out. It isn't used while there's a passkey: see tether key")
+			return nil
+		}
 		fmt.Println("PIN set: every device must enter it to use the web UI")
 	case len(args) == 1 && args[0] == "--clear":
 		if err := savePIN(""); err != nil {
 			return err
+		}
+		if p := new(pinLock).current(); p != nil && len(p.Keys) > 0 {
+			fmt.Println("PIN removed. Signing in still needs a passkey: see tether key")
+			return nil
 		}
 		fmt.Println("PIN removed: the web UI no longer asks for one")
 	case len(args) == 1 && args[0] == "--signout":
