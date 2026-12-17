@@ -833,7 +833,9 @@ type askCached struct {
 	ok    bool
 }
 
-// pendingAsk returns the latest AskUserQuestion in the transcript that has no answer yet.
+// pendingAsk returns the AskUserQuestion Claude's menu is showing. Claude can send several in one
+// message, and shows them one at a time in order, so it is the oldest one of the latest turn with
+// no answer yet.
 func pendingAsk(path string) (ChatEvent, bool) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -866,15 +868,21 @@ func readPendingAsk(path string) (ChatEvent, bool) {
 			answered[e.ID] = true
 		}
 	}
+	var ask ChatEvent
+	seen, found := false, false
 	for i := len(events) - 1; i >= 0; i-- {
-		if e := events[i]; e.K == "ask" {
-			if answered[e.ID] {
-				return ChatEvent{}, false
+		e := events[i]
+		if seen && e.K == "user" {
+			break // an earlier turn: a question left open there was abandoned
+		}
+		if e.K == "ask" {
+			seen = true
+			if !answered[e.ID] {
+				ask, found = e, true
 			}
-			return e, true
 		}
 	}
-	return ChatEvent{}, false
+	return ask, found
 }
 
 // pendingTool returns the id of the newest tool call in a transcript that has no result yet: the

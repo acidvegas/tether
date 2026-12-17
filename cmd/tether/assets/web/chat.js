@@ -1068,6 +1068,7 @@ function askCard(v, e) {
 		panel.append(el('div', 'ask-answer', /^The user doesn't want to proceed/.test(text) ? 'Cancelled' : text));
 	};
 	show(0);
+	card.questions = qs;
 	v.chat.asks.set(e.id, card);
 	return card;
 }

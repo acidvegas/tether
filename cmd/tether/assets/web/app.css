@@ -687,6 +687,7 @@ pre.has-copy { position: relative; padding-top: 30px; }
 /* question, permission and plan cards */
 .ask { align-self: stretch; margin-top: 6px; background: var(--surface); border-radius: 18px; padding: 12px 14px; border: 1px solid var(--line-2); }
 .ask.done { opacity: 0.8; border-color: transparent; }
+.ask:not(.done) + .ask { display: none; } /* several sent at once: Claude's menu takes them one at a time, in order */
 .ask-tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin-bottom: 12px; }
 .ask-tabs::-webkit-scrollbar { display: none; }
 .ask-tab { flex: none; font: 600 13px/1 var(--ui); color: var(--text-2); background: var(--surface-2); border: none; border-radius: 999px; padding: 8px 12px; cursor: pointer; touch-action: manipulation; }

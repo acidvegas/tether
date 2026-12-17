@@ -853,8 +853,10 @@ async function carUpdate(v, data, wasLive) {
 	keepClips();
 	const here = carHere();
 	for (const e of data.events) {
-		if (e.k !== 'ask' || !e.questions?.length) continue;
-		carSay(car, { text: questionSpeech(e.questions[0], 0, e.questions.length) }, here);
+		// a new question, or the next one of several sent at once, which shows when the one before it is answered
+		const card = e.k === 'ask' ? c.asks.get(e.id) : e.k === 'result' ? c.asks.get(e.id)?.nextElementSibling : null;
+		if (!card?.questions?.length || card.matches('.done, .ask:not(.done) + .ask')) continue;
+		carSay(car, { text: questionSpeech(card.questions[0], 0, card.questions.length) }, here);
 	}
 	const openAsk = [...c.asks.values()].some((a) => !a.classList.contains('done')); // read out above, from the transcript
 	if (data.state === 'waiting' && data.prompt && !openAsk) {

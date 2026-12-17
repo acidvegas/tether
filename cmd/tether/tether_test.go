@@ -2046,3 +2046,27 @@ func TestUpdateTo(t *testing.T) {
 		t.Fatalf("left behind: %v", left)
 	}
 }
+
+// Two questions in one message: Claude shows the first, then the second.
+func TestPendingAskSeveral(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	ask := func(id string) string {
+		return `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"` + id + `","name":"AskUserQuestion","input":{"questions":[{"question":"Pick","options":[{"label":"A"},{"label":"B"}]}]}}]}}` + "\n"
+	}
+	result := func(id string) string {
+		return `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"` + id + `","content":"answered"}]}}` + "\n"
+	}
+	user := `{"type":"user","message":{"content":"carry on"}}` + "\n"
+	for _, c := range []struct{ data, want string }{
+		{ask("q1") + ask("q2"), "q1"},
+		{ask("q1") + ask("q2") + result("q1"), "q2"},
+		{ask("q1") + ask("q2") + result("q1") + result("q2"), ""},
+		{ask("old") + user + ask("q1") + ask("q2"), "q1"}, // left open in an earlier turn
+		{ask("old") + user + ask("q1") + result("q1"), ""},
+	} {
+		os.WriteFile(path, []byte(c.data), 0o600)
+		if got, ok := readPendingAsk(path); got.ID != c.want || ok != (c.want != "") {
+			t.Errorf("readPendingAsk = %q %v, want %q", got.ID, ok, c.want)
+		}
+	}
+}
