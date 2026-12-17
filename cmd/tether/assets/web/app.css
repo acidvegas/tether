@@ -696,6 +696,9 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .ask-tool { margin: 2px 0 4px; font: 600 13px/1.4 var(--mono); color: var(--text); overflow-wrap: anywhere; }
 .ask-head { font-size: 12px; font-weight: 700; letter-spacing: 0.05em; color: var(--accent-hi); margin-bottom: 4px; text-transform: uppercase; }
 .ask-text { font-weight: 600; margin-bottom: 10px; }
+.ask-text.msg-body { font-weight: 400; }
+.ask-text.msg-body > p:only-child { font-weight: 600; } /* a plain one-paragraph question stays bold */
+.ask-text.msg-body p { white-space: pre-line; }
 .ask-opts { display: flex; flex-direction: column; gap: 8px; }
 .ask-opt { text-align: left; font: inherit; color: var(--text); background: var(--surface-2); border: 1.5px solid transparent; border-radius: 14px; padding: 11px 14px; cursor: pointer; touch-action: manipulation; }
 .ask-opt small { display: block; color: var(--text-2); font-size: 0.85em; margin-top: 2px; }

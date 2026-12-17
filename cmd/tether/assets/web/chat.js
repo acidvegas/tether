@@ -889,7 +889,14 @@ function renderEvent(v, e) {
 	}
 }
 
-// Question text, with its URLs as links that open in a new tab.
+// One of Claude's questions, drawn as markdown like its replies.
+function questionText(text) {
+	const d = el('div', 'ask-text msg-body');
+	renderMarkdown(d, text || '');
+	return d;
+}
+
+// A terminal prompt's text as it is, with its URLs as links that open in a new tab.
 function askText(text) {
 	const d = el('div', 'ask-text');
 	const s = text || '';
@@ -983,7 +990,7 @@ function askCard(v, e) {
 		if (active === qs.length) { // review tab
 			qs.forEach((q, k) => {
 				const row = el('div', 'ask-review');
-				row.append(askText(q.question), el('div', answered(k) ? 'ask-pick' : 'ask-missing', answered(k) ? `→ ${answerLabel(k)}` : '→ not answered'));
+				row.append(questionText(q.question), el('div', answered(k) ? 'ask-pick' : 'ask-missing', answered(k) ? `→ ${answerLabel(k)}` : '→ not answered'));
 				panel.append(row);
 			});
 			const b = el('button', 'btn', 'Submit');
@@ -996,7 +1003,7 @@ function askCard(v, e) {
 		}
 		const q = qs[i];
 		if (q.header) panel.append(el('div', 'ask-head', q.header.toUpperCase()));
-		panel.append(askText(q.question));
+		panel.append(questionText(q.question));
 		const opts = el('div', 'ask-opts');
 		const refresh = () => opts.querySelectorAll('.ask-opt').forEach((x, k) => x.classList.toggle('on', picks[i].has(k + 1)));
 		q.options.forEach((o, j) => {
@@ -1057,7 +1064,7 @@ function askCard(v, e) {
 		tabs.remove();
 		err.remove();
 		panel.replaceChildren();
-		qs.forEach((q) => panel.append(askText(q.question)));
+		qs.forEach((q) => panel.append(questionText(q.question)));
 		panel.append(el('div', 'ask-answer', /^The user doesn't want to proceed/.test(text) ? 'Cancelled' : text));
 	};
 	show(0);
