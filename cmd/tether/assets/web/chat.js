@@ -893,6 +893,7 @@ function renderEvent(v, e) {
 function questionText(text) {
 	const d = el('div', 'ask-text msg-body');
 	renderMarkdown(d, text || '');
+	italicAsides(d);
 	return d;
 }
 
