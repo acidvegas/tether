@@ -917,13 +917,17 @@ function askText(text) {
 // A question card. One question shows directly; several (or a multi-select) get tabs like Claude's
 // own menu: one question at a time, then a SUBMIT tab that reviews the answers. Every question has
 // a "type your own" box. The server turns the answers into the keys Claude's menu expects.
+const askDrafts = new Map(); // half-answered question cards, kept while you look at other sessions
+
 function askCard(v, e) {
 	const qs = e.questions;
 	const card = el('div', 'ask');
-	const picks = qs.map(() => new Set());
-	const texts = qs.map(() => '');
+	const key = `${v.name}\n${e.id}`;
+	if (!askDrafts.has(key)) askDrafts.set(key, { picks: qs.map(() => new Set()), texts: qs.map(() => ''), active: 0 });
+	const draft = askDrafts.get(key);
+	const { picks, texts } = draft;
 	const tabbed = qs.length > 1 || qs[0]?.multiSelect;
-	let active = 0;
+	let active = draft.active;
 
 	const answered = (i) => picks[i].size > 0 || texts[i] !== '';
 	const answerLabel = (i) => [...[...picks[i]].sort((a, b) => a - b).map((n) => qs[i].options[n - 1].label), texts[i]].filter(Boolean).join(', ');
@@ -973,7 +977,7 @@ function askCard(v, e) {
 
 	const show = (i) => {
 		if (i !== active) carAskStep(v, qs, i); // moved on to another question: read it out in car mode
-		active = i;
+		active = draft.active = i;
 		tabs.replaceChildren();
 		qs.forEach((q, k) => {
 			const t = el('button', `ask-tab${k === active ? ' on' : ''}`, `${answered(k) ? '☒' : '☐'} ${q.header || `Q${k + 1}`}`);
@@ -1067,7 +1071,7 @@ function askCard(v, e) {
 		qs.forEach((q) => panel.append(questionText(q.question)));
 		panel.append(el('div', 'ask-answer', /^The user doesn't want to proceed/.test(text) ? 'Cancelled' : text));
 	};
-	show(0);
+	show(draft.active);
 	card.questions = qs;
 	v.chat.asks.set(e.id, card);
 	return card;
