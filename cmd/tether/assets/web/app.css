@@ -352,6 +352,7 @@ button.set-row { appearance: none; border: 0; background: none; text-align: left
 	font: inherit;
 }
 .row:active { background: var(--surface); }
+.row.on { background: color-mix(in srgb, var(--accent) 20%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
 .row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .row-top, .row-bottom { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .row-name { flex: 1; min-width: 0; font-weight: 600; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

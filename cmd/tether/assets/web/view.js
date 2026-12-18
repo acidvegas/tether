@@ -51,7 +51,7 @@ async function openView(name) {
 	updateViewState();
 	startPolling();
 	showMode(v);
-	if (startedNew === name) { startedNew = ''; if (desktop.matches && v.mode === 'chat') $('compose-input').focus(); }
+	if (desktop.matches && v.mode === 'chat') $('compose-input').focus(); // type right away; Tab leaves the box for the other keys
 }
 
 // Loads the terminal and its fonts, and puts it on the page: not before it's shown, as it's most of
@@ -697,6 +697,9 @@ $('compose-input').addEventListener('keydown', (e) => {
 	if (e.key === 'Enter' && !e.isComposing && e.shiftKey !== desktop.matches) {
 		e.preventDefault();
 		$('compose').requestSubmit();
+	} else if (e.key === 'Tab' && !e.shiftKey && desktop.matches) {
+		e.preventDefault();
+		e.target.blur();
 	}
 });
 // The bar keeps its height while the box is measured: otherwise the chat grows for that instant and

@@ -11,6 +11,7 @@ const cards = new Map(); // session name -> { card, avatar, title, time, sub, ba
 function makeCard(name) {
 	const c = { card: el('button', 'row') };
 	c.card.type = 'button';
+	c.card.dataset.key = `l:${name}`;
 	c.avatar = el('span', 'avatar');
 	const main = el('div', 'row-main');
 	const top = el('div', 'row-top');
@@ -82,6 +83,7 @@ function renderLive() {
 		if (box.children[i] !== c.card) box.insertBefore(c.card, box.children[i] || null);
 	});
 	$('live-count').textContent = live.length;
+	markHome();
 	$('live-panel').hidden = live.length === 0;
 }
 
@@ -110,10 +112,20 @@ function renderRecent() {
 		main.append(top, bottom);
 		row.append(av, main);
 		row.onclick = () => resume(t.id, row);
+		row.dataset.key = `r:${t.id}`;
 		box.append(row);
 	}
 	$('recent-count').textContent = recent.length;
 	$('recent-empty').hidden = !open || recent.length > 0;
+	markHome();
+}
+
+// The home screen row picked with the keyboard, kept by key as the lists are redrawn every poll.
+let homeSel = '';
+const homeRows = () => [...document.querySelectorAll('#live .row, #recent .row, #msg-results .row')].filter((r) => r.offsetParent);
+function markHome() {
+	for (const r of document.querySelectorAll('#home .row')) r.classList.toggle('on', r.dataset.key === homeSel);
+	document.querySelector('#home .row.on')?.scrollIntoView({ block: 'nearest' });
 }
 
 // Time left in one rounded unit: 42m, 3h, 2d.
@@ -561,7 +573,6 @@ $('rename-form').onsubmit = async (e) => {
 	}
 };
 $('new-cancel').onclick = () => $('new-dialog').close();
-let startedNew = ''; // the session just started here: its view opens with the message box focused
 $('new-form').onsubmit = async (e) => {
 	e.preventDefault();
 	const btn = e.submitter;
@@ -569,7 +580,6 @@ $('new-form').onsubmit = async (e) => {
 	try {
 		const { name } = await api('/api/new', { dir: pick.sel ? `${pick.root}/${pick.sel}` : pick.root });
 		$('new-dialog').close();
-		startedNew = name;
 		go(name);
 	} catch (err) {
 		toast(err.message);
@@ -578,13 +588,13 @@ $('new-form').onsubmit = async (e) => {
 	}
 };
 
-$('recent-filter').oninput = () => { renderRecent(); $('msg-panel').hidden = true; };
+$('recent-filter').oninput = () => { homeSel = ''; renderRecent(); $('msg-panel').hidden = true; };
 
 // Enter in the search box: search what you and Claude wrote in the last 30 days of transcripts.
 // Tapping a hit resumes its session, or opens it when it's still live.
 let searchSeq = 0;
 $('recent-filter').onkeydown = async (e) => {
-	if (e.key !== 'Enter') return;
+	if (e.key !== 'Enter' || document.querySelector('#home .row.on')) return; // a picked row: Enter opens it instead
 	e.preventDefault();
 	const q = $('recent-filter').value.trim();
 	if (q.length < 2) return;
@@ -600,6 +610,7 @@ $('recent-filter').onkeydown = async (e) => {
 		return;
 	}
 	if (seq !== searchSeq) return;
+	homeSel = '';
 	$('msg-count').textContent = hits.length;
 	if (!hits.length) { $('msg-results').replaceChildren(el('p', 'empty', 'No messages found in the last 30 days.')); return; }
 	$('msg-results').replaceChildren(...hits.map((h) => {
@@ -614,6 +625,7 @@ $('recent-filter').onkeydown = async (e) => {
 		bottom.append(el('span', 'row-sub msg-hit', `${h.role === 'user' ? 'You' : 'Claude'}: ${h.snippet}`));
 		main.append(top, bottom);
 		row.append(av, main);
+		row.dataset.key = `m:${h.id}:${h.ts}`;
 		row.onclick = () => {
 			const s = live.find((x) => x.session_id === h.id);
 			if (s) go(s.name);

@@ -71,7 +71,7 @@ Everything else *(car mode voices, phone alerts, commands, security, [troublesho
 
 ## Keyboard shortcuts
 
-Outside a text box, Esc stops Claude and Shift+Delete asks to end the session *(Shift+delete on a Mac keyboard)*. N starts a new session from the home screen, 1-9 pick an option on a prompt card, and the arrow keys switch sessions. You can [change any of them](https://tether.acid.vegas/docs.html#hotkeys).
+Outside a text box, Esc stops Claude and Shift+Delete asks to end the session *(Shift+delete on a Mac keyboard)*. N starts a new session from the home screen, H goes back to it, 1-9 pick an option on a prompt card, and the arrow keys switch sessions. The message box has the cursor when a session opens: Tab leaves it and Enter goes back in. On the home screen, Up/Down pick a session and Enter opens it. You can [change any of them](https://tether.acid.vegas/docs.html#hotkeys).
 
 On a Mac, Firefox leaves full screen when you press Esc. To keep it in full screen, open `about:config` and set `browser.fullscreen.exit_on_escape` to `false`.
 

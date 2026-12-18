@@ -111,7 +111,7 @@ $('hints-on').checked = hintsOn();
 $('hints-on').onchange = (e) => localStorage.setItem('tether.hints', e.target.checked ? '1' : '0');
 
 // Keyboard shortcuts, each changeable in ~/.config/tether/hotkeys.env; an empty one is off.
-const hotkeys = { KEY_PREV: 'ArrowLeft', KEY_NEXT: 'ArrowRight', KEY_PICK: '1-9', KEY_NEW: 'n', KEY_STOP: 'Escape', KEY_END: 'Shift+Delete' };
+const hotkeys = { KEY_PREV: 'ArrowLeft', KEY_NEXT: 'ArrowRight', KEY_PICK: '1-9', KEY_NEW: 'n', KEY_STOP: 'Escape', KEY_END: 'Shift+Delete', KEY_HOME: 'h' };
 api('/api/hotkeys').then((k) => Object.assign(hotkeys, k), () => {});
 
 // Whether a key press is the shortcut: the same modifiers held and the same key. For "1-9" it
@@ -139,10 +139,16 @@ document.addEventListener('keydown', (e) => {
 });
 
 // Keys that only act outside text fields, the terminal and dialogs: pick an option on the open card,
-// start a session from home, stop Claude, and ask to end the session.
+// start a session from home, stop Claude, ask to end the session, go home, and Enter back into the
+// message box. Stop works from the message box too.
 document.addEventListener('keydown', (e) => {
 	if (e.isComposing || e.defaultPrevented) return; // Escape that just closed the image viewer
 	const t = e.target;
+	if (t.id === 'compose-input' && view && hotkey(e, 'KEY_STOP')) {
+		e.preventDefault();
+		$('chat-status').querySelector('.status-stop')?.click();
+		return;
+	}
 	if (t.closest?.('.xterm, dialog') || t.matches?.('input, textarea, select') || t.isContentEditable) return;
 	if (!$('viewer').hidden || !$('settings').hidden || !$('docs').hidden || document.querySelector('dialog[open]')) return;
 	const pick = view?.mode === 'chat' && hotkey(e, 'KEY_PICK');
@@ -158,6 +164,35 @@ document.addEventListener('keydown', (e) => {
 	} else if (view && view.mode !== 'files' && hotkey(e, 'KEY_END')) {
 		e.preventDefault();
 		confirmKill(view.name);
+	} else if (view && hotkey(e, 'KEY_HOME')) {
+		e.preventDefault();
+		homeSel = `l:${view.name}`; // come back to the session you left
+		go('');
+	} else if (view?.mode === 'chat' && e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && t === document.body) {
+		e.preventDefault();
+		$('compose-input').focus();
+	}
+});
+
+// Home screen: Up/Down or Tab walk the session rows (from the search box too), Enter opens the
+// picked one, and typing anything else goes into the search box.
+document.addEventListener('keydown', (e) => {
+	if (e.isComposing || e.defaultPrevented || view || $('home').hidden || document.querySelector('dialog[open]')) return;
+	if (!$('viewer').hidden || !$('settings').hidden || !$('docs').hidden) return;
+	const t = e.target, inSearch = t.id === 'recent-filter';
+	if (!inSearch && (t.matches?.('input, textarea, select') || t.isContentEditable)) return;
+	const step = e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey) ? 1 : e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey) ? -1 : 0;
+	const rows = homeRows();
+	if (step && rows.length && !e.ctrlKey && !e.metaKey && !e.altKey) {
+		e.preventDefault();
+		const i = rows.findIndex((r) => r.dataset.key === homeSel);
+		homeSel = rows[i < 0 ? (step > 0 ? 0 : rows.length - 1) : Math.min(Math.max(i + step, 0), rows.length - 1)].dataset.key;
+		markHome();
+	} else if (e.key === 'Enter' && homeSel && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+		const row = rows.find((r) => r.dataset.key === homeSel);
+		if (row) { e.preventDefault(); row.click(); }
+	} else if (!inSearch && t === document.body && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+		$('recent-filter').focus(); // the key itself lands in the box
 	}
 });
 
