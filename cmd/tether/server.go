@@ -152,6 +152,8 @@ func serve(listen string, skipPermissions, insecure bool, newRoot string) error 
 	mux.HandleFunc("GET /api/files", s.withFiles(handleFiles))
 	mux.HandleFunc("GET /api/files/changes", s.withFiles(handleFileChanges))
 	mux.HandleFunc("GET /api/files/find", s.withFiles(handleFileFind))
+	mux.HandleFunc("GET /api/files/log", s.withFiles(handleFileLog))
+	mux.HandleFunc("GET /api/files/commit", s.withFiles(handleFileCommit))
 	mux.HandleFunc("GET /api/file", s.withFiles(handleFile))
 	mux.HandleFunc("GET /api/file/diff", s.withFiles(handleFileDiff))
 	mux.HandleFunc("GET /api/file/raw", s.withFiles(handleFileRaw))

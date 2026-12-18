@@ -1,8 +1,9 @@
 // tether - Developed by acidvegas in JavaScript (https://github.com/acidvegas)
 // cmd/tether/assets/web/files.js
 // The file browser of a session, in place of the chat: folders, files with highlighting, what changed
-// in them since the last commit, and images. Where you are is in the address
-// (#/s/<name>/files/<path>), so the browser's back button works. It only reads.
+// in them since the last commit, images, and the repo's commits. Where you are is in the address
+// (#/s/<name>/files/<path>, ?log for the commits, ?c=<hash> for one), so the browser's back button
+// works. It only reads.
 
 'use strict';
 
@@ -10,16 +11,17 @@ const CHANGE_WORDS = { M: 'Modified', A: 'New', D: 'Deleted', R: 'Renamed', U: '
 const HIGHLIGHT_MAX = 400000; // characters: colouring more makes a phone stutter
 const files = { load: 0, shown: '', changes: [], timer: 0, changedAt: 0 };
 
-const filesHash = (name, path, diff) => `#/s/${name}/files${path === undefined ? '' : `/${path.split('/').map(encodeURIComponent).join('/')}`}${diff ? '?diff' : ''}`;
+// query is true for a file's changes, or like "log" or "c=<hash>".
+const filesHash = (name, path, query) => `#/s/${name}/files${path === undefined ? '' : `/${path.split('/').map(encodeURIComponent).join('/')}`}${query ? `?${query === true ? 'diff' : query}` : ''}`;
 
 // Where the address points: null outside the file browser, else a path (undefined for where the
-// session runs) and whether it's a file's changes.
+// session runs), whether it's a file's changes, the commit list, or a commit.
 function filesPlace() {
-	const m = location.hash.match(/^#\/s\/[a-z0-9_-]+\/files(?:\/([^?]*))?(\?diff)?$/);
+	const m = location.hash.match(/^#\/s\/[a-z0-9_-]+\/files(?:\/([^?]*))?(?:\?(diff|log|c=([0-9a-f]{7,64})))?$/);
 	if (!m) return null;
 	let path = m[1];
 	try { path = path === undefined ? undefined : path.split('/').map(decodeURIComponent).join('/'); } catch { path = undefined; }
-	return { path, diff: !!m[2] };
+	return { path, diff: m[2] === 'diff', log: m[2] === 'log', commit: m[3] };
 }
 
 const filesQuery = (extra) => new URLSearchParams({ name: view.name, ...extra });
@@ -172,6 +174,7 @@ async function openFiles(quiet) {
 	const here = () => load === files.load && view === v && v.mode === 'files';
 	const body = $('files-body');
 	if (!quiet) { files.shown = ''; body.classList.add('loading'); }
+	if (place.log || place.commit) { openHistory(place, here, quiet); return; }
 	const at = place.path === undefined ? {} : { path: place.path };
 	let page;
 	try {
@@ -198,12 +201,7 @@ async function openFiles(quiet) {
 		}
 		if (!here()) return;
 	} catch (e) {
-		if (!here() || quiet) return;
-		body.classList.remove('loading');
-		$('files-tools').hidden = true;
-		$('files-acts').replaceChildren();
-		drawPath('files', place.path || '');
-		body.replaceChildren(fileNote(`${e.message[0].toUpperCase()}${e.message.slice(1)}.`));
+		if (here() && !quiet) filesFailed(e, place.path || '');
 		return;
 	}
 	body.classList.remove('loading');
@@ -217,9 +215,149 @@ async function openFiles(quiet) {
 	body.scrollTop = quiet ? top : 0;
 }
 
+function filesFailed(e, path) {
+	$('files-body').classList.remove('loading');
+	$('files-tools').hidden = true;
+	$('files-acts').replaceChildren();
+	drawPath('files', path);
+	$('files-body').replaceChildren(fileNote(`${e.message[0].toUpperCase()}${e.message.slice(1)}.`));
+}
+
+// The commits: the latest ones, one commit's message and files, or what it changed in one file.
+async function openHistory(place, here, quiet) {
+	const body = $('files-body');
+	let page;
+	try {
+		page = place.log ? await api(`/api/files/log?${filesQuery()}`)
+			: place.path === undefined ? await api(`/api/files/commit?${filesQuery({ c: place.commit })}`)
+			: await api(`/api/file/diff?${filesQuery({ path: place.path, c: place.commit })}`);
+	} catch (e) {
+		if (here() && !quiet) filesFailed(e, place.path || '');
+		return;
+	}
+	if (!here()) return;
+	body.classList.remove('loading');
+	const key = JSON.stringify(page);
+	if (key === files.shown) return;
+	files.shown = key;
+	const top = body.scrollTop;
+	$('files-tools').hidden = true;
+	if (place.log) drawLog(page);
+	else if (place.path === undefined) drawCommit(page.commit, page.root);
+	else drawCommitFile(page, place);
+	body.scrollTop = quiet ? top : 0;
+}
+
+// +added −removed in color, and a bar of five blocks like GitHub's.
+function lineStats(c) {
+	const box = el('span', 'commit-stat'), total = c.add + c.del || 0, adds = total && Math.round(5 * c.add / total);
+	if (c.add) box.append(el('span', 'add', `+${c.add}`));
+	if (c.del) box.append(el('span', 'del', `−${c.del}`));
+	if (!total) return box;
+	const bar = el('span', 'stat-bar');
+	for (let i = 0; i < 5; i++) bar.append(el('i', i < adds ? 'add' : 'del'));
+	box.append(bar);
+	return box;
+}
+
+const dayName = (d) => {
+	const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
+	return days === 0 ? 'Today' : days === 1 ? 'Yesterday' : d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', ...(days > 300 ? { year: 'numeric' } : {}) });
+};
+
+function hashPill(hash) {
+	const b = el('button', 'commit-hash', hash.slice(0, 7));
+	b.type = 'button';
+	b.title = 'Copy the full hash';
+	b.onclick = (e) => { e.preventDefault(); copyText(hash).then(() => toast('Hash copied', 1500), () => toast('copy failed')); };
+	return b;
+}
+
+// The path bar in the commits: the repo, Commits, then the commit and the file when there's one.
+function historyPath(root, hash, path) {
+	drawPath(root, '');
+	const nav = $('files-path'), crumbs = [['Commits', filesHash(view.name, undefined, 'log')]];
+	if (hash) crumbs.push([hash.slice(0, 7), filesHash(view.name, undefined, `c=${hash}`)]);
+	if (path) crumbs.push([fileName(path), '']);
+	nav.querySelector('a.on')?.classList.remove('on');
+	crumbs.forEach(([label, href], i) => {
+		const a = el('a', i === crumbs.length - 1 ? 'on' : null, label);
+		if (href) a.href = href;
+		nav.append(el('span', 'files-sep', '/'), a);
+	});
+	nav.scrollLeft = nav.scrollWidth;
+}
+
+// The commits as a timeline, a group for each day.
+function drawLog(page) {
+	historyPath(page.root);
+	drawActs('');
+	const body = $('files-body');
+	body.replaceChildren();
+	let day = '', list;
+	for (const c of page.commits) {
+		const when = new Date(c.when * 1000);
+		if (dayName(when) !== day) {
+			day = dayName(when);
+			list = el('div', 'commit-list');
+			body.append(el('div', 'commit-day', day), list);
+		}
+		const row = el('a', 'commit-row'), main = el('span', 'commit-main'), sub = el('span', 'commit-sub');
+		row.href = filesHash(view.name, undefined, `c=${c.hash}`);
+		sub.append(hashPill(c.hash), el('span', null, `${c.author} · ${ago(c.when * 1000)} ago · ${c.files} file${c.files === 1 ? '' : 's'}`));
+		main.append(el('span', 'commit-subject', c.subject), sub);
+		row.title = when.toLocaleString();
+		row.append(el('span', 'commit-dot'), main, lineStats(c));
+		list.append(row);
+	}
+	if (!page.commits.length) body.append(fileNote('There are no commits yet.'));
+	if (page.commits.length === page.max) body.append(fileNote(`Only the latest ${page.max} are shown.`));
+}
+
+// One commit like GitHub shows it: the message, then every file's changes, each one foldable.
+function drawCommit(c, root) {
+	historyPath(root, c.hash);
+	drawActs('');
+	const body = $('files-body'), head = el('div', 'commit-head'), meta = el('div', 'commit-meta');
+	head.append(el('div', 'commit-title', c.subject));
+	if (c.body) head.append(el('div', 'commit-body', c.body));
+	const who = el('span', null, `${c.author} · ${ago(c.when * 1000)} ago · ${c.files} file${c.files === 1 ? '' : 's'} changed`);
+	who.title = new Date(c.when * 1000).toLocaleString();
+	meta.append(who, lineStats(c));
+	head.append(meta);
+	body.replaceChildren(head);
+	for (const ch of c.changes) {
+		const box = el('details', 'commit-file'), top = el('summary', 'commit-file-head'), name = el('span', 'commit-file-name');
+		box.open = ch.kind !== 'D' && (ch.hunks?.reduce((n, h) => n + h.lines.length, 0) ?? 0) < 400; // deleted or long ones start folded
+		if (folderOf(ch.path)) name.append(el('small', null, `${folderOf(ch.path)}/`));
+		name.append(fileName(ch.path));
+		if (ch.old) name.append(el('small', null, ` ← ${ch.old}`));
+		top.append(fileIcon(fileName(ch.path)), name, changeBadge(ch), lineStats(ch));
+		box.append(top);
+		if (ch.big) {
+			const a = el('a', 'files-hidden', 'This commit is long: open this file on its own');
+			a.href = filesHash(view.name, ch.path, `c=${c.hash}`);
+			box.append(a);
+		} else if (ch.hunks?.length) box.append(diffView(null, ch.hunks, ch.lang, true));
+		else box.append(fileNote(ch.kind === 'R' ? 'Renamed, with no changes.' : 'This change can\'t be shown as text.'));
+		if (ch.cut) box.append(fileNote('The rest of this diff is too long to show.'));
+		body.append(box);
+	}
+	if (!c.changes.length) body.append(fileNote('This commit changed no files.'));
+}
+
+function drawCommitFile(diff, place) {
+	historyPath(diff.root || 'files', place.commit, place.path);
+	drawActs(diff.abs);
+	const body = $('files-body');
+	body.replaceChildren(diff.hunks?.length ? diffView(null, diff.hunks, diff.lang, true) : fileNote('This change can\'t be shown as text.'));
+	if (diff.cut) body.append(fileNote('The rest of this diff is too long to show.'));
+}
+
 function drawFolder(page) {
 	const name = view.name;
 	$('files-tools').hidden = false;
+	$('files-log').hidden = !page.repo;
 	$('files-find').value = '';
 	drawPath(page.root, page.path);
 	drawActs(page.path === page.start ? '' : page.abs); // where the session runs needs no copying
@@ -326,6 +464,8 @@ function drawHiddenButton() {
 	b.title = on ? 'Hide hidden files' : 'Show hidden files';
 	b.setAttribute('aria-label', b.title);
 }
+$('files-log').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6M3.5 4v4.5H8"/><path d="M12 7.5V12l3 2"/></svg>';
+$('files-log').onclick = () => { location.hash = filesHash(view.name, undefined, 'log'); };
 $('files-all').onclick = () => {
 	if (hiddenOn()) localStorage.setItem('tether.files.hide', '1');
 	else localStorage.removeItem('tether.files.hide');

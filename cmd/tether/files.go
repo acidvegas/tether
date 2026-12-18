@@ -29,6 +29,8 @@ const (
 	filesListMax = 3000    // entries of one folder sent to the page
 	fileTextMax  = 1 << 20 // bytes of a text file shown
 	changesMax   = 500     // changed files listed
+	commitsMax   = 100     // commits listed
+	commitLines  = 20000   // diff lines of one commit sent at once; the rest open file by file
 	diffLinesMax = 6000    // lines of one file's diff
 	findWalkMax  = 50000   // files looked through by name
 	findShow     = 100     // matches sent
@@ -57,7 +59,27 @@ type fileChange struct {
 	Kind string `json:"kind"`
 	Add  int    `json:"add,omitempty"`
 	Del  int    `json:"del,omitempty"`
+	// in a commit, its diff
+	Hunks []Hunk `json:"hunks,omitempty"`
+	Lang  string `json:"lang,omitempty"`
+	Cut   bool   `json:"cut,omitempty"` // only the start of it
+	Big   bool   `json:"big,omitempty"` // left out: the commit's diff was too long already
 }
+
+// gitCommit is one commit of the repo's history, with its files when it's opened.
+type gitCommit struct {
+	Hash    string       `json:"hash"`
+	Subject string       `json:"subject"`
+	Body    string       `json:"body,omitempty"`
+	Author  string       `json:"author"`
+	When    int64        `json:"when"` // Unix seconds
+	Files   int          `json:"files"`
+	Add     int          `json:"add"`
+	Del     int          `json:"del"`
+	Changes []fileChange `json:"changes,omitempty"`
+}
+
+var hashRe = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 
 // sessionFiles is the folder a session's files can be browsed in.
 type sessionFiles struct {
@@ -255,6 +277,11 @@ func (f *sessionFiles) diff(path string) (hunks []Hunk, cut bool) {
 		}
 		return []Hunk{h}, false
 	}
+	return parseHunks(out)
+}
+
+// parseHunks reads the hunks of one file's diff.
+func parseHunks(out []byte) (hunks []Hunk, cut bool) {
 	n := 0
 	for line := range strings.Lines(strings.ToValidUTF8(string(out), "�")) {
 		line = strings.TrimRight(line, "\r\n")
@@ -277,6 +304,129 @@ func (f *sessionFiles) diff(path string) (hunks []Hunk, cut bool) {
 		h.Lines = append(h.Lines, line)
 	}
 	return hunks, false
+}
+
+// log lists the latest commits, with how many files and lines each changed.
+func (f *sessionFiles) log() []gitCommit {
+	list := []gitCommit{}
+	if !f.repo {
+		return list
+	}
+	out, err := f.git("", "log", "-n", strconv.Itoa(commitsMax), "--format=%x1e%H%x1f%an%x1f%at%x1f%s", "--numstat", "--no-color", "--no-ext-diff", "--no-textconv")
+	if err != nil {
+		return list // no commits yet
+	}
+	for rec := range strings.SplitSeq(string(out), "\x1e") {
+		head, stats, _ := strings.Cut(rec, "\n")
+		p := strings.SplitN(head, "\x1f", 4)
+		if len(p) < 4 {
+			continue
+		}
+		when, _ := strconv.ParseInt(p[2], 10, 64)
+		c := gitCommit{Hash: p[0], Author: p[1], When: when, Subject: p[3]}
+		for line := range strings.SplitSeq(stats, "\n") {
+			if n := strings.SplitN(line, "\t", 3); len(n) == 3 {
+				add, _ := strconv.Atoi(n[0]) // "-" for a binary file
+				del, _ := strconv.Atoi(n[1])
+				c.Add, c.Del, c.Files = c.Add+add, c.Del+del, c.Files+1
+			}
+		}
+		list = append(list, c)
+	}
+	return list
+}
+
+// diffTree runs git diff-tree on one commit, against its first parent (a merge shows what it
+// brought in) or against nothing for the first commit.
+func (f *sessionFiles) diffTree(hash string, opts []string, paths ...string) ([]byte, error) {
+	args := append([]string{"diff-tree", "-r", "-m", "--first-parent", "--root", "--no-commit-id", "-M", "--no-color", "--no-ext-diff", "--no-textconv"}, opts...)
+	return f.git("", append(append(args, hash, "--"), paths...)...)
+}
+
+// commit reads one commit: its message and the files it changed.
+func (f *sessionFiles) commit(hash string) (*gitCommit, error) {
+	gone := errors.New("that commit isn't in this repo")
+	if !f.repo || !hashRe.MatchString(hash) {
+		return nil, gone
+	}
+	out, err := f.git("", "show", "-s", "--no-color", "--format=%H%x1f%an%x1f%at%x1f%s%x1f%b", hash+"^{commit}", "--")
+	p := strings.SplitN(string(out), "\x1f", 5)
+	if err != nil || len(p) < 5 {
+		return nil, gone
+	}
+	when, _ := strconv.ParseInt(p[2], 10, 64)
+	c := &gitCommit{Hash: p[0], Author: p[1], When: when, Subject: p[3], Body: strings.TrimSpace(p[4]), Changes: []fileChange{}}
+	out, err = f.diffTree(c.Hash, []string{"-z", "--name-status"})
+	if err != nil {
+		return nil, err
+	}
+	fields := strings.Split(string(out), "\x00")
+	for i := 0; i+1 < len(fields) && fields[i] != "" && len(c.Changes) < changesMax; i += 2 {
+		ch := fileChange{Path: fields[i+1], Kind: "M"}
+		switch k := fields[i][:1]; k {
+		case "A", "D", "U":
+			ch.Kind = k
+		case "R", "C":
+			ch.Kind, ch.Old = "R", ch.Path
+			if i++; i+1 < len(fields) { // where it went comes next
+				ch.Path = fields[i+1]
+			}
+		}
+		c.Changes = append(c.Changes, ch)
+	}
+	if out, err = f.diffTree(c.Hash, []string{"-z", "--numstat"}); err == nil {
+		counts := map[string][2]int{}
+		fields = strings.Split(string(out), "\x00")
+		for i := 0; i < len(fields); i++ {
+			p := strings.SplitN(fields[i], "\t", 3)
+			if len(p) != 3 {
+				continue
+			}
+			path := p[2]
+			if path == "" && i+2 < len(fields) { // a rename: where it was, then where it went
+				path, i = fields[i+2], i+2
+			}
+			add, _ := strconv.Atoi(p[0])
+			del, _ := strconv.Atoi(p[1])
+			counts[path] = [2]int{add, del}
+		}
+		for i := range c.Changes {
+			ch := &c.Changes[i]
+			ch.Add, ch.Del = counts[ch.Path][0], counts[ch.Path][1]
+			c.Add, c.Del = c.Add+ch.Add, c.Del+ch.Del
+		}
+	}
+	c.Files = len(c.Changes)
+	return c, nil
+}
+
+// commitDiff is what one commit changed in one file.
+func (f *sessionFiles) commitDiff(hash, path string) (hunks []Hunk, cut bool, err error) {
+	c, err := f.commit(hash)
+	if err != nil {
+		return nil, false, err
+	}
+	ch := fileChange{Path: path}
+	for _, x := range c.Changes {
+		if x.Path == path {
+			ch = x
+		}
+	}
+	return f.changeDiff(c.Hash, ch)
+}
+
+// changeDiff is one file's change in a commit, a renamed file's old name included.
+func (f *sessionFiles) changeDiff(hash string, ch fileChange) (hunks []Hunk, cut bool, err error) {
+	paths := []string{":(literal)" + ch.Path}
+	if ch.Old != "" {
+		paths = append(paths, ":(literal)"+ch.Old)
+	}
+	out, err := f.diffTree(hash, []string{"-p"}, paths...)
+	if err != nil {
+		return nil, false, err
+	}
+	hunks, cut = parseHunks(out)
+	return hunks, cut, nil
 }
 
 // openRegular opens a plain file. Anything else, like a pipe, could block or never end.
@@ -471,6 +621,48 @@ func handleFileChanges(w http.ResponseWriter, r *http.Request, f *sessionFiles, 
 	writeJSON(w, map[string]any{"changes": f.changes()})
 }
 
+func handleFileLog(w http.ResponseWriter, r *http.Request, f *sessionFiles, _ string) {
+	writeJSON(w, map[string]any{"root": filepath.Base(f.dir), "commits": f.log(), "max": commitsMax})
+}
+
+func handleFileCommit(w http.ResponseWriter, r *http.Request, f *sessionFiles, _ string) {
+	c, err := f.commit(r.URL.Query().Get("c"))
+	if err != nil {
+		httpError(w, err, http.StatusNotFound)
+		return
+	}
+	// one git diff for all of it, in the same order as the list of files; a part that doesn't
+	// name its file is read again on its own
+	out, _ := f.diffTree(c.Hash, []string{"-p"})
+	var parts [][]byte
+	for len(out) > 0 {
+		end := bytes.Index(out[1:], []byte("\ndiff --git "))
+		if end < 0 {
+			parts, out = append(parts, out), nil
+			break
+		}
+		parts, out = append(parts, out[:end+2]), out[end+2:]
+	}
+	left := commitLines
+	for i := range c.Changes {
+		ch := &c.Changes[i]
+		ch.Lang = langForPath(ch.Path)
+		if left <= 0 {
+			ch.Big = true
+			continue
+		}
+		if i < len(parts) && bytes.Contains(parts[i][:bytes.IndexByte(append(parts[i], '\n'), '\n')], []byte(ch.Path)) {
+			ch.Hunks, ch.Cut = parseHunks(parts[i])
+		} else {
+			ch.Hunks, ch.Cut, _ = f.changeDiff(c.Hash, *ch)
+		}
+		for _, h := range ch.Hunks {
+			left -= len(h.Lines)
+		}
+	}
+	writeJSON(w, map[string]any{"root": filepath.Base(f.dir), "commit": c})
+}
+
 func handleFileFind(w http.ResponseWriter, r *http.Request, f *sessionFiles, _ string) {
 	writeJSON(w, map[string]any{"files": findFiles(f.names(r.URL.Query().Get("all") == "1"), r.URL.Query().Get("q"))})
 }
@@ -486,9 +678,20 @@ func handleFile(w http.ResponseWriter, r *http.Request, f *sessionFiles, path st
 		"size": info.Size(), "mod": info.ModTime(), "lang": langForPath(path)})
 }
 
+// handleFileDiff sends a file's uncommitted change, or with c what that commit changed in it.
 func handleFileDiff(w http.ResponseWriter, r *http.Request, f *sessionFiles, path string) {
-	hunks, cut := f.diff(path)
-	writeJSON(w, map[string]any{"path": slashRel(path), "abs": filepath.Join(f.dir, path), "hunks": hunks, "cut": cut, "lang": langForPath(path)})
+	var hunks []Hunk
+	var cut bool
+	if hash := r.URL.Query().Get("c"); hash != "" {
+		var err error
+		if hunks, cut, err = f.commitDiff(hash, path); err != nil {
+			httpError(w, err, http.StatusNotFound)
+			return
+		}
+	} else {
+		hunks, cut = f.diff(path)
+	}
+	writeJSON(w, map[string]any{"root": filepath.Base(f.dir), "path": slashRel(path), "abs": filepath.Join(f.dir, path), "hunks": hunks, "cut": cut, "lang": langForPath(path)})
 }
 
 // handleFileRaw sends a file itself: an image to draw, or with dl=1 and for any other type a download.
