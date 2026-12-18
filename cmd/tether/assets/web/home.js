@@ -362,7 +362,7 @@ function watchEvents() {
 // New session sheet. Paths are relative to the root (~/dev), which is never typed or shown: recent
 // folders and a folder browser, or search over every repo when something is typed. Tapping a row
 // selects it; Start launches Claude there. Opening a folder selects it too.
-const pick = { root: '', recent: [], repos: [], icons: {}, at: '', entries: [], sel: null };
+const pick = { root: '', recent: [], repos: [], icons: {}, at: '', entries: [], sel: null, rows: [], opens: new Set(), recentN: 0, idx: -1 };
 const baseName = (rel) => rel.split('/').pop() || 'home';
 const parentOf = (rel) => rel.split('/').slice(0, -1).join('/');
 
@@ -398,6 +398,8 @@ function searchRepos(q) {
 }
 
 function pickRow(rel, sub, opens) {
+	pick.rows.push(rel);
+	if (opens) pick.opens.add(rel);
 	const row = el('div', `pick-row${pick.sel === rel ? ' on' : ''}`);
 	const icon = iconURL(`${pick.root}/${rel}`, pick.icons[rel]);
 	const ic = el('span', `pick-ic${pick.repos.includes(rel) ? ' repo' : ''}`, icon ? null : pick.repos.includes(rel) ? '⎇' : '▤');
@@ -423,6 +425,7 @@ function renderPick() {
 	const list = $('new-list');
 	const q = $('new-search').value.trim();
 	const rows = [];
+	Object.assign(pick, { rows: [], opens: new Set(), recentN: q ? 0 : Math.min(pick.recent.length, 3) });
 	if (q) {
 		const found = searchRepos(q);
 		rows.push(el('div', 'pick-sec', found.length ? 'Projects' : 'No matching projects'));
@@ -447,11 +450,37 @@ function renderPick() {
 		}
 	}
 	list.replaceChildren(...rows);
+	list.querySelector('.pick-row.on')?.scrollIntoView({ block: 'nearest' });
 	const start = $('new-start');
 	start.disabled = pick.sel === null;
 	start.textContent = pick.sel === null ? 'Start' : `Start in ${baseName(pick.sel)}`;
 }
-$('new-search').oninput = renderPick;
+$('new-search').oninput = () => { pick.sel = null; renderPick(); }; // a new search drops the old highlight, so Enter can't start somewhere off the list
+
+// Keys in the search box: Up/Down or Tab move the highlight, and with nothing typed Right opens the
+// highlighted folder while Left or Backspace go up one. Enter is the form's Start.
+$('new-search').onkeydown = async (e) => {
+	if (e.isComposing) return;
+	const typed = $('new-search').value !== '';
+	const step = e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey) ? 1 : e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey) ? -1 : 0;
+	if (step && pick.rows.length) {
+		e.preventDefault();
+		let i = pick.rows[pick.idx] === pick.sel ? pick.idx : pick.rows.indexOf(pick.sel); // a recent folder can be listed twice
+		if (i < 0) i = step > 0 ? (pick.sel === pick.at ? pick.recentN : 0) - 1 : pick.rows.length; // an opened folder goes on to its first entry
+		pick.idx = Math.min(Math.max(i + step, 0), pick.rows.length - 1);
+		pick.sel = pick.rows[pick.idx];
+		renderPick();
+	} else if (!typed && e.key === 'ArrowRight' && pick.opens.has(pick.sel)) {
+		e.preventDefault();
+		browse(pick.sel);
+	} else if (!typed && (e.key === 'ArrowLeft' || e.key === 'Backspace') && pick.at) {
+		e.preventDefault();
+		const from = pick.at;
+		await browse(parentOf(from));
+		pick.sel = from; // keep the folder you came out of highlighted
+		renderPick();
+	}
+};
 
 async function resume(id, btn) {
 	btn.disabled = true;
