@@ -577,7 +577,7 @@ function closeViewer() {
 	$('viewer-img').removeAttribute('src');
 }
 $('viewer').onclick = closeViewer;
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('viewer').hidden) closeViewer(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('viewer').hidden) { e.preventDefault(); closeViewer(); } });
 
 // Copy: on every message, shown on hover with a mouse and always on touch screens.
 const COPY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>';

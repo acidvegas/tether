@@ -111,18 +111,21 @@ $('hints-on').checked = hintsOn();
 $('hints-on').onchange = (e) => localStorage.setItem('tether.hints', e.target.checked ? '1' : '0');
 
 // Keyboard shortcuts, each changeable in ~/.config/tether/hotkeys.env; an empty one is off.
-const hotkeys = { KEY_PREV: 'ArrowLeft', KEY_NEXT: 'ArrowRight', KEY_PICK: '1-9', KEY_NEW: 'n', KEY_STOP: 'Delete', KEY_END: 'Shift+Delete' };
+const hotkeys = { KEY_PREV: 'ArrowLeft', KEY_NEXT: 'ArrowRight', KEY_PICK: '1-9', KEY_NEW: 'n', KEY_STOP: 'Escape', KEY_END: 'Shift+Delete' };
 api('/api/hotkeys').then((k) => Object.assign(hotkeys, k), () => {});
 
 // Whether a key press is the shortcut: the same modifiers held and the same key. For "1-9" it
-// returns the digit, read from the key's place so Shift+1 is still 1.
+// returns the digit, read from the key's place so Shift+1 is still 1. A Mac's delete key is
+// Backspace to the browser, so there it counts as Delete too.
+const mac = navigator.platform.startsWith('Mac');
 function hotkey(e, name) {
 	const parts = (hotkeys[name] || '').toLowerCase().split('+'), key = parts.pop();
 	if (!key) return false;
 	const mods = new Set(parts.map((m) => m === 'cmd' ? 'meta' : m));
 	if (['shift', 'ctrl', 'alt', 'meta'].some((m) => mods.has(m) !== e[`${m}Key`])) return false;
 	if (key === '1-9') return /^Digit[1-9]$/.test(e.code) && Number(e.code.slice(5));
-	return (e.key === ' ' ? 'space' : e.key.toLowerCase()) === key;
+	const pressed = e.key === ' ' ? 'space' : e.key.toLowerCase();
+	return pressed === key || (mac && key === 'delete' && pressed === 'backspace');
 }
 
 document.addEventListener('keydown', (e) => {
@@ -138,7 +141,7 @@ document.addEventListener('keydown', (e) => {
 // Keys that only act outside text fields, the terminal and dialogs: pick an option on the open card,
 // start a session from home, stop Claude, and ask to end the session.
 document.addEventListener('keydown', (e) => {
-	if (e.isComposing) return;
+	if (e.isComposing || e.defaultPrevented) return; // Escape that just closed the image viewer
 	const t = e.target;
 	if (t.closest?.('.xterm, dialog') || t.matches?.('input, textarea, select') || t.isContentEditable) return;
 	if (!$('viewer').hidden || !$('settings').hidden || !$('docs').hidden || document.querySelector('dialog[open]')) return;
