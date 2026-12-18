@@ -69,6 +69,12 @@ Binaries are on the [releases page](https://github.com/acidvegas/tether/releases
 
 Everything else *(car mode voices, phone alerts, commands, security, [troubleshooting](https://tether.acid.vegas/docs.html#trouble))* is in the [docs](https://tether.acid.vegas/docs.html).
 
+## Keyboard shortcuts
+
+Outside a text box, Esc stops Claude and Shift+Delete asks to end the session *(Shift+delete on a Mac keyboard)*. N starts a new session from the home screen, 1-9 pick an option on a prompt card, and the arrow keys switch sessions. You can [change any of them](https://tether.acid.vegas/docs.html#hotkeys).
+
+On a Mac, Firefox leaves full screen when you press Esc. To keep it in full screen, open `about:config` and set `browser.fullscreen.exit_on_escape` to `false`.
+
 ## Credits
 
 - [xterm.js](https://github.com/xtermjs/xterm.js) *(MIT)*
