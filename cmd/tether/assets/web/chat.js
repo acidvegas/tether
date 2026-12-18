@@ -1115,6 +1115,7 @@ function chatStatus(v, state, activity, prompt, login) {
 	} else if (state === 'waiting' && prompt) {
 		s.classList.add('has-prompt');
 		const card = el('div', 'ask');
+		if (prompt.title === 'Accessing workspace') card.classList.add('trust'); // starts on "No, exit": no number keys, so 1 can't quit Claude
 		if (prompt.title) card.append(el('div', 'ask-head', prompt.title.toUpperCase()));
 		const tool = prompt.tool; // the tool call it asks about, whole; the screen's copy is cut to the pane
 		if (EDIT_TOOLS.has(tool?.name)) card.append(editBody(tool)); // a file edit: the change itself
@@ -1176,7 +1177,7 @@ function chatStatus(v, state, activity, prompt, login) {
 		s.classList.toggle('retrying', retrying);
 		const stop = el('button', 'status-stop');
 		stop.type = 'button';
-		stop.title = 'Stop Claude (Esc)';
+		stop.title = hotkeys.KEY_STOP ? `Stop Claude (${hotkeys.KEY_STOP})` : 'Stop Claude';
 		stop.setAttribute('aria-label', 'Stop Claude');
 		stop.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 		stop.onclick = () => stopSpeaking() || api('/api/key', { name: v.name, key: 'escape' }).catch((e) => toast(e.message));

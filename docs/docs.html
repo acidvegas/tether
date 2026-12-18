@@ -173,6 +173,7 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 			<li><b>Recent:</b> conversations from the last 7 days that aren't live. Tap one to resume it.</li>
 			<li><b>Search:</b> press Enter in the search box to search the last 30 days of what you and Claude wrote.</li>
 			<li><b>Switching:</b> the arrow keys, or a swipe across the chat on a phone, step through live sessions. Right opens the most pressing one you haven't been to yet: waiting on you, then unread, working and idle. Left goes back. On a wide desktop window, dim hints beside the message box show the repo (or the last two folders of the path, outside a repo) of the sessions left and right would open, with a dot for their state (pulsing red when it needs you, glowing in the theme accent for unread, green working, gray idle). Click one to go there, or turn them off in Settings → Desktop.</li>
+			<li><b>Keyboard:</b> outside a text box, N on the home screen starts a new session, 1-9 in the chat pick that option on an open prompt card (not the folder trust card), Delete stops Claude while it's working, and Shift-Delete asks to end the open session. These and the arrow keys can be <a href="#hotkeys">changed</a>.</li>
 			<li><b>Repo logos:</b> a repo with <code>.git/logo.*</code>, <code>logo.*</code>, <code>.screens/logo.*</code> or <code>docs/logo.*</code> (png, svg, jpg or webp) shows it instead of a letter avatar.</li>
 		</ul>
 
@@ -264,6 +265,21 @@ STT_KEY=sk-...
 # default: whisper-1
 STT_MODEL=whisper-1</code></pre>
 
+		<h2 id="hotkeys">Keyboard shortcuts</h2>
+		<p>To change the keyboard shortcuts, put the ones you want in <code>~/.config/tether/hotkeys.env</code>. A missing line keeps its default, an empty one turns that shortcut off, and changes apply when the page is reloaded:</p>
+<pre><code># switch to the session on the left / right
+KEY_PREV=ArrowLeft
+KEY_NEXT=ArrowRight
+# pick an option on a prompt card: modifiers may go in front, like Alt+1-9
+KEY_PICK=1-9
+# new session, from the home screen
+KEY_NEW=n
+# stop Claude while it's working
+KEY_STOP=Delete
+# ask to end the open session
+KEY_END=Shift+Delete</code></pre>
+		<p>A key is its name as the browser gives it (<code>a</code>, <code>Delete</code>, <code>Escape</code>, <code>F2</code>, <code>ArrowUp</code>, <code>Space</code>), with any of <code>Ctrl+</code>, <code>Alt+</code>, <code>Shift+</code> and <code>Meta+</code> (or <code>Cmd+</code>) in front. The browser keeps its own shortcuts, like Ctrl+W or Ctrl+T, before the page sees them, so those can't be used.</p>
+
 		<h2 id="ntfy">Phone alerts</h2>
 		<p>Tether can send an <a href="https://ntfy.sh">ntfy</a> push when a session you've been using from your phone starts waiting on you, finishes, or stops on an error. It also alerts you when Claude Code's login expires or is about to, and when Tether is back after being out of reach. Settings → Notifications → Ntfy asks for the server, topic and token. For the answer buttons below, or to do it all by hand, put this in <code>~/.config/tether/ntfy.env</code> (mode 600):</p>
 <pre><code>NTFY_URL=https://ntfy.example.com
@@ -334,6 +350,7 @@ NTFY_REPLY_TOKEN=tk_...</code></pre>
 			<tr><td><code>~/.config/tether/tts.env</code></td><td>server voice</td></tr>
 			<tr><td><code>~/.config/tether/stt.env</code></td><td>server transcription</td></tr>
 			<tr><td><code>~/.config/tether/voice-style.md</code></td><td>car mode speaking style</td></tr>
+			<tr><td><code>~/.config/tether/hotkeys.env</code></td><td>keyboard shortcuts</td></tr>
 			<tr><td><code>~/.claude/projects/*/*.jsonl</code></td><td>Claude Code transcripts, read for the chat and recent list</td></tr>
 		</table>
 

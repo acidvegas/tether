@@ -137,6 +137,7 @@ func serve(listen string, skipPermissions, insecure bool, newRoot string) error 
 	})
 	mux.HandleFunc("GET /api/sessions", s.handleSessions)
 	mux.HandleFunc("GET /api/docs", handleDocs)
+	mux.HandleFunc("GET /api/hotkeys", handleHotkeys)
 	mux.HandleFunc("GET /api/shells", s.handleShells)
 	mux.HandleFunc("POST /api/shells/stop", s.handleShellStop)
 	mux.HandleFunc("GET /api/models", s.handleModels)
@@ -441,6 +442,16 @@ func handleDocs(w http.ResponseWriter, r *http.Request) {
 	text, _, _ = strings.Cut(text, "</article>")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	io.WriteString(w, text+"</article>")
+}
+
+// handleHotkeys sends the keyboard shortcuts set in ~/.config/tether/hotkeys.env; the page keeps
+// its own default for each one the file doesn't set.
+func handleHotkeys(w http.ResponseWriter, r *http.Request) {
+	cfg := readEnv(filepath.Join(filepath.Dir(pushConfigPath()), "hotkeys.env"))
+	if cfg == nil {
+		cfg = map[string]string{}
+	}
+	writeJSON(w, cfg)
 }
 
 // handleDirs lists what the new session sheet offers, as paths relative to the root: folders with

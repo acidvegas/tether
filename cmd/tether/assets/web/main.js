@@ -110,13 +110,52 @@ wideMode();
 $('hints-on').checked = hintsOn();
 $('hints-on').onchange = (e) => localStorage.setItem('tether.hints', e.target.checked ? '1' : '0');
 
+// Keyboard shortcuts, each changeable in ~/.config/tether/hotkeys.env; an empty one is off.
+const hotkeys = { KEY_PREV: 'ArrowLeft', KEY_NEXT: 'ArrowRight', KEY_PICK: '1-9', KEY_NEW: 'n', KEY_STOP: 'Delete', KEY_END: 'Shift+Delete' };
+api('/api/hotkeys').then((k) => Object.assign(hotkeys, k), () => {});
+
+// Whether a key press is the shortcut: the same modifiers held and the same key. For "1-9" it
+// returns the digit, read from the key's place so Shift+1 is still 1.
+function hotkey(e, name) {
+	const parts = (hotkeys[name] || '').toLowerCase().split('+'), key = parts.pop();
+	if (!key) return false;
+	const mods = new Set(parts.map((m) => m === 'cmd' ? 'meta' : m));
+	if (['shift', 'ctrl', 'alt', 'meta'].some((m) => mods.has(m) !== e[`${m}Key`])) return false;
+	if (key === '1-9') return /^Digit[1-9]$/.test(e.code) && Number(e.code.slice(5));
+	return (e.key === ' ' ? 'space' : e.key.toLowerCase()) === key;
+}
+
 document.addEventListener('keydown', (e) => {
-	if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
+	const step = hotkey(e, 'KEY_NEXT') ? 1 : hotkey(e, 'KEY_PREV') ? -1 : 0;
+	if (!step || e.isComposing) return;
 	const t = e.target;
 	if (t.closest?.('.xterm, dialog') || !$('viewer').hidden || !$('settings').hidden || !$('docs').hidden || view?.mode === 'files' || document.querySelector('dialog[open]')) return; // the terminal and dialogs keep their arrows
 	if ((t.matches?.('input, textarea') && t.value) || t.isContentEditable) return; // moving the cursor in typed text
 	e.preventDefault();
-	stepSession(e.key === 'ArrowRight' ? 1 : -1);
+	stepSession(step);
+});
+
+// Keys that only act outside text fields, the terminal and dialogs: pick an option on the open card,
+// start a session from home, stop Claude, and ask to end the session.
+document.addEventListener('keydown', (e) => {
+	if (e.isComposing) return;
+	const t = e.target;
+	if (t.closest?.('.xterm, dialog') || t.matches?.('input, textarea, select') || t.isContentEditable) return;
+	if (!$('viewer').hidden || !$('settings').hidden || !$('docs').hidden || document.querySelector('dialog[open]')) return;
+	const pick = view?.mode === 'chat' && hotkey(e, 'KEY_PICK');
+	if (pick) {
+		const opt = $('view').querySelector('.ask:not(.done):not(.trust) .ask-opts')?.querySelectorAll('.ask-opt')[pick - 1];
+		if (opt && !opt.disabled) { e.preventDefault(); opt.click(); }
+	} else if (!view && !$('home').hidden && hotkey(e, 'KEY_NEW')) {
+		e.preventDefault();
+		$('new-btn').click();
+	} else if (view && view.mode !== 'files' && hotkey(e, 'KEY_STOP')) {
+		e.preventDefault();
+		$('chat-status').querySelector('.status-stop')?.click();
+	} else if (view && view.mode !== 'files' && hotkey(e, 'KEY_END')) {
+		e.preventDefault();
+		confirmKill(view.name);
+	}
 });
 
 {
