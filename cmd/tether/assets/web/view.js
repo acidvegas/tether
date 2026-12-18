@@ -51,6 +51,7 @@ async function openView(name) {
 	updateViewState();
 	startPolling();
 	showMode(v);
+	if (startedNew === name) { startedNew = ''; if (desktop.matches && v.mode === 'chat') $('compose-input').focus(); }
 }
 
 // Loads the terminal and its fonts, and puts it on the page: not before it's shown, as it's most of

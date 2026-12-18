@@ -532,6 +532,7 @@ $('rename-form').onsubmit = async (e) => {
 	}
 };
 $('new-cancel').onclick = () => $('new-dialog').close();
+let startedNew = ''; // the session just started here: its view opens with the message box focused
 $('new-form').onsubmit = async (e) => {
 	e.preventDefault();
 	const btn = e.submitter;
@@ -539,6 +540,7 @@ $('new-form').onsubmit = async (e) => {
 	try {
 		const { name } = await api('/api/new', { dir: pick.sel ? `${pick.root}/${pick.sel}` : pick.root });
 		$('new-dialog').close();
+		startedNew = name;
 		go(name);
 	} catch (err) {
 		toast(err.message);
