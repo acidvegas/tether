@@ -868,6 +868,7 @@ let transcribing = null;
 
 function listenHandsfree(source) {
 	stopSpeaking(); // also so the cue below doesn't cut a clip off: it plays on the same element
+	const hinted = micPermissionHint(); // getUserMedia doesn't wait for it; only the detectors do
 	const v = view;
 	let over = false, stream = null, rec = null, ctx = null, det = null, endedAt = 0;
 	let neuralReady = null, gate = null, peak = 0, peakAt = 0, bInSpeech = false; // detector B before it takes over, its time limits, its carlog
@@ -987,6 +988,7 @@ function listenHandsfree(source) {
 		} catch (x) { fail(x); return; }
 		if (detectorMode() === 'auto' && !neuralFailed) neural(lp); // loads while the cue plays
 		await cued;
+		await hinted;
 		if (over) return; // ended during the cue: end() already let everything go
 		gate = createNeuralGate(performance.now()); // B's time limits count from here, like A's
 		try {
@@ -1110,6 +1112,37 @@ if (HANDSFREE) {
 	$('car-micpick').onclick = micChipNext;
 	navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (view && carOn(view.name)) micChip(); });
 }
+
+// The first hands-free listen can sit on a permission prompt the driver can't see. The permission is
+// watched from load, so it is known the moment a listen starts; the hint is said once per page load,
+// by the phone's voice directly: the shared audio element is busy with the listen cue, and the listen
+// guard would only queue it until after the listen.
+let micPerm = null, micHinted = false;
+if (HANDSFREE && navigator.permissions?.query) {
+	navigator.permissions.query({ name: 'microphone' }).then((st) => {
+		micPerm = st.state;
+		st.onchange = () => { micPerm = st.state; };
+	}, () => {});
+}
+// Resolves once the hint is over (or at once when there is none), so the detectors don't take it for
+// speech if the driver taps Allow while it is still talking.
+function micPermissionHint() {
+	if (micHinted || micPerm !== 'prompt' || !window.speechSynthesis) return Promise.resolve();
+	micHinted = true;
+	clog('mic hint');
+	return new Promise((resolve) => {
+		const cap = setTimeout(resolve, 4000); // in case onend never fires
+		const done = () => { clearTimeout(cap); resolve(); };
+		setTimeout(() => { // a tick after stopSpeaking's cancel(), which can swallow an utterance queued straight after it
+			const u = new SpeechSynthesisUtterance('Allow the microphone on the screen first.');
+			u.rate = voiceRate();
+			const voice = voiceFor();
+			if (voice) { u.voice = voice; u.lang = voice.lang; }
+			u.onend = u.onerror = done;
+			speechSynthesis.speak(u);
+		}, 50);
+	});
+}
 $('car-mic').onclick = () => (listening ? listening.stop() : listen());
 // Says a summary ({text, parts}) or a prompt ({text}): a server voice plays the first sentence while it makes the rest.
 function sayAgain(r) {
@@ -1211,6 +1244,19 @@ async function carUpdate(v, data, wasLive) {
 	if (!carOn(v.name) || !wasLive) { c.car = { state: data.state, prompt: '' }; return; }
 	const car = c.car || (c.car = { state: data.state, prompt: '' });
 	keepClips();
+	const was = car.state;
+	car.state = data.state;
+	if (askCue(was, data.state, carOn(v.name)) && carHere()) {
+		navigator.vibrate?.(ASK_BUZZ);
+		// never a tone into an open mic, nor over a clip that can't be held: outside hands-free the clip plays
+		// on the hold loop's element, which holdSpeech doesn't pause
+		if (!listening && (HANDSFREE || !speaking)) {
+			if (HANDSFREE) holdSpeech(); // a line playing now waits for the cue instead of being cut, as after a listen
+			await playCue('ask');
+			if (view !== v || !carOn(v.name)) return;
+			if (HANDSFREE && speechQueue.length && !speaking && !resetting && !listening) speakNext();
+		}
+	}
 	const here = carHere();
 	for (const e of data.events) {
 		// a new question, or the next one of several sent at once, which shows when the one before it is answered
@@ -1224,8 +1270,6 @@ async function carUpdate(v, data, wasLive) {
 		if (key !== car.prompt) { car.prompt = key; carSay(car, { text: promptSpeech(v, data.prompt) }, here); }
 	} else car.prompt = '';
 	if (data.state !== 'waiting') car.pending = null; // answered, here or elsewhere
-	const was = car.state;
-	car.state = data.state;
 	if (data.state === 'working' && narrateOn() && here) narrate(car, data.events);
 	if (data.state === 'idle' && (was === 'working' || data.events.some((e) => e.k === 'text'))) { // a short turn can finish between two polls
 		cutNarration();

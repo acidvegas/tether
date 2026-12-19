@@ -104,7 +104,7 @@ function isJunk(text) {
 
 // Short generated tones, so cues work offline. 16-bit mono PCM WAV at 16 kHz, peak -12 dBFS, 10 ms fades.
 function cueWav(kind) {
-	const tones = { listen: [[660, 120], [880, 120]], sent: [[880, 150]], nothing: [[330, 250]] }[kind];
+	const tones = { listen: [[660, 120], [880, 120]], sent: [[880, 150]], nothing: [[330, 250]], ask: [[784, 110], [523, 160]] }[kind];
 	if (!tones) throw new Error('unknown cue: ' + kind);
 	const rate = 16000, amp = 0.25 * 32767, fade = Math.round(rate * 0.01);
 	const samples = [];
@@ -183,4 +183,8 @@ const micChipText = (pick, saved) => (pick.missing ? `Phone (${shortMicLabel(sav
 // A Bluetooth mic puts the headset in call audio while it listens, where its own buttons may not reach tether.
 const callAudioMic = (label) => /bluetooth|airpods/i.test(String(label || ''));
 
-if (typeof module === 'object') module.exports = { pickMic, shortMicLabel, micChipText, callAudioMic, handsfreeOK, DETECT, rmsDb, createLevelDetector, NEURAL, neuralOptions, detectorModeOf, createNeuralGate, isJunk, cueWav, listenEnd, detectorEnd, shouldSend };
+// Claude now needs the driver: once per move into 'waiting', and only with car mode on.
+const ASK_BUZZ = [80, 60, 80];
+const askCue = (prev, next, on) => !!on && next === 'waiting' && prev !== 'waiting';
+
+if (typeof module === 'object') module.exports = { askCue, ASK_BUZZ, pickMic, shortMicLabel, micChipText, callAudioMic, handsfreeOK, DETECT, rmsDb, createLevelDetector, NEURAL, neuralOptions, detectorModeOf, createNeuralGate, isJunk, cueWav, listenEnd, detectorEnd, shouldSend };
