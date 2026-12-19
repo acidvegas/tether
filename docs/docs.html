@@ -135,6 +135,7 @@ systemd=true</code></pre>
 		<p>Claude Code only gives plan and context usage, and each chat's model and effort, to the status line, so pass it on from your status line script:</p>
 <pre><code>input=$(cat)
 command -v tether &gt;/dev/null &amp;&amp; tether limits &lt;&lt;&lt;"$input"</code></pre>
+		<p>Settings → Setup can hide the optional status-line note on this device. While it is hidden, a Show hidden notes link at the foot of Settings brings it back.</p>
 		<p>If you have no status line, <code>tether install</code> sets <code>"statusLine": {"type": "command", "command": "tether limits"}</code>, and <code>tether uninstall</code> takes it out again. It prints nothing. A status line of your own is left alone.</p>
 
 		<h2 id="service">Web UI service</h2>
@@ -172,6 +173,10 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 		<ul>
 			<li><b>New session:</b> the + button picks a folder under the root. Typing searches every git repo under it.</li>
 			<li><b>Recent:</b> conversations from the last 7 days that aren't live. Tap one to resume it.</li>
+			<li><b>Needs you:</b> the waiting count on the home screen is a button that opens the first session waiting on you. On an installed app the same count is shown as a badge on the app icon, where the browser supports it. The tab title count is unchanged.</li>
+			<li><b>Shortcuts:</b> long-press the app icon for <b>New session</b> and <b>Needs you</b>.</li>
+			<li><b>Share into a session:</b> share text or a link from another app to Tether. A picker lists the live sessions, waiting ones first, plus <b>New session</b>. The text is shown, labelled as coming from another app and cut to 8000 characters if longer, and goes in front of anything already in the session's message box, which opens in its chat. On a computer it is selected; on a phone the box flashes. It is never sent for you: read it, then send it yourself.</li>
+			<li>On Android, the long-press shortcuts and the share option appear only when Android installs Tether as a WebAPK (Chrome with Google Play); some Chromium browsers and phones without Google services don't offer them.</li>
 			<li><b>Search:</b> press Enter in the search box to search the last 30 days of what you and Claude wrote.</li>
 			<li><b>Switching:</b> the arrow keys, or a swipe across the chat on a phone, step through live sessions. Right opens the most pressing one you haven't been to yet: waiting on you, then unread, working and idle. Left goes back. On a wide desktop window, dim hints beside the message box show the repo (or the last two folders of the path, outside a repo) of the sessions left and right would open, with a dot for their state (pulsing red when it needs you, glowing in the theme accent for unread, green working, gray idle). Click one to go there, or turn them off in Settings → Desktop.</li>
 			<li><b>Keyboard:</b> outside a text box, N on the home screen starts a new session, 1-9 in the chat pick that option on an open prompt card (not the folder trust card), Esc stops Claude while it's working (from the message box too), Shift-Delete (Shift-delete on a Mac) asks to end the open session, and H goes back home. These and the arrow keys can be <a href="#hotkeys">changed</a>. On a desktop the message box has the cursor when a session opens: Tab leaves it so these keys work, and Enter goes back in. On the home screen, Up/Down or Tab pick a session, Enter opens it, and typing goes into the search box. In the new session sheet, Up/Down or Tab move through the folders, Right opens one, Left or Backspace go back up, and Enter starts there. Past the last folder they go on to <b>Model and effort</b>: Up/Down move between its rows, Left/Right pick, Space toggles ultracode, and Enter still starts.</li>
@@ -182,6 +187,7 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 		<p>The chat view is read from the session's transcript, so opening it never resizes the session in your terminal. The header shows the project and, in a git repo, its branch like a shell prompt: <code>main ✱ ↑2</code> means uncommitted changes and 2 commits to push. The browser tab is titled <code>project: session title</code>.</p>
 		<ul>
 			<li>Replies render as markdown with highlighted code. Scroll up for older history.</li>
+			<li>Once the session is idle after a turn that edited files (not while Claude waits on a permission prompt mid-turn), a card lists the changed files with +/&minus; counts, and each one opens its diff in the file browser. The counts are the file's uncommitted changes against HEAD, not only that turn's. A file with no exact match, or outside a git repo, shows without counts. At most 6 files are listed, then "and N more".</li>
 			<li>Thinking and tool calls fold under one line like Claude Code's own, such as "Thought for 20s, ran 2 shell commands". File edits show as diff cards.</li>
 			<li>Messages sent while Claude works show as <b>Queued</b>. Hold the send button to send now instead of after the turn.</li>
 			<li>While a command runs it's open in the chat, with a <b>Run in background</b> button that lets Claude go on without waiting for it. Tap <b>1 shell</b> in the header to see what such commands print and to stop them; Claude is told you did.</li>
@@ -222,6 +228,7 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 			<li><b>Find a file</b> looks through the whole folder by name. The eye button hides dotfiles and files git ignores.</li>
 			<li>In a repo, the clock button lists the latest 100 commits by day. Opening one shows its message and every file's changes, each of which can be folded.</li>
 			<li>File names on Claude's cards in the chat open that file. The list updates while Claude works.</li>
+			<li>In a file's diff, tap a line, then <b>Ask about this line</b>. It puts <code>path:line</code> and the line into that session's message box, above anything you'd already typed, and opens the chat. On a computer the cursor waits under it for your question. It is never sent for you.</li>
 			<li>Anyone who can open Tether can read these files, <code>.env</code> included, as they can from the terminal. Set a <a href="#pin">PIN</a> if others can reach it.</li>
 		</ul>
 
@@ -231,7 +238,7 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 		<h2 id="settings">Settings</h2>
 		<p>The gear at the top right opens the settings page:</p>
 		<ul>
-			<li><b>Setup:</b> checks tmux, Claude Code's sign-in and the hooks, and adds missing hooks. It only shows while something needs a fix.</li>
+			<li><b>Setup:</b> checks tmux, Claude Code's sign-in and the hooks, and adds missing hooks. It only shows while something needs a fix, or with the optional status-line note until you hide it.</li>
 			<li><b>Theme:</b> 25 dark themes, per device, with the browser tab's icon to match, and the home screen icon if you add the app after picking it (it stays blue with a theme per session), and a switch that gives each session a different one so you can tell them apart.</li>
 			<li><b>Servers:</b> <a href="#ntfy">phone alerts</a>, the <a href="#voice">server voice</a> and <a href="#stt">speech to text</a>. <b>Test</b> tries the values before you save them.</li>
 			<li><b>The rest:</b> car mode voice and speed, browser notifications, and on desktop the session hints and a wide mode for the chat and message box.</li>
@@ -245,6 +252,8 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 		<ul>
 			<li>When a turn ends, Claude Haiku retells the reply in a line or two, without code, and it's read out loud.</li>
 			<li>Permission prompts are read as "Claude wants to run a git command. Approve or deny?", and questions with their options.</li>
+			<li>When the chat you're viewing starts waiting on you, a distinct two-note "Claude needs you" cue plays, with a vibration on Android. It plays only for the session on screen, with its chat open, while the page is focused. Outside hands-free mode it only vibrates while something is being read aloud, and while you're talking in hands-free mode. The generic alert tone is skipped for a session car mode cues.</li>
+			<li>The first time hands-free listening needs the microphone allowed, it says "Allow the microphone on the screen first."</li>
 			<li>The compose bar becomes a big mic button. Say "yes", "always", "deny", "option two" or an option's name to answer a prompt. <b>Say again</b> repeats the last thing it read out.</li>
 			<li><b>Narrate while working</b> (Settings → Car mode, off by default) says the first sentence of what Claude is thinking or noting as it works, at most one line every 15 seconds. If newer thinking arrives while a line is still playing (after its first 3 seconds), it says "Yada yada yada." and skips ahead to the newest. A prompt, a question or the end of the turn cuts it off.</li>
 			<li>Only the tab you are using speaks: Tether on screen on a phone, the focused window on a desktop. Coming back to a tab says only the latest thing you missed, the open prompt or question, or else the last reply's summary.</li>
@@ -314,6 +323,7 @@ NTFY_REPLY_TOKEN=tk_...</code></pre>
 		<p>With a reply topic, alerts get <b>Approve</b>, <b>Always</b> and <b>Deny</b> buttons, or the first options of a question. Tether reads the reply topic over its own outbound connection, so nothing has to reach Tether from the phone. Replies are signed and only act on the exact prompt that is still waiting. Give <code>NTFY_TOKEN</code> read access to the reply topic, and keep <code>NTFY_REPLY_TOKEN</code> write-only, since it travels inside every alert. Anyone who can read the alerts can press their buttons, so use a topic only you can read, not an open one on a public server.</p>
 		<p>No alert is sent for a session you are looking at right now (Tether on screen on a phone, or the focused window on a desktop). Once a prompt is answered, from Tether, the alert buttons or the terminal, its alert is deleted from the topic and the phone; this needs ntfy server 2.16 or later. A newer alert for the same session replaces the older one.</p>
 		<p>The switch next to Reset in Settings → Notifications → Ntfy turns them all off without touching the file, and <b>Send me</b> picks which kinds you get.</p>
+		<p>Priority depends on the kind: questions and errors that need you are urgent (5), finished turns are default (3), and everything else is high (4). Questions, errors and finished turns each carry their own tag, so you can tune them separately in the ntfy app; login, back-online and PIN alerts keep the default tag.</p>
 
 		<h2 id="pin">PIN lock</h2>
 		<p>Run <code>tether pin</code> to set a 4-12 digit PIN. Each device enters it once and stays signed in for 30 days of use. Five wrong PINs lock sign-in for 15 minutes, then for twice as long each time it happens again, up to 4 hours, and send a phone alert. Setting the PIN again on the machine ends a lockout. <code>tether pin --clear</code> turns it off and <code>tether pin --signout</code> signs every device out. Only a salted hash is stored; if that file can't be read, sign-in is refused rather than the lock turning off.</p>
@@ -353,6 +363,7 @@ NTFY_REPLY_TOKEN=tk_...</code></pre>
 		<ul>
 			<li>The web UI only listens on the computer itself, or on a mode-600 Unix socket. On a TCP port, unknown <code>Host</code> headers are refused to block DNS rebinding, and an address other machines can reach needs a PIN (<code>-insecure</code> skips that).</li>
 			<li>API calls, POSTs and WebSockets must come from the same origin, so another page in your browser can't drive a session.</li>
+			<li><code>/share</code> is accepted only when the browser itself started it (<code>Sec-Fetch-Site: none</code>, or <code>same-origin</code> once signed in), so links from other websites are dropped. A link opened from another app, such as email or chat, counts as browser-started, so always read shared text before sending it.</li>
 			<li>Strict Content Security Policy and no third-party assets. It allows <code>'wasm-unsafe-eval'</code> so the speech detector can run WebAssembly; plain <code>eval</code> stays blocked. Session names are validated and tmux runs without a shell.</li>
 			<li>New sessions get a clean environment, without the parent's tmux, Claude Code or <code>GPG_TTY</code> variables.</li>
 			<li>The session list and the last 8 chats you opened are kept in the browser, for when there's no connection. They go when the device is signed out, which needs a PIN.</li>
