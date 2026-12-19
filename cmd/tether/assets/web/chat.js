@@ -508,8 +508,9 @@ function editResult(t, e) {
 
 // A diff, from lines prefixed ' ', '-' or '+' (anything else is a gap between parts), or from patch
 // hunks, which number each line. Long diffs show the first lines with a button for the rest. Each
-// line's code is coloured in the file's language, when known.
-function diffView(lines, hunks, lang, all) {
+// line's code is coloured in the file's language, when known. With ask ({name, path}: a session's file),
+// tapping a line offers "Ask about this line".
+function diffView(lines, hunks, lang, all, ask) {
 	const rows = [];
 	if (hunks) {
 		hunks.forEach((h, i) => {
@@ -532,6 +533,7 @@ function diffView(lines, hunks, lang, all) {
 			if (kind !== 'gap' && lang && hljs.getLanguage(lang)) dt.innerHTML = hljs.highlight(text, { language: lang, ignoreIllegals: true }).value;
 			else dt.textContent = text;
 			row.append(el('span', 'dn', String(num)), el('span', 'dm', { del: '-', add: '+' }[kind] || ' '), dt);
+			if (ask && kind !== 'gap') row.addEventListener('click', (e) => askOffer(row, e, ask, num === '' || kind === 'del' ? null : num, text));
 			wrap.insertBefore(row, wrap.querySelector(':scope > .pv-more'));
 		}
 	};
@@ -544,6 +546,27 @@ function diffView(lines, hunks, lang, all) {
 	}
 	return wrap;
 }
+
+// The one open "Ask about this line" button, on a diff line. The code is untrusted file content: only
+// ever text. A deleted line has no number on the new side.
+let askOpen = null;
+function askClose() {
+	askOpen?.remove();
+	askOpen = null;
+}
+function askOffer(row, e, ask, line, text) {
+	if (e.target.closest('.turn-ask') || getSelection()?.toString()) return;
+	const had = askOpen?.previousSibling === row;
+	askClose();
+	if (had) return;
+	const b = el('button', 'turn-ask', 'Ask about this line');
+	b.type = 'button';
+	b.onclick = () => { askClose(); askAboutLine(ask.name, ask.path, line, text); };
+	row.after(b);
+	askOpen = b;
+}
+document.addEventListener('click', (e) => { if (askOpen && !askOpen.previousSibling.contains(e.target) && e.target !== askOpen) askClose(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && askOpen) askClose(); });
 
 // An image from the transcript; tap to open it full size.
 function chatImage(v, ref) {
