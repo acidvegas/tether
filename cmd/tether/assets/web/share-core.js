@@ -14,13 +14,17 @@ function shareJoin({ title, text, url } = {}) {
 	return [t, body, u && !body.includes(u) ? u : ''].filter(Boolean).join('\n').trim();
 }
 
-// That message, capped: a share can be a whole page. Never cuts an emoji in half.
-function shareText(parts) {
-	const s = shareJoin(parts);
+// Text capped at SHARE_MAX characters, with an ellipsis when it's cut. Never cuts an emoji in half.
+function shareCap(s) {
 	if (s.length <= SHARE_MAX) return s;
 	let cut = s.slice(0, SHARE_MAX);
 	if (/[\ud800-\udbff]$/.test(cut)) cut = cut.slice(0, -1);
 	return `${cut}…`;
+}
+
+// That message, capped: a share can be a whole page.
+function shareText(parts) {
+	return shareCap(shareJoin(parts));
 }
 
 // Whether shareText had to cut it.
@@ -42,4 +46,18 @@ function mergeDraft(old, text, mode) {
 	return mode === 'prepend' && old ? `${text.replace(/\n+$/, '')}\n\n${old}` : text;
 }
 
-if (typeof module === 'object') module.exports = { shareText, shareCut, routeFor, mergeDraft, SHARE_MAX };
+// A line of code from a diff, quoted to ask about: `path:line`, then the code as a one-line code span,
+// then a blank line for the question. A deleted line has no number (null). Backticks in the code get a
+// longer fence, padded when the code starts or ends with one. The code is untrusted: only ever text,
+// and capped like a share (a minified line can be a whole file).
+function lineQuote(path, line, text) {
+	const where = `\`${path}${line == null ? '' : `:${line}`}\``;
+	const code = shareCap(String(text ?? '').replace(/\r?\n|\r/g, ' '));
+	if (!code.trim()) return `${where}\n\n`;
+	const runs = code.match(/`+/g) || [];
+	const fence = '`'.repeat(runs.length ? Math.max(1, ...runs.map((r) => r.length)) + 1 : 1);
+	const pad = runs.length && (code.startsWith('`') || code.endsWith('`')) ? ' ' : '';
+	return `${where}\n${fence}${pad}${code}${pad}${fence}\n\n`;
+}
+
+if (typeof module === 'object') module.exports = { shareText, shareCut, routeFor, mergeDraft, lineQuote, SHARE_MAX };

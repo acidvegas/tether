@@ -338,7 +338,7 @@ function drawCommit(c, root) {
 			const a = el('a', 'files-hidden', 'This commit is long: open this file on its own');
 			a.href = filesHash(view.name, ch.path, `c=${c.hash}`);
 			box.append(a);
-		} else if (ch.hunks?.length) box.append(diffView(null, ch.hunks, ch.lang, true));
+		} else if (ch.hunks?.length) box.append(diffView(null, ch.hunks, ch.lang, true, { name: view.name, path: ch.path }));
 		else box.append(fileNote(ch.kind === 'R' ? 'Renamed, with no changes.' : 'This change can\'t be shown as text.'));
 		if (ch.cut) box.append(fileNote('The rest of this diff is too long to show.'));
 		body.append(box);
@@ -350,7 +350,7 @@ function drawCommitFile(diff, place) {
 	historyPath(diff.root || 'files', place.commit, place.path);
 	drawActs(diff.abs);
 	const body = $('files-body');
-	body.replaceChildren(diff.hunks?.length ? diffView(null, diff.hunks, diff.lang, true) : fileNote('This change can\'t be shown as text.'));
+	body.replaceChildren(diff.hunks?.length ? diffView(null, diff.hunks, diff.lang, true, { name: view.name, path: place.path }) : fileNote('This change can\'t be shown as text.'));
 	if (diff.cut) body.append(fileNote('The rest of this diff is too long to show.'));
 }
 
@@ -412,7 +412,7 @@ function drawFile(page, path) {
 	}
 	if (diff) {
 		info.append(el('span', 'file-meta', [change?.add && `+${change.add}`, change?.del && `−${change.del}`].filter(Boolean).join(' ')));
-		if (diff.hunks?.length) body.append(diffView(null, diff.hunks, diff.lang, true));
+		if (diff.hunks?.length) body.append(diffView(null, diff.hunks, diff.lang, true, { name, path }));
 		else body.append(fileNote('This change can\'t be shown as text.'));
 		if (diff.cut) body.append(fileNote('The rest of this diff is too long to show.'));
 		return;

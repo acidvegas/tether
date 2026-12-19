@@ -6,7 +6,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { shareText, shareCut, routeFor, mergeDraft } = require('../../cmd/tether/assets/web/share-core.js');
+const { shareText, shareCut, routeFor, mergeDraft, lineQuote, SHARE_MAX } = require('../../cmd/tether/assets/web/share-core.js');
 
 test('shareText: nothing shared is an empty string', () => {
 	assert.equal(shareText({}), '');
@@ -72,4 +72,33 @@ test('mergeDraft: replace, or prepend to what was typed', () => {
 	assert.equal(mergeDraft('typed', 'shared', 'prepend'), 'shared\n\ntyped');
 	assert.equal(mergeDraft('', 'shared', 'prepend'), 'shared');
 	assert.equal(mergeDraft('typed', '', 'prepend'), 'typed');
+});
+
+test('lineQuote: a path, line and code span, ready for a question', () => {
+	assert.equal(lineQuote('a/b.go', 12, 'x := 1'), '`a/b.go:12`\n`x := 1`\n\n');
+});
+
+test('lineQuote: a backtick in the code gets double fences', () => {
+	assert.equal(lineQuote('a.js', 3, 'a`b'), '`a.js:3`\n``a`b``\n\n');
+	assert.equal(lineQuote('a.js', 3, '`x`'), '`a.js:3`\n`` `x` ``\n\n');
+	assert.equal(lineQuote('a.js', 3, 'a``b'), '`a.js:3`\n```a``b```\n\n');
+});
+
+test('lineQuote: a deleted line has no number', () => {
+	assert.equal(lineQuote('a/b.go', null, 'old'), '`a/b.go`\n`old`\n\n');
+});
+
+test('lineQuote: stays on one line', () => {
+	assert.equal(lineQuote('a', 1, 'x\r\ny'), '`a:1`\n`x y`\n\n');
+});
+
+test('lineQuote: a long line is capped like a share, never cutting an emoji in half', () => {
+	const q = lineQuote('a', 1, 'x'.repeat(SHARE_MAX + 500));
+	assert.equal(q, `\`a:1\`\n\`${'x'.repeat(SHARE_MAX)}…\`\n\n`);
+	assert.equal(lineQuote('a', 1, `${'x'.repeat(SHARE_MAX - 1)}😀y`), `\`a:1\`\n\`${'x'.repeat(SHARE_MAX - 1)}…\`\n\n`);
+	assert.equal(lineQuote('a', 1, 'x'.repeat(SHARE_MAX)), `\`a:1\`\n\`${'x'.repeat(SHARE_MAX)}\`\n\n`); // at the cap: whole
+});
+
+test('lineQuote: in front of a draft, one blank line between', () => {
+	assert.equal(mergeDraft('typed', lineQuote('a.go', 3, 'x'), 'prepend'), '`a.go:3`\n`x`\n\ntyped');
 });

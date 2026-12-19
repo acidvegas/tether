@@ -9,38 +9,69 @@
 
 let pendingShare = ''; // shared text waiting for a session that "New session" is about to start
 let pendingSelect = null; // the inserted text to highlight when that session's chat opens
+const SELECT_TTL = 30000; // a chat that opens later than this wasn't opened for it
 
 // Puts text in a session's unsent message, instead of what's there or in front of it. It is kept as
 // that session's draft, so it's there when the session opens, and stays through a reload. The text
-// is highlighted once the chat is up (selectShared). Says so when it can't be kept.
-function prefillDraft(name, text, mode = 'replace') {
+// is highlighted once the chat is up (selectShared): selected ('select'), or with the caret after it
+// ('caret', for a quote to ask about). Says so when it can't be kept.
+function prefillDraft(name, text, mode = 'replace', how = 'select') {
 	const open = view?.name === name;
 	const old = (open ? $('compose-input').value : localStorage.getItem(draftKey(name))) || '';
 	const next = mergeDraft(old, text, mode);
 	if (next === old) return;
-	pendingSelect = { name, end: text.length };
+	const rest = mode === 'prepend' && old ? old.length + 2 : 0; // the draft after it, and the blank line between
+	const end = next.length - rest; // where the text put in ends
+	const mark = { name, how, end: how === 'caret' && rest ? end + 1 : end, at: Date.now() }; // caret: on the blank line, above the draft
+	const full = () => toast("Couldn't keep the shared text: this device's storage is full"); // it's lost if the chat doesn't open
 	if (open) {
 		$('compose-input').value = next;
 		growCompose();
-		saveDraft();
-		selectShared(name);
+		try {
+			saveDraft();
+		} catch {
+			full();
+			return;
+		}
+		pendingSelect = mark;
+		if (view.mode !== 'files') selectShared(name); // from the files view, the chat comes up next
 		return;
 	}
 	try {
 		localStorage.setItem(draftKey(name), next);
 	} catch {
-		toast("Couldn't keep the shared text: this device's storage is full"); // it's lost if the chat doesn't open
+		full();
+		return;
 	}
+	pendingSelect = mark;
 }
 
-// Highlights the text prefillDraft put in, in the box of the chat that just opened.
+// Highlights the text prefillDraft put in, in the box of the chat that just opened. On a computer the
+// box is focused with it selected, or with the caret after a quote so typing the question doesn't
+// replace it; on a phone focusing would raise the keyboard, so the box is only scrolled to and flashed.
+// Used once: another session's chat opening, or this one's much later, drops it.
 function selectShared(name) {
 	const p = pendingSelect;
-	if (!p || p.name !== name) return;
+	if (!p) return;
 	pendingSelect = null;
+	if (p.name !== name || Date.now() - p.at > SELECT_TTL) return;
 	const box = $('compose-input');
-	box.focus();
-	box.setSelectionRange(0, p.end);
+	if (desktop.matches) {
+		box.focus();
+		box.setSelectionRange(p.how === 'caret' ? p.end : 0, p.end);
+		return;
+	}
+	box.scrollIntoView({ block: 'nearest' });
+	box.classList.add('share-flash');
+	setTimeout(() => box.classList.remove('share-flash'), 1500);
+}
+
+// "Ask about this line" from a diff: the line, quoted, goes in front of that session's message and the
+// chat opens with it, ready for the question. Never sent.
+function askAboutLine(name, path, line, text) {
+	prefillDraft(name, lineQuote(path, line, text), 'prepend', 'caret');
+	chatNext();
+	go(name);
 }
 
 // Shows the sheet for what /share was given. The address goes back to plain / at once, so a reload

@@ -29,7 +29,7 @@ function routePage() {
 	if (!doc) $('docs').hidden = true;
 	if (m) {
 		if (!view || view.name !== m[1]) openView(m[1]);
-		else showMode(view);
+		else { showMode(view); selectShared(view.name); } // from the files view, text just put in the message
 		return;
 	}
 	closeView();
