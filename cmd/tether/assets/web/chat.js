@@ -758,6 +758,10 @@ function renderEvent(v, e) {
 		log.append(d);
 		break;
 	}
+	case 'interrupt': // you stopped Claude mid-turn
+		endGroup(v);
+		log.append(el('div', 'interrupted', 'Interrupted'));
+		break;
 	case 'unqueued':
 		for (const p of c.pending) p.wrap.remove(); // pulled back into Claude's input box
 		c.pending = [];

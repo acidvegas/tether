@@ -37,7 +37,7 @@ const (
 
 // ChatEvent is one item of the chat view, built from a session transcript.
 type ChatEvent struct {
-	K         string     `json:"k"` // user, queued, unqueued, text, thinking, tool, result, ask, compact, summary, cache, flagged
+	K         string     `json:"k"` // user, queued, unqueued, text, thinking, tool, result, ask, compact, summary, cache, flagged, interrupt
 	ID        string     `json:"id,omitempty"`
 	Text      string     `json:"text,omitempty"`
 	Name      string     `json:"name,omitempty"`
@@ -350,6 +350,9 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 		return []ChatEvent{{K: "summary", Text: strings.TrimSpace(text)}}
 	}
 	if json.Unmarshal(l.Message.Content, &text) == nil {
+		if l.Type == "user" && isInterrupt(text) {
+			return []ChatEvent{{K: "interrupt", TS: l.Timestamp}}
+		}
 		if l.Type == "user" && !isNoise(text) {
 			return []ChatEvent{{K: "user", Text: strings.TrimSpace(text), TS: l.Timestamp}}
 		}
@@ -377,6 +380,8 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 	}
 	for bi, b := range blocks {
 		switch {
+		case b.Type == "text" && l.Type == "user" && isInterrupt(b.Text):
+			events = append(events, ChatEvent{K: "interrupt"})
 		case b.Type == "text" && l.Type == "user" && !isNoise(b.Text):
 			events = append(events, ChatEvent{K: "user", Text: strings.TrimSpace(b.Text)})
 		case b.Type == "image" && l.Type == "user":
@@ -419,6 +424,11 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 		events[i].TS = l.Timestamp
 	}
 	return events
+}
+
+// isInterrupt reports the line Claude Code logs when you stop it mid-turn.
+func isInterrupt(s string) bool {
+	return strings.HasPrefix(strings.TrimSpace(s), "[Request interrupted")
 }
 
 // appendUser adds a user image event, joining it to the text just before it ("[Image #1] what is
