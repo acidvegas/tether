@@ -32,3 +32,16 @@ test('vad files: errors, redirects and other origins are not kept', () => {
 	assert.equal(sw.vadKeepable(res(206, 'basic', { 'Content-Type': 'application/wasm' })), false);
 	assert.equal(sw.vadKeepable(res(200, 'opaque', {})), false);
 });
+
+test('a navigation to /share is left to the browser: no respondWith, no offline fallback', () => {
+	const on = {};
+	const never = () => new Promise(() => {});
+	const ctx = { URL, fetch: never, caches: { open: never, match: never }, self: { addEventListener: (type, fn) => { on[type] = fn; } }, location: { origin: 'https://tether.test' } };
+	vm.runInNewContext(src, ctx);
+	let answered = false;
+	const ev = (u) => ({ request: { method: 'GET', mode: 'navigate', url: `https://tether.test${u}` }, respondWith: () => { answered = true; } });
+	on.fetch(ev('/share?text=x'));
+	assert.equal(answered, false);
+	on.fetch(ev('/offline.html'));
+	assert.equal(answered, true);
+});

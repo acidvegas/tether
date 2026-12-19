@@ -58,6 +58,7 @@ self.addEventListener('fetch', (e) => {
 	const r = e.request, url = new URL(r.url);
 	if (r.method !== 'GET' || url.origin !== location.origin) return;
 	if (r.mode === 'navigate') {
+		if (url.pathname === '/share') return; // the browser's own request, so the server sees where it came from
 		if (url.pathname === '/' && !url.searchParams.has('signin')) e.respondWith(appFile('/').catch(() => offline()));
 		else e.respondWith(fetch(r).then((res) => (res.status >= 502 && res.status <= 504 ? offline(res) : res), () => offline()));
 		return;

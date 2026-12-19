@@ -118,20 +118,9 @@ func serve(listen string, skipPermissions, insecure bool, newRoot string) error 
 	static, _ := fs.Sub(webFS, "assets/web")
 	mux := http.NewServeMux()
 	files := http.FileServerFS(static)
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
-		if name == "" {
-			name = "."
-		}
-		if name == "." {
-			w.Header().Set("X-Tether-App", buildID()) // the app itself, not the sign-in page or a proxy's
-		}
-		if _, err := fs.Stat(static, name); err != nil && !isAPI(r) {
-			errorPage(w, http.StatusNotFound, "Page not found", "There's nothing at this address.")
-			return
-		}
-		files.ServeHTTP(w, r)
-	})
+	app := appPage(static, files)
+	mux.HandleFunc("GET /", app)
+	mux.HandleFunc("GET /share", app) // another app's share lands here; the page reads what was shared from the address
 	mux.HandleFunc("GET /sw.js", func(w http.ResponseWriter, r *http.Request) {
 		data, _ := fs.ReadFile(static, "sw.js")
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
@@ -209,7 +198,7 @@ func serve(listen string, skipPermissions, insecure bool, newRoot string) error 
 	mux.HandleFunc("POST /api/upload", s.handleUpload)
 	mux.HandleFunc("GET /api/upload", s.handleUploadImage)
 
-	srv := &http.Server{Handler: s.guard(s.auth(slim(mux))), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
+	srv := &http.Server{Handler: s.handler(mux), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 	ln, err := listenOn(listen)
 	if err != nil {
 		return err
@@ -282,6 +271,13 @@ var buildID = sync.OnceValue(func() string {
 	fmt.Fprint(h, errorHTML)
 	return hex.EncodeToString(h.Sum(nil)[:8])
 })
+
+// handler wraps the routes in what every request goes through, outermost first: the host and
+// cross-site checks, the share gate (before the sign-in, so a link from another site never gets
+// even the sign-in page), the sign-in, then compression and caching.
+func (s *server) handler(mux http.Handler) http.Handler {
+	return s.guard(shareGate(s.auth(slim(mux))))
+}
 
 // guard rejects requests for unknown Host names (DNS rebinding) and cross-site writes,
 // and sets the security headers.
@@ -1724,4 +1720,43 @@ func httpError(w http.ResponseWriter, err error, code int) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+}
+
+// appPage serves the app's files, and the app itself at /share too, behind the same sign-in as /.
+func appPage(static fs.FS, files http.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/share" {
+			r = r.Clone(r.Context())
+			r.URL.Path, r.URL.RawQuery = "/", ""
+			w.Header().Set("Cache-Control", "no-store") // what was shared is in the address: kept nowhere
+		}
+		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+		if name == "" {
+			name = "."
+		}
+		if name == "." {
+			w.Header().Set("X-Tether-App", buildID()) // the app itself, not the sign-in page or a proxy's
+		}
+		if _, err := fs.Stat(static, name); err != nil && !isAPI(r) {
+			errorPage(w, http.StatusNotFound, "Page not found", "There's nothing at this address.")
+			return
+		}
+		files.ServeHTTP(w, r)
+	}
+}
+
+// shareGate lets /share through only when the browser itself opened it: a share from another app or
+// the home screen (Sec-Fetch-Site: none), or this app's own reload after signing in (same-origin).
+// A link from any site, or a browser that doesn't say, is sent to / without the query, before the
+// sign-in page can keep it: what's shared goes into a message box for an agent that runs commands.
+func shareGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/share" {
+			if site := r.Header.Get("Sec-Fetch-Site"); site != "none" && site != "same-origin" {
+				http.Redirect(w, r, "/", http.StatusSeeOther)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }

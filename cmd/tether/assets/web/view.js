@@ -54,6 +54,7 @@ async function openView(name) {
 	startPolling();
 	showMode(v);
 	if (desktop.matches && v.mode === 'chat') $('compose-input').focus(); // type right away; Tab leaves the box for the other keys
+	selectShared(name); // text just shared into this session, highlighted
 }
 
 // Loads the terminal and its fonts, and puts it on the page: not before it's shown, as it's most of
