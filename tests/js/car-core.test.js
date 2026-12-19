@@ -9,6 +9,7 @@ const assert = require('node:assert');
 const {
 	handsfreeOK, DETECT, rmsDb, createLevelDetector, isJunk, cueWav, listenEnd, detectorEnd, shouldSend,
 	pickMic, shortMicLabel, micChipText, callAudioMic,
+	askCue, ASK_BUZZ,
 } = require('../../cmd/tether/assets/web/car-core.js');
 
 test('android chromium only', () => {
@@ -70,7 +71,7 @@ test('rmsDb', () => {
 });
 
 test('cueWav makes short quiet faded mono 16k wavs', () => {
-	for (const kind of ['listen', 'sent', 'nothing']) {
+	for (const kind of ['listen', 'sent', 'nothing', 'ask']) {
 		const w = cueWav(kind), v = new DataView(w.buffer, w.byteOffset, w.byteLength);
 		const tag = (o) => String.fromCharCode(...w.subarray(o, o + 4));
 		assert.equal(tag(0), 'RIFF');
@@ -152,4 +153,17 @@ test('micChipText', () => {
 test('callAudioMic: only Bluetooth and AirPods mics get the call-audio hint', () => {
 	for (const l of ['Bluetooth headset', 'AirPods Pro']) assert.equal(callAudioMic(l), true, l);
 	for (const l of ['Default', 'Speakerphone', 'Headset earpiece', 'Phone', '', undefined]) assert.equal(callAudioMic(l), false, String(l));
+});
+
+test('the ask cue fires once per move into waiting, with car mode on', () => {
+	assert.equal(askCue(undefined, 'waiting', true), true);
+	assert.equal(askCue('working', 'waiting', true), true);
+	assert.equal(askCue('waiting', 'waiting', true), false);
+	assert.equal(askCue('working', 'waiting', false), false);
+	assert.equal(askCue('waiting', 'idle', true), false);
+	assert.deepEqual(ASK_BUZZ, [80, 60, 80]);
+});
+
+test('the ask cue sounds unlike the listen cue', () => {
+	assert.notDeepEqual(cueWav('ask'), cueWav('listen'));
 });
