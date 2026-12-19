@@ -1627,6 +1627,7 @@ func TestSayNumbers(t *testing.T) {
 		"100% — December 13th, 5:30 PM.":            "one hundred percent — December thirteenth, five thirty PM.",
 		"about 2–4s, 3.7s for two, 2.5s for one":    "about two to four seconds, three point seven seconds for two, two point five seconds for one",
 		"1-2s sooner, 1s later":                     "one to two seconds sooner, one second later",
+		"2–4 hours from now":                        "two to four hours from now",
 		"moved 3.5 GB across 1,204 files in 2h 14m": "moved three point five gigabytes across twelve oh four files in two hours fourteen minutes",
 		"back in the 1990s and 2000s":               "back in the nineteen nineties and two thousands",
 		"at 11:05 am, 7:00 and 21st, 22nd, 3rd":     "at eleven oh five AM, seven o'clock and twenty-first, twenty-second, third",

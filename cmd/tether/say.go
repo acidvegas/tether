@@ -328,6 +328,7 @@ func sayNumbers(s string) string {
 	})
 	s = negRe.ReplaceAllString(s, "${1}minus $2")
 	s = rangeRe.ReplaceAllString(s, "$1 to $2$3")
+	s = dashRe.ReplaceAllString(s, "$1 to $2") // "2–4 hours"
 	s = unitRe.ReplaceAllStringFunc(s, func(m string) string {
 		g := unitRe.FindStringSubmatch(m)
 		u := g[2] + g[3]
@@ -376,6 +377,7 @@ var (
 	negRe       = regexp.MustCompile(`(^|[\s(])-(\d)`)
 	decadeRe    = regexp.MustCompile(`\b(?:1[1-9]|20)\d0s\b`)
 	rangeRe     = regexp.MustCompile(`\b(\d+(?:\.\d+)?)\s*(?:–|—|-(?:\s*)?)\s*(\d+(?:\.\d+)?)(\s?(?:%|ms|sec|min|hrs|hr|[KMGT]B|s|m|h|d|x)\b|%)`)
+	dashRe      = regexp.MustCompile(`\b(\d+(?:\.\d+)?)\s*[–—]\s*(\d)`)
 	unitRe      = regexp.MustCompile(`\b(\d+(?:\.\d+)?)(?:\s?(%|[KMGTkmgt][Bb]\b|ms\b|sec\b|min\b|hrs\b|hr\b)|(s|m|h|d|x|k)\b)`)
 	ordinalRe   = regexp.MustCompile(`\b\d+(?:st|nd|rd|th)\b`)
 	dottedRe    = regexp.MustCompile(`\bv?\d+(?:\.\d+)+\b`)
