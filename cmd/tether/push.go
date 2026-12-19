@@ -118,7 +118,7 @@ func startPush(kind, name, title, body string, buttons bool) {
 	if err != nil {
 		return
 	}
-	args := []string{"push", name, title, body}
+	args := []string{"push", "--kind", kind, name, title, body}
 	if buttons {
 		args = append(args, "buttons")
 	}
@@ -168,9 +168,34 @@ func startUnpush(name string) {
 	}
 }
 
+// pushPriority is the ntfy priority for an alert kind: 5 (urgent) rings through for a question or an
+// error, 3 (default) stays quiet for a finished turn, and 4 (high) is for everything else.
+func pushPriority(kind string) int {
+	switch kind {
+	case pushNeeds, pushError:
+		return 5
+	case pushDone:
+		return 3
+	}
+	return 4
+}
+
+// pushTags are the ntfy tags (emoji shortcodes) for an alert kind.
+func pushTags(kind string) []string {
+	switch kind {
+	case pushNeeds:
+		return []string{"robot", "raising_hand"}
+	case pushError:
+		return []string{"robot", "warning"}
+	case pushDone:
+		return []string{"robot", "white_check_mark"}
+	}
+	return []string{"robot"}
+}
+
 // pushMsg is an ntfy alert; tapping it opens the named session, or the home screen with no name.
-func pushMsg(cfg map[string]string, name, title, body string) map[string]any {
-	msg := map[string]any{"title": title, "message": body, "priority": 4, "tags": []string{"robot"}}
+func pushMsg(cfg map[string]string, kind, name, title, body string) map[string]any {
+	msg := map[string]any{"title": title, "message": body, "priority": pushPriority(kind), "tags": pushTags(kind)}
 	if cfg["TETHER_URL"] != "" {
 		click := strings.TrimRight(cfg["TETHER_URL"], "/") + "/"
 		if name != "" {
@@ -186,6 +211,10 @@ func pushMsg(cfg map[string]string, name, title, body string) map[string]any {
 // deletes the session's alert instead (ntfy 2.16 or later; older servers ignore it).
 func cmdPush(args []string) {
 	cfg := pushConfig()
+	kind := ""
+	if len(args) >= 2 && args[0] == "--kind" { // startPush says which kind of alert this is
+		kind, args = args[1], args[2:]
+	}
 	if cfg != nil && len(args) == 2 && args[0] == "--delete" && validName(args[1]) {
 		os.Remove(filepath.Join(pushedDir(), args[1]))
 		unpublish(cfg, pushSeq(args[1]))
@@ -194,7 +223,7 @@ func cmdPush(args []string) {
 	if cfg == nil || len(args) < 3 || len(args) > 4 || (args[0] != "" && !validName(args[0])) { // no name: opens the home screen
 		return
 	}
-	msg := pushMsg(cfg, args[0], args[1], args[2])
+	msg := pushMsg(cfg, kind, args[0], args[1], args[2])
 	if len(args) == 4 && args[3] == "buttons" && args[0] != "" {
 		if acts := pushActions(cfg, args[0]); len(acts) > 0 {
 			msg["actions"] = acts
