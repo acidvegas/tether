@@ -91,6 +91,7 @@ func sayText(s string) string {
 	s = sayAbbrevs(s)
 	s = saySymbols(s)
 	s = sayPaths(s)
+	s = portRe.ReplaceAllString(s, "$1 port $2") // "localhost:3000", after links lose theirs
 	s = sayRead(s)
 	s = hyphenRe.ReplaceAllString(s, "$1 $2") // voices garble "social-preview" but not "social preview"
 	s = techRe.ReplaceAllStringFunc(s, func(m string) string { return techWords[strings.ToLower(m)] })
@@ -140,6 +141,7 @@ var (
 	slashRe    = regexp.MustCompile(`(^|[\s("'])/([a-z][\w-]+)`)
 	camelRe    = regexp.MustCompile(`\b[a-z]{2,}(?:[A-Z][a-z]*)+\b`)
 	humpRe     = regexp.MustCompile(`([a-z])([A-Z])`)
+	portRe     = regexp.MustCompile(`(\b\d{1,3}(?:\.\d{1,3}){3}|\b[A-Za-z][\w-]*):(\d{2,5})\b(?:/[\w./-]*)?`)
 	hyphenRe   = regexp.MustCompile(`([A-Za-z])-([A-Za-z0-9])`)
 	redRe      = regexp.MustCompile(`(?i)\b(have|has|had|having|I've|you've|we've|was|were|been|being|is|are|gets|got|already|just) read\b`)
 	reedRe     = regexp.MustCompile(`(?i)\b(to|will|I'll|can|can't|cannot|could|couldn't|should|must|may|might|would|let me|do|don't|does|doesn't|did|didn't|please) read\b`)
@@ -167,21 +169,35 @@ var abbrevs = []struct {
 	{regexp.MustCompile(`(?i)\bw/(\s|\b)`), "with "},
 	{regexp.MustCompile(`(?i)\bapprox\b\.?`), "about"},
 	{regexp.MustCompile(`(?i)\baka\b`), "also known as"},
+	{regexp.MustCompile(`(?i)\btl;\s?dr\b`), "T L D R"},
 }
 
 // saySymbols says symbols as words: "PR #42" "PR number 42", "$5" "5 dollars", "->" "to".
 func saySymbols(s string) string {
 	s = moneyRe.ReplaceAllStringFunc(s, func(m string) string {
 		g := moneyRe.FindStringSubmatch(m)
-		if g[3] != "" {
-			return g[1] + " " + map[string]string{"k": "thousand", "m": "million", "b": "billion"}[strings.ToLower(g[3])] + " dollars"
+		c := currencies[g[1]]
+		n := strings.ReplaceAll(g[2], ",", "")
+		if g[4] != "" { // "$1.5M" "1.5 million dollars"
+			if g[3] != "" {
+				n += "." + g[3]
+			}
+			return n + " " + map[string]string{"k": "thousand", "m": "million", "b": "billion"}[strings.ToLower(g[4])] + " " + c[1]
 		}
-		out := g[1] + " dollars"
-		if g[1] == "1" {
-			out = "1 dollar"
+		out := n + " " + c[1]
+		if n == "1" {
+			out = "1 " + c[0]
 		}
-		if g[2] != "" && g[2] != "00" {
-			out += " " + strings.TrimPrefix(g[2], "0")
+		switch {
+		case n == "0" && g[1] == "$" && len(g[3]) == 2: // "$0.99" "99 cents"
+			out = strings.TrimPrefix(g[3], "0") + " cents"
+			if g[3] == "01" {
+				out = "1 cent"
+			}
+		case len(g[3]) == 2 && g[3] != "00":
+			out += " " + strings.TrimPrefix(g[3], "0")
+		case g[3] != "" && g[3] != "00":
+			out = n + "." + g[3] + " " + c[1]
 		}
 		return out
 	})
@@ -191,16 +207,46 @@ func saySymbols(s string) string {
 		h, _ := strconv.Atoi(g[2])
 		return yearWords(w) + " by " + yearWords(h)
 	})
+	s = slashDateRe.ReplaceAllStringFunc(s, func(m string) string { // "12/19/2026", or "on 12/19"
+		g := slashDateRe.FindStringSubmatch(m)
+		mo, _ := strconv.Atoi(g[2])
+		d, _ := strconv.Atoi(g[3])
+		if mo < 1 || mo > 12 || d < 1 || d > 31 || g[1] == "" && g[4] == "" { // "3/12" alone is a count
+			return m
+		}
+		out := g[1] + months[mo-1] + " " + ordinal(numWords(int64(d)))
+		if y, _ := strconv.Atoi(g[4]); y > 0 {
+			out += ", " + yearWords(y)
+		}
+		return out
+	})
 	for _, r := range symbols {
 		s = r.re.ReplaceAllString(s, r.to)
 	}
-	return s
+	s = fractionRe.ReplaceAllStringFunc(s, func(m string) string { // "3/4" "three quarters", "8/8" "8 out of 8"
+		g := fractionRe.FindStringSubmatch(m)
+		a, _ := strconv.Atoi(g[1])
+		b, _ := strconv.Atoi(g[2])
+		if a == 0 || a >= b || b > 4 {
+			return g[1] + " out of " + g[2]
+		}
+		w := map[int]string{2: "half", 3: "third", 4: "quarter"}[b]
+		if a > 1 {
+			w += "s"
+		}
+		return numWords(int64(a)) + " " + w
+	})
+	return emojiRe.ReplaceAllString(s, "")
 }
 
 var (
-	sizeRe  = regexp.MustCompile(`\b([1-9]\d{2,3})x([1-9]\d{2,3})\b`)
-	moneyRe = regexp.MustCompile(`\$(\d+)(?:\.(\d{2}))?([kKmMbB])?\b`)
-	symbols = []struct {
+	currencies  = map[string][2]string{"$": {"dollar", "dollars"}, "€": {"euro", "euros"}, "£": {"pound", "pounds"}, "¥": {"yen", "yen"}}
+	moneyRe     = regexp.MustCompile(`([$€£¥])(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?([kKmMbB])?\b`)
+	sizeRe      = regexp.MustCompile(`\b([1-9]\d{2,3})[x×]([1-9]\d{2,3})\b`)
+	slashDateRe = regexp.MustCompile(`(?i)(\b(?:on|since|until|till|by|from|before|after) |\b)(\d{1,2})/(\d{1,2})(?:/(\d{4}))?\b`)
+	fractionRe  = regexp.MustCompile(`\b(\d+)/(\d+)\b`)
+	emojiRe     = regexp.MustCompile(`\s*[\p{So}\x{FE0F}\x{200D}]+`)
+	symbols     = []struct {
 		re *regexp.Regexp
 		to string
 	}{
@@ -210,6 +256,10 @@ var (
 		{regexp.MustCompile(`\s*(?:->|→|=>)\s*`), " to "},
 		{regexp.MustCompile(`\s*(?:>=|≥)\s*`), " at least "},
 		{regexp.MustCompile(`\s*(?:<=|≤)\s*`), " at most "},
+		{regexp.MustCompile(`\s*(?:!==?|≠)\s*`), " not equal to "},
+		{regexp.MustCompile(`\s*===?\s*`), " equals "},
+		{regexp.MustCompile(`\s*&&\s*`), " and "},
+		{regexp.MustCompile(`\s*\|\|\s*`), " or "},
 		{regexp.MustCompile(`(^|\s)>\s?(\d)`), "${1}more than $2"},
 		{regexp.MustCompile(`(^|\s)<\s?(\d)`), "${1}less than $2"},
 		{regexp.MustCompile(`(^|\s)[~≈]\s?(\d)`), "${1}about $2"},
@@ -217,6 +267,12 @@ var (
 		{regexp.MustCompile(`(\d)\s?°\s?F\b`), "$1 degrees Fahrenheit"},
 		{regexp.MustCompile(`(\d)\s?°\s?C\b`), "$1 degrees Celsius"},
 		{regexp.MustCompile(`(\d)\s?°`), "$1 degrees"},
+		{regexp.MustCompile(`\b([\w.+-]+)@([\w-]+\.)`), "$1 at $2"}, // an email address
+		{regexp.MustCompile(`(^|[\s(])@(\w)`), "${1}at $2"},
+		{regexp.MustCompile(`\b(\d{1,2}):(\d)\b`), "$1 by $2"}, // 16:9, not a time
+		{regexp.MustCompile(`\bC\+\+`), "C plus plus"},
+		{regexp.MustCompile(`\b([CF])#`), "$1 sharp"},
+		{regexp.MustCompile(`(\d)\s*×\s*(\d)`), "$1 by $2"},
 		{regexp.MustCompile(`\s*&\s*`), " and "},
 	}
 )
@@ -232,6 +288,7 @@ var (
 		"ios": "eye O S", "pypi": "pie P I", "venv": "vee env", "async": "ay-sink", "boolean": "boolian", "chmod": "change mod", "chown": "change owner", "cron": "kron", "deps": "dependencies",
 		"enum": "ee num", "env": "E N V", "mongodb": "mongo D B", "ntfy": "notify", "redis": "reddis", "rsync": "R sync", "toml": "tom-ull",
 		"vars": "variables", "vite": "veet", "vue": "view", "amd64": "A M D 64", "vlan": "vee lan", "vlans": "vee lans",
+		"h.264": "H two sixty-four", "sha256": "SHA two fifty-six", "sha1": "SHA one", "h.265": "H two sixty-five",
 	}
 	techRe   = wordsRe(techWords, "(?i)")
 	acronyms = map[string]string{
@@ -329,6 +386,7 @@ func sayNumbers(s string) string {
 	s = negRe.ReplaceAllString(s, "${1}minus $2")
 	s = rangeRe.ReplaceAllString(s, "$1 to $2$3")
 	s = dashRe.ReplaceAllString(s, "$1 to $2") // "2–4 hours"
+	s = stackRe.ReplaceAllString(s, "$1 $2")   // "2h30m" "2h 30m"
 	s = unitRe.ReplaceAllStringFunc(s, func(m string) string {
 		g := unitRe.FindStringSubmatch(m)
 		u := g[2] + g[3]
@@ -336,10 +394,16 @@ func sayNumbers(s string) string {
 		if w == "" {
 			w = units[strings.ToUpper(u)]
 		}
+
 		if g[1] == "1" && strings.HasSuffix(w, "s") && u != "%" && u != "x" { // "1x" is "one times"
 			w = w[:len(w)-1]
 		}
 		return g[1] + " " + w
+	})
+	s = perSecRe.ReplaceAllString(s, "$1 per second")
+	s = lettersRe.ReplaceAllStringFunc(s, func(m string) string { // "2FA" "2 F A", "4K" "4 K"
+		g := lettersRe.FindStringSubmatch(m)
+		return g[1] + " " + strings.ToUpper(strings.Join(strings.Split(g[2], ""), " "))
 	})
 	s = ordinalRe.ReplaceAllStringFunc(s, func(m string) string {
 		n, err := strconv.ParseInt(m[:len(m)-2], 10, 64)
@@ -378,7 +442,10 @@ var (
 	decadeRe    = regexp.MustCompile(`\b(?:1[1-9]|20)\d0s\b`)
 	rangeRe     = regexp.MustCompile(`\b(\d+(?:\.\d+)?)\s*(?:–|—|-(?:\s*)?)\s*(\d+(?:\.\d+)?)(\s?(?:%|ms|sec|min|hrs|hr|[KMGT]B|s|m|h|d|x)\b|%)`)
 	dashRe      = regexp.MustCompile(`\b(\d+(?:\.\d+)?)\s*[–—]\s*(\d)`)
-	unitRe      = regexp.MustCompile(`\b(\d+(?:\.\d+)?)(?:\s?(%|[KMGTkmgt][Bb]\b|ms\b|sec\b|min\b|hrs\b|hr\b)|(s|m|h|d|x|k)\b)`)
+	stackRe     = regexp.MustCompile(`\b(\d+[hm])(\d+[ms]\b)`)
+	unitRe      = regexp.MustCompile(`\b(\d+(?:\.\d+)?)(?:\s?(%|[KMGTkmgt]i?[Bb]\b|[KMGkmg]bps\b|[KMGkmg]?Hz\b|ms\b|µs|ns\b|fps\b|sec\b|min\b|hrs\b|hr\b)|(s|m|h|d|x|k|M)\b)`)
+	perSecRe    = regexp.MustCompile(`(bytes|bits)/s\b`)
+	lettersRe   = regexp.MustCompile(`\b(\d+)([A-Z]{1,3}|p)\b`) // "2FA", "4K", "1080p"
 	ordinalRe   = regexp.MustCompile(`\b\d+(?:st|nd|rd|th)\b`)
 	dottedRe    = regexp.MustCompile(`\bv?\d+(?:\.\d+)+\b`)
 	intRe       = regexp.MustCompile(`\b\d+\b`)
@@ -387,7 +454,10 @@ var (
 var units = map[string]string{
 	"%": "percent", "ms": "milliseconds", "sec": "seconds", "s": "seconds", "min": "minutes", "m": "minutes",
 	"hrs": "hours", "hr": "hours", "h": "hours", "d": "days", "x": "times", "k": "thousand",
-	"KB": "kilobytes", "MB": "megabytes", "GB": "gigabytes", "TB": "terabytes",
+	"KB": "kilobytes", "MB": "megabytes", "GB": "gigabytes", "TB": "terabytes", "M": "million",
+	"KIB": "kilobytes", "MIB": "megabytes", "GIB": "gigabytes", "TIB": "terabytes", "µs": "microseconds", "ns": "nanoseconds",
+	"KBPS": "kilobits per second", "MBPS": "megabits per second", "GBPS": "gigabits per second", "fps": "frames per second",
+	"HZ": "hertz", "KHZ": "kilohertz", "MHZ": "megahertz", "GHZ": "gigahertz",
 }
 
 var months = []string{"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}
