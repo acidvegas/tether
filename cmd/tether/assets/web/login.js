@@ -21,7 +21,7 @@ document.getElementById('login').onsubmit = async (e) => {
 	try {
 		if (pin) await post('/api/login', { pin: pin.value });
 		else await post('/api/key/login', code.hidden ? await useKey(await post('/api/key/challenge', {})) : { code: code.value });
-		location.replace(`/${location.hash}`);
+		location.replace(location.pathname === '/share' ? `/share${location.search}` : `/${location.hash}`); // a share carries on into the app
 		return;
 	} catch (x) {
 		err.textContent = x instanceof TypeError ? "Can't reach tether" : x.message;
