@@ -327,11 +327,23 @@ function renderStats() {
 	const waiting = live.filter((s) => s.state === 'waiting').length;
 	const working = live.filter((s) => s.state === 'working').length;
 	const stats = $('stats');
-	stats.replaceChildren();
-	const add = (n, label, cls) => { if (n) stats.append(el('b', cls, String(n)), ` ${label}   `); }; // zeros are left out
-	add(live.length, 'live');
-	add(working, 'working');
-	add(waiting, 'waiting', 'hot');
+	const key = `${live.length} ${working} ${waiting}`;
+	if (stats.dataset.key !== key) { // rebuilt only when a count changes, so a tap or focus on the waiting button survives a refresh
+		stats.dataset.key = key;
+		stats.replaceChildren();
+		const add = (n, label, cls) => { if (n) stats.append(el('b', cls, String(n)), ` ${label}   `); }; // zeros are left out
+		add(live.length, 'live');
+		add(working, 'working');
+		if (waiting) {
+			const b = el('button', 'needs-stat');
+			b.type = 'button';
+			b.setAttribute('aria-label', waiting === 1 ? '1 waiting, open it' : `${waiting} waiting, open the first`);
+			b.append(el('b', 'hot', String(waiting)), '\u00a0waiting'); // a plain leading space is dropped inside the inline-flex button
+			b.onclick = () => { const name = firstWaiting(); if (name) go(name); };
+			stats.append(b);
+		}
+	}
+	showAttention(live);
 	if (!view) document.title = waiting ? `(${waiting}) tether` : 'tether'; // a session sets its own title
 }
 

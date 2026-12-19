@@ -180,6 +180,7 @@ document.addEventListener('keydown', (e) => {
 	if (e.isComposing || e.defaultPrevented || view || $('home').hidden || document.querySelector('dialog[open]')) return;
 	if (!$('viewer').hidden || !$('settings').hidden || !$('docs').hidden) return;
 	const t = e.target, inSearch = t.id === 'recent-filter';
+	if ((e.key === 'Tab' || e.key === 'Enter') && t.closest?.('.needs-stat')) return; // the waiting count is a button of its own
 	if (!inSearch && (t.matches?.('input, textarea, select') || t.isContentEditable)) return;
 	const step = e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey) ? 1 : e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey) ? -1 : 0;
 	const rows = homeRows();
