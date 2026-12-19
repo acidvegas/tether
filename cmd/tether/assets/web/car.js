@@ -8,11 +8,29 @@
 
 const carOn = (name) => localStorage.getItem(`tether.car.${name}`) === '1';
 
+// What inline code is said as: a plain word as itself, a path as its last name, "say.go:90" as
+// "say.go line 90", "foo()" as "foo", a commit hash as nothing. Anything else is CODE, said once
+// per sentence as "the code on screen" (see speakable).
+const CODE = '\x01';
+function sayCode(c) {
+	c = c.trim().replace(/^--?(?=[A-Za-z])/, ''); // a flag by its name
+	if (/^(?=.*\d)[0-9a-f]{7,40}$/i.test(c)) return '';
+	if (/^[A-Za-z_][\w.]*\(.*\)$/.test(c)) c = c.slice(0, c.indexOf('('));
+	const p = c.match(/^((?:[~.\w@-]*\/)*)([\w.@-]*[A-Za-z][\w.@-]*)\/?(?::(\d+)(?:-\d+)?)?$/);
+	if (p && p[2].length <= 30) return (p[1].length > 1 ? p[2] : p[1] + p[2]) + (p[3] ? ` line ${p[3]}` : ''); // "/health" stays whole
+	return CODE;
+}
+
 // What can be said out loud: code is pointed at, never read, and hashes and ids are dropped.
 function speakable(text) {
 	return text
 		.replace(/```[\s\S]*?(```|$)/g, ' Look at the code block on the screen. ')
-		.replace(/`([^`\n]+)`/g, (m, c) => /^[.\/]?[A-Za-z][\w.-]{0,24}$/.test(c) ? c : 'the code on screen') // a plain word or file name is just said
+		.replace(/(^[ \t]*\|.*(\n|$))+/gm, ' There\'s a table on the screen. ')
+		.replace(/\s+(as|is|in|at)\s+`(?=[0-9a-f]*\d)[0-9a-f]{7,40}`/gi, '') // "committed as `abc1234`" is "committed"
+		.replace(/`([^`\n]+)`/g, (m, c) => sayCode(c))
+		.replace(/\b(the|a|an)\s+(?=\x01)/gi, '')
+		.replace(/[^.!?\n]+[.!?]*/g, (s) => { let n = 0; return s.replace(/\x01/g, () => (n++ ? '' : 'the code on screen')); })
+		.replace(/(\s*,)+(\s*(and|or)\s*)?(?=\s*[,.!?:;]|\s*$)/gm, '') // what a dropped one left: "for X, Y and Z" was "for the code on screen, , and"
 		.replace(/\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi, '')
 		.replace(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b/gi, '') // commit hashes, uuids' parts
 		.replace(/\b(toolu|msg|req)_\w+/g, '')
@@ -20,7 +38,7 @@ function speakable(text) {
 		.replace(/(\w)_(\w)/g, '$1 $2') // snake_case, x86_64
 		.replace(/[*_|]|#(?!\d)/g, '') // but "#42" is said "number 42"
 		.replace(/\(\s*(see\s*)?\)/gi, '')
-		.replace(/\s+([.,?!])/g, '$1')
+		.replace(/\s+([.,?!])(?=\s|$)/g, '$1') // not the dot of ".env"
 		.replace(/\s{2,}/g, ' ')
 		.trim();
 }

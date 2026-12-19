@@ -92,6 +92,7 @@ func sayText(s string) string {
 	s = saySymbols(s)
 	s = sayPaths(s)
 	s = sayRead(s)
+	s = hyphenRe.ReplaceAllString(s, "$1 $2") // voices garble "social-preview" but not "social preview"
 	s = techRe.ReplaceAllStringFunc(s, func(m string) string { return techWords[strings.ToLower(m)] })
 	s = acronymRe.ReplaceAllStringFunc(s, func(m string) string { return acronyms[m] })
 	s = camelRe.ReplaceAllStringFunc(s, func(m string) string { return humpRe.ReplaceAllString(m, "$1 $2") })
@@ -139,6 +140,7 @@ var (
 	slashRe    = regexp.MustCompile(`(^|[\s("'])/([a-z][\w-]+)`)
 	camelRe    = regexp.MustCompile(`\b[a-z]{2,}(?:[A-Z][a-z]*)+\b`)
 	humpRe     = regexp.MustCompile(`([a-z])([A-Z])`)
+	hyphenRe   = regexp.MustCompile(`([A-Za-z])-([A-Za-z0-9])`)
 	redRe      = regexp.MustCompile(`(?i)\b(have|has|had|having|I've|you've|we've|was|were|been|being|is|are|gets|got|already|just) read\b`)
 	reedRe     = regexp.MustCompile(`(?i)\b(to|will|I'll|can|can't|cannot|could|couldn't|should|must|may|might|would|let me|do|don't|does|doesn't|did|didn't|please) read\b`)
 	readOnlyRe = regexp.MustCompile(`(?i)\bread([- ](?:only|access|permissions?|and write|write))\b`)
@@ -237,6 +239,7 @@ var (
 		"HTML": "H T M L", "UI": "U I", "PR": "P R", "PRs": "P Rs", "CI": "C I", "TTS": "T T S", "STT": "S T T",
 		"UUID": "U U I D", "SQL": "sequel", "GPU": "G P U", "CPU": "C P U", "VM": "V M", "DNS": "D N S", "TLS": "T L S",
 		"HTTP": "H T T P", "HTTPS": "H T T P S", "GUI": "gooey", "npm": "N P M", "pnpm": "P N P M", "JWT": "J W T", "PNG": "P N G", "XML": "X M L",
+		"DNSSEC": "D N S sec",
 	}
 	acronymRe = wordsRe(acronyms, "")
 )
@@ -424,6 +427,8 @@ func numWords(n int64) string {
 }
 
 // intWords says a run of digits: a number, or digit by digit when it's long or starts with a zero.
+// Four digits are said in pairs, like a year: voices garble "one thousand six hundred forty-six"
+// but say "sixteen forty-six" clean.
 func intWords(d string) string {
 	if len(d) > 1 && d[0] == '0' || len(d) > 12 {
 		w := make([]string, len(d))
@@ -433,6 +438,9 @@ func intWords(d string) string {
 		return strings.Join(w, " ")
 	}
 	n, _ := strconv.ParseInt(d, 10, 64)
+	if len(d) == 4 {
+		return yearWords(int(n))
+	}
 	return numWords(n)
 }
 
