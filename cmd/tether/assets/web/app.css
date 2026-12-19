@@ -198,6 +198,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .set-title { margin: 0; font-size: 22px; font-weight: 700; }
 .set-foot { margin: 18px 20px 0; font-size: 13px; color: var(--text-2); }
 .set-foot code { font-family: var(--mono); color: var(--text); }
+.set-foot-link { padding: 0; border: 0; background: none; font: inherit; color: var(--accent-hi); text-decoration: underline; cursor: pointer; }
 .set-sec > * + .set-card, .set-sec > .set-card + div { margin-top: 12px; }
 .set-label + .set-card { margin-top: 0; }
 .set-state { flex: none; font-size: 14px; font-weight: 600; color: var(--accent-hi); }

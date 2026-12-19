@@ -4271,6 +4271,17 @@ func TestScreensRefusedDuringSwitch(t *testing.T) {
 func TestShellStopDuringPendingSwitch(t *testing.T) {
 	f := &fakeSw{st: "idle", bg: "npm run dev", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"}}
 	s, name := switchServer(t, f)
+	// a live chat with a transcript, so the stop gets past the lookup and on to the screen lock
+	t.Setenv("TETHER_PROJECTS_DIR", t.TempDir())
+	path := filepath.Join(projectsDir(), "p", "11111111-1111-4111-8111-111111111111.jsonl")
+	os.MkdirAll(filepath.Dir(path), 0o700)
+	started := `{"type":"user","timestamp":"2026-12-19T10:00:00Z","toolUseResult":{"backgroundTaskId":"b1"},"message":{"role":"user","content":[{"tool_use_id":"tu1","type":"tool_result","content":"Command running in background with ID: b1"}]}}
+`
+	ended := started + `{"type":"queue-operation","content":"<task-id>b1</task-id><status>killed</status>"}
+`
+	os.WriteFile(path, []byte(ended), 0o600)
+	writeState(name, HookState{Transcript: path})
+	s.liveList, s.liveAt = []liveSession{{Name: name, State: "idle"}}, time.Now().Add(time.Hour)
 	if w := postJSON(s.handleSwitch, `{"name":"`+name+`","model":"fable","effort":"high"}`); w.Code != http.StatusAccepted {
 		t.Fatalf("switch: %d %s", w.Code, w.Body)
 	}
@@ -4278,13 +4289,64 @@ func TestShellStopDuringPendingSwitch(t *testing.T) {
 	if st, _ := swStatus(s.sw, name); st != "pending" || !s.switchBusy(name) {
 		t.Fatalf("status %q", st)
 	}
-	if w := postJSON(s.handleShellStop, `{"name":"`+name+`","id":"b1"}`); w.Code == http.StatusConflict || s.switchTyping(name) {
+	if w := postJSON(s.handleShellStop, `{"name":"`+name+`","id":"b1"}`); w.Code != http.StatusOK || s.switchTyping(name) {
 		t.Fatalf("stop refused: %d %s", w.Code, w.Body)
 	}
 	f.set(func() { f.bg = "" }) // stopped
 	s.sw.tick()
 	if got := f.callList(); len(got) < 2 || got[0] != "kill "+name || !strings.HasPrefix(got[1], "start "+name) {
 		t.Fatalf("calls = %q", got)
+	}
+	// restarting, with the command still listed: the screen lock refuses it, as the handler does
+	os.WriteFile(path, []byte(started), 0o600)
+	if !s.switchTyping(name) {
+		t.Fatal("the switch isn't holding the terminal")
+	}
+	if w := postJSON(s.handleShellStop, `{"name":"`+name+`","id":"b1"}`); w.Code != http.StatusConflict {
+		t.Errorf("restarting, stop: %d %s", w.Code, w.Body)
+	}
+	if err := s.stopShell(name, path, "b1"); err != errSwitchUnderWay {
+		t.Errorf("stopShell = %v", err)
+	}
+}
+
+// A switch that gets the terminal after the handler's own check, while the stop waits for the screen
+// lock: the lock's check refuses it, and the handler says so as a conflict, not as Claude Code failing.
+func TestShellStopSwitchAfterCheck(t *testing.T) {
+	f := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"}}
+	s, name := switchServer(t, f)
+	t.Setenv("TETHER_PROJECTS_DIR", t.TempDir())
+	path := filepath.Join(projectsDir(), "p", "22222222-2222-4222-8222-222222222222.jsonl")
+	os.MkdirAll(filepath.Dir(path), 0o700)
+	os.WriteFile(path, []byte(`{"type":"user","timestamp":"2026-12-19T10:00:00Z","toolUseResult":{"backgroundTaskId":"b1"},"message":{"role":"user","content":[{"tool_use_id":"tu1","type":"tool_result","content":"Command running in background with ID: b1"}]}}
+`), 0o600)
+	writeState(name, HookState{Transcript: path})
+	s.liveList, s.liveAt = []liveSession{{Name: name, State: "working"}}, time.Now().Add(time.Hour)
+	if s.switchTyping(name) {
+		t.Fatal("a switch has the terminal already")
+	}
+	unlock := lockScreen(name) // the stop gets past the handler's check, then waits here
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- postJSON(s.handleShellStop, `{"name":"`+name+`","id":"b1"}`) }()
+	// past the check: the session lookup after it marks the session as used from the web
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(webUseDir(), name)); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			unlock()
+			t.Fatal("the stop never got past the check")
+		}
+	}
+	s.sw.mu.Lock()
+	s.sw.pending[name] = &pendingSwitch{Status: "switching"} // the switch restarts the chat
+	s.sw.mu.Unlock()
+	if !s.switchTyping(name) {
+		t.Fatal("the switch isn't holding the terminal")
+	}
+	unlock()
+	if w := <-done; w.Code != http.StatusConflict {
+		t.Errorf("stop: %d %s", w.Code, w.Body)
 	}
 }
 
