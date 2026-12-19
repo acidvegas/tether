@@ -4414,3 +4414,79 @@ func TestSwitchYieldsToErrorCardModel(t *testing.T) {
 		t.Fatalf("status %q", st)
 	}
 }
+
+// startPush runs "tether push --kind <kind> name title body [buttons]" in a child: the child takes the
+// kind off the front and sends that kind's priority and tags. With no kind, the defaults.
+func TestCmdPushKind(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	var got []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m map[string]any
+		json.NewDecoder(r.Body).Decode(&m)
+		got = append(got, m)
+	}))
+	defer srv.Close()
+	cfgDir := filepath.Join(t.TempDir(), "tether")
+	os.MkdirAll(cfgDir, 0o700)
+	os.WriteFile(filepath.Join(cfgDir, "ntfy.env"), []byte("NTFY_URL="+srv.URL+"\nNTFY_TOPIC=T\n"), 0o600)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Dir(cfgDir))
+	for _, c := range []struct {
+		args []string
+		kind string
+		want float64
+	}{
+		{[]string{"--kind", pushNeeds, "claude-x-1", "t", "b", "buttons"}, pushNeeds, 5},
+		{[]string{"--kind", pushError, "claude-x-1", "t", "b"}, pushError, 5},
+		{[]string{"--kind", pushDone, "claude-x-1", "t", "b"}, pushDone, 3},
+		{[]string{"--kind", pushOnline, "", "t", "b"}, pushOnline, 4},
+		{[]string{"claude-x-1", "t", "b"}, "", 4},
+	} {
+		got = nil
+		cmdPush(c.args)
+		if len(got) != 1 {
+			t.Fatalf("%q: %d messages", c.args, len(got))
+		}
+		m := got[0]
+		var tags []string
+		for _, x := range m["tags"].([]any) {
+			tags = append(tags, x.(string))
+		}
+		if m["priority"] != c.want || m["title"] != "t" || m["message"] != "b" || !reflect.DeepEqual(tags, pushTags(c.kind)) {
+			t.Errorf("%q: priority %v title %v message %v tags %v", c.args, m["priority"], m["title"], m["message"], tags)
+		}
+	}
+	if pushPriority("") != 4 || !reflect.DeepEqual(pushTags(""), []string{"robot"}) {
+		t.Errorf("no kind: priority %d, tags %v", pushPriority(""), pushTags(""))
+	}
+}
+
+func TestPushPriority(t *testing.T) {
+	for kind, want := range map[string]int{pushNeeds: 5, pushError: 5, pushDone: 3, pushLogin: 4, pushOnline: 4, pushPIN: 4} {
+		if got := pushPriority(kind); got != want {
+			t.Errorf("pushPriority(%q) = %d, want %d", kind, got, want)
+		}
+	}
+}
+
+func TestPushTags(t *testing.T) {
+	for _, kind := range pushKinds {
+		if tags := pushTags(kind); len(tags) == 0 || tags[0] != "robot" {
+			t.Errorf("pushTags(%q) = %v, want robot first", kind, tags)
+		}
+	}
+	for kind, want := range map[string]string{pushNeeds: "raising_hand", pushError: "warning", pushDone: "white_check_mark"} {
+		if tags := pushTags(kind); len(tags) != 2 || tags[1] != want {
+			t.Errorf("pushTags(%q) = %v, want robot and %s", kind, tags, want)
+		}
+	}
+}
+
+func TestPushMsgKind(t *testing.T) {
+	cfg := map[string]string{}
+	if got := pushMsg(cfg, pushDone, "s", "t", "b")["priority"]; got != 3 {
+		t.Errorf("done priority = %v, want 3", got)
+	}
+	if got := pushMsg(cfg, pushNeeds, "s", "t", "b")["priority"]; got != 5 {
+		t.Errorf("needs priority = %v, want 5", got)
+	}
+}
