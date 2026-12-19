@@ -1201,3 +1201,7 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .new-opts > summary { display: flex; align-items: center; min-height: 48px; color: var(--accent-hi); font: 600 14px/1 var(--ui); cursor: pointer; touch-action: manipulation; }
 .new-opts > summary:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 2px; border-radius: 8px; }
 .new-opts .sheet-row[hidden] { display: none; }
+
+/* The header's waiting count, as a button that opens the first session waiting on you. */
+.stats .needs-stat { font: inherit; color: inherit; background: none; border: 0; padding: 0 6px; display: inline-flex; align-items: center; vertical-align: middle; min-height: 44px; min-width: 44px; cursor: pointer; text-align: left; }
+.stats .needs-stat:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px; border-radius: 4px; }

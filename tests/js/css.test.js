@@ -21,6 +21,13 @@ test('no rule styles a bare .warn', () => {
 	assert.deepEqual(bare, []);
 });
 
+// Same for .hint and .pill: scripts and CSS share one global namespace, so new features prefix theirs.
+// (.count is left out: upstream already has a bare rule for it.)
+test('no rule styles a bare .hint or .pill', () => {
+	const bare = selectors(css).filter((s) => /^\.(hint|pill)(:{1,2}[\w-]+(\(.*\))?)*$/.test(s));
+	assert.deepEqual(bare, []);
+});
+
 test('the selector reader sees a bare .warn', () => {
 	assert.deepEqual(selectors('.a .warn { x: 1 }\n.warn { y: 2 }\n@media (max-width: 9px) { .b, .warn { z: 3 } }').filter((s) => s === '.warn'), ['.warn', '.warn']);
 });
