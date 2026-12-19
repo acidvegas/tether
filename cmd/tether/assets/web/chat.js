@@ -214,7 +214,7 @@ for (const type of ['pointerdown', 'keydown', 'wheel', 'touchmove', 'scroll']) d
 
 function startChat(v) {
 	if (!v.chat) {
-		const c = v.chat = { offset: -1, transcript: null, tools: new Map(), asks: new Map(), timer: 0, busy: false, state: '', live: false, group: null, prevTS: 0, pending: [] };
+		const c = v.chat = { offset: -1, transcript: null, tools: new Map(), asks: new Map(), timer: 0, busy: false, state: '', live: false, group: null, prevTS: 0, pending: [], turn: [] };
 		$('chat-log').classList.add('loading'); // a big spinner until the backlog is drawn
 		c.busy = true; // what this device kept of it comes first, then what's new
 		savedChat(v.name).then((kept) => {
@@ -246,11 +246,16 @@ function drawChat(v, data) {
 		c.followed = null;
 		c.pending = [];
 		c.cacheSeen = new Set();
+		c.turn = [];
 		c.transcript = data.transcript;
 		c.live = false;
 		c.start = data.start || 0; // where the loaded history begins; scrolling up loads what's before it
 	}
-	for (const e of data.events) renderEvent(v, e);
+	for (const e of data.events) {
+		renderEvent(v, e);
+		if (e.k === 'user') c.turn = []; // what a turn changed is counted from its message on
+		c.turn.push(e);
+	}
 	showOutbox(v); // messages still waiting to be sent, at the bottom
 }
 
@@ -293,6 +298,9 @@ async function pollChat(v, now) {
 		c.offset = data.offset;
 		more = !!data.more;
 		c.state = data.state;
+		// the live turn only: older history (loadOlder) never feeds c.turn, and a backlog that comes in
+		// parts (more) waits for its last part, so a turn in the middle of it gets no card
+		if (!more && turnDone(data.state) && c.turn?.length) showTurnEdits(v.name, c.turn);
 		if (data.state !== 'working' || COMPACTING_RE.test(data.activity || '')) endGroup(v); // turn over, or compacting: fold it
 		else if (c.group && !c.group.opened) c.group.el.open = c.group.opened = true; // running: open once, so you see it work; closing it yourself sticks
 		const empty = log.querySelector(':scope > .chat-empty');
