@@ -552,15 +552,21 @@ async function renderSetup() {
 	// status line of your own may pass the JSON on from a script tether can't see into, so the note
 	// can be hidden for good on this device.
 	const LINE_KEY = 'tether.setup.statusline';
-	const line = h.statusLine === false && localStorage.getItem(LINE_KEY) !== 'hidden';
+	const noLine = h.statusLine === false, muted = noLine && localStorage.getItem(LINE_KEY) === 'hidden';
+	const line = noLine && !muted;
 	if (line) {
 		const r = row('Status line', "Optional: model and effort in chats need the status line to pass its JSON to tether limits. Run tether install, or see Hooks in the docs if you have a status line of your own.", true);
 		const hide = el('button', 'btn ghost', 'Hide');
 		hide.type = 'button';
+		hide.setAttribute('aria-label', 'Hide the status line note');
 		hide.onclick = () => { localStorage.setItem(LINE_KEY, 'hidden'); renderSetup(); };
 		r.lastChild.replaceWith(hide);
 		box.append(r);
 	}
+	// The way back is a link at the foot of Settings, there only while the note is hidden, so Setup
+	// itself still goes once nothing needs a fix.
+	$('set-notes').hidden = !muted;
+	$('set-notes-show').onclick = () => { localStorage.removeItem(LINE_KEY); renderSetup(); };
 	$('set-setup').hidden = data.tmux.ok && data.claude.ok && h.ok && !line; // only there while something needs a fix, or with the status line note until it's hidden
 	if (h.ok || h.error) return;
 	const add = el('button', 'btn primary', 'Add hooks');
