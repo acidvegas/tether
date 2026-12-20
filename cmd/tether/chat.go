@@ -1285,14 +1285,18 @@ func promptBody(lines []string) string {
 // Claude; as a prompt card, each option moves the selection to itself and presses Enter.
 func parseTrust(lines []string) (Prompt, bool) {
 	// Only the screen itself counts, so the same words in Claude's output can't fake it: the last
-	// three lines are the two options and the key hint, under an "Accessing workspace:" header.
+	// three lines are the two options and the key hint, under an "Accessing workspace:" header (newer
+	// Claude Code: "Trust this folder?").
 	var tail []string
 	for i := len(lines) - 1; i >= 0 && len(tail) < 3; i-- {
 		if t := strings.TrimSpace(lines[i]); t != "" {
 			tail = append([]string{t}, tail...)
 		}
 	}
-	if len(tail) < 3 || !strings.HasPrefix(strings.ToLower(tail[2]), "enter to confirm") || !slices.ContainsFunc(lines, func(l string) bool { return strings.TrimSpace(l) == "Accessing workspace:" }) {
+	if len(tail) < 3 || !strings.HasPrefix(strings.ToLower(tail[2]), "enter to confirm") || !slices.ContainsFunc(lines, func(l string) bool {
+		t := strings.TrimSpace(l)
+		return t == "Accessing workspace:" || t == "Trust this folder?"
+	}) {
 		return Prompt{}, false
 	}
 	var opts []string
