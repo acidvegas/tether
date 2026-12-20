@@ -289,6 +289,7 @@ var (
 		"enum": "ee num", "env": "E N V", "mongodb": "mongo D B", "ntfy": "notify", "redis": "reddis", "rsync": "R sync", "toml": "tom-ull",
 		"vars": "variables", "vite": "veet", "vue": "view", "amd64": "A M D 64", "vlan": "vee lan", "vlans": "vee lans",
 		"h.264": "H two sixty-four", "sha256": "SHA two fifty-six", "sha1": "SHA one", "h.265": "H two sixty-five",
+		"geo": "jee oh", "geoip": "jee oh I P",
 	}
 	techRe   = wordsRe(techWords, "(?i)")
 	acronyms = map[string]string{
