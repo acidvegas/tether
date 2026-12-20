@@ -745,6 +745,12 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	switch l.State {
 	case "idle", "background": // a menu that comes up between turns, like the offer to install a language plugin
 		if p, ok := panePrompt(l.Name); ok && p.cancel {
+			// Claude Code's idle_prompt notification also fires while a question waits unanswered, so the
+			// menu on screen may be that question, which already has its own card
+			if _, asking := pendingAsk(path); asking {
+				resp["state"] = "waiting"
+				break
+			}
 			resp["state"], resp["prompt"] = "waiting", p
 		}
 	case "working":
