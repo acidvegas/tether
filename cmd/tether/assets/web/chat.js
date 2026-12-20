@@ -70,7 +70,7 @@ function cacheHint(v, data) {
 		const act = (label, cmd) => {
 			const b = el('button', 'cache-hint-btn', label);
 			b.type = 'button';
-			b.onclick = () => { h.hidden = true; $('compose-input').value = cmd; $('compose').requestSubmit(); };
+			b.onclick = () => { h.hidden = true; resend(cmd); };
 			return b;
 		};
 		const x = el('button', 'cache-hint-x', '✕');
