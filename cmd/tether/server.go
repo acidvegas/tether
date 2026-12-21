@@ -730,7 +730,7 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	if events == nil {
 		events = []ChatEvent{}
 	}
-	resp := map[string]any{"events": events, "start": start, "offset": next, "transcript": l.SessionID, "state": l.State, "title": l.Title}
+	resp := map[string]any{"events": events, "start": start, "offset": next, "more": moreChat(path, offset, next), "transcript": l.SessionID, "state": l.State, "title": l.Title}
 	if c := sessionContext(l.Name); c != nil {
 		resp["context"] = c
 	}

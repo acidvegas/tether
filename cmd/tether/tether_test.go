@@ -745,6 +745,32 @@ func TestReadChatLongLine(t *testing.T) {
 	}
 }
 
+// A backlog past chatMaxBytes comes in parts: every part but the last says there's more to ask for.
+func TestReadChatMore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	line := `{"type":"user","message":{"content":"` + strings.Repeat("x", 1<<20) + `"}}` + "\n"
+	if err := os.WriteFile(path, []byte(strings.Repeat(line, 20)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var offset int64
+	var got []int
+	for more := true; more && len(got) < 10; {
+		events, next, err := readChat(path, offset)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, len(events))
+		more = moreChat(path, offset, next)
+		offset = next
+	}
+	if fmt.Sprint(got) != "[7 7 6]" || offset != int64(20*len(line)) {
+		t.Fatalf("parts = %v, ended at %d of %d", got, offset, 20*len(line))
+	}
+	if moreChat(path, -1, offset) || moreChat(path, 0, 0) {
+		t.Fatal("more after a first load, or a read that got nowhere")
+	}
+}
+
 func TestToolCode(t *testing.T) {
 	cases := []struct{ name, input, code, lang string }{
 		{"Bash", `{"command":"ls -la"}`, "ls -la", "bash"},

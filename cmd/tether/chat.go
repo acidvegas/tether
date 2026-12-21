@@ -25,7 +25,7 @@ import (
 const (
 	chatInitialBytes = 2 << 20   // how far back tether itself looks for what's going on
 	chatPageBytes    = 512 << 10 // what a page loads at first, and each time it scrolls back
-	chatMaxBytes     = 8 << 20   // most read per request; the client keeps polling for the rest
+	chatMaxBytes     = 8 << 20   // most read per request; the client asks for the rest at once
 	chatResultMax    = 3000      // characters of a tool result shown in the chat
 	chatInputMax     = 1500      // characters of a tool call's input shown in the chat
 	chatCodeMax      = 8000      // characters of a command, written file or edit shown in the chat
@@ -129,6 +129,12 @@ func readChatFrom(path string, offset, before, window int64) ([]ChatEvent, int64
 		pos += int64(len(line))
 	}
 	return events, first, pos, nil
+}
+
+// moreChat reports whether a read from offset stopped at chatMaxBytes, at next, with more to read.
+func moreChat(path string, offset, next int64) bool {
+	info, err := os.Stat(path)
+	return err == nil && offset >= 0 && next > offset && info.Size()-offset > chatMaxBytes
 }
 
 // lineStart returns the offset of the start of the line holding the byte at at.
