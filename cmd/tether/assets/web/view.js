@@ -40,8 +40,10 @@ async function openView(name) {
 	applyTheme(themeId(name));
 	viewHeader(name, 'running');
 	$('compose-input').value = localStorage.getItem(draftKey(name)) || '';
+	loadCommands(name); // for the / autocomplete
 	renderAttached();
 	contextBar(null); // until this session's first poll
+	renderModelChip(null);
 	growCompose();
 	$('jump').hidden = true;
 
@@ -232,6 +234,10 @@ function closeView() {
 	clearTimeout(v.retryTimer);
 	stopChat(v);
 	v.gone.abort();
+	closeSwitchSheet();
+	leaveCommands();
+	renderModelChip(null);
+	renderUnsent(v, null);
 	v.ro?.disconnect();
 	if (v.ws) { v.ws.onclose = null; v.ws.close(1000); }
 	v.term?.dispose();
@@ -246,14 +252,16 @@ function closeView() {
 
 // The screen stays on while a session is open, until 5 minutes pass without a touch or key; then
 // the phone's own auto-lock applies again. The browser drops the lock whenever the page is hidden,
-// so it is taken again when the page comes back (see main.js).
+// so it is taken again when the page comes back (see main.js). Hands-free car mode keeps it with no
+// 5-minute release, since the phone sits in a mount and is never touched (set by carPanel in car.js).
 const awakeFor = 5 * 60 * 1000;
 let wakeLock = null; // promise of the lock, or null
 let sleepTimer = 0;
+let carAwake = false;
 function keepAwake() {
 	if (!view || document.hidden || !navigator.wakeLock) return;
 	clearTimeout(sleepTimer);
-	sleepTimer = setTimeout(letSleep, awakeFor);
+	if (!carAwake) sleepTimer = setTimeout(letSleep, awakeFor);
 	if (wakeLock) return;
 	const p = wakeLock = navigator.wakeLock.request('screen').then((l) => {
 		l.onrelease = () => { if (wakeLock === p) wakeLock = null; };
@@ -431,7 +439,23 @@ $('compose').onsubmit = (e) => {
 		return;
 	}
 	stopSpeaking(); // you sent something: what car mode was saying is moot
-	const text = files.length ? `${input.value.trimEnd()} ${files.map((i) => i.path).join(' ')}`.trim() : input.value;
+	const typed = input.value;
+	// /model and /effort open the model sheet instead: typed, Claude Code would save them as defaults
+	const prefill = files.length ? null : interceptSlash(typed);
+	if (prefill) {
+		input.value = '';
+		saveDraft();
+		growCompose();
+		if (carOn(v.name)) { // nobody's looking at the screen: don't open a sheet, and don't send it either
+			speak(PARKED);
+			toast(PARKED);
+			return;
+		}
+		if (window.matchMedia('(pointer: coarse)').matches) input.blur();
+		openSwitchSheet(v, prefill);
+		return;
+	}
+	const text = files.length ? `${typed.trimEnd()} ${files.map((i) => i.path).join(' ')}`.trim() : typed;
 	const item = { id: newID(), name: v.name, text, now, at: Date.now() };
 	try { saveOutbox([...outbox(), item]); } catch { toast("This device's storage is full: the message wasn't sent."); return; }
 	input.value = '';
@@ -454,6 +478,16 @@ const outbox = () => { try { return JSON.parse(localStorage.getItem('tether.outb
 const saveOutbox = (q) => localStorage.setItem('tether.outbox', JSON.stringify(q));
 const outboxShown = new Map(); // id: its bubble
 saveOutbox(outbox().filter((i) => !i.failed || Date.now() - i.at < UNSENT_DAYS * 864e5));
+
+// Sent while the chat's model switch is pending: tether types it in once the switch is done. Until
+// then an "enqueue" without text (see renderEvent) isn't this one.
+function markHeld(p) {
+	if (!p) { toast('Held until the switch finishes'); return; }
+	p.held = true;
+	p.wrap.classList.remove('unsent');
+	p.wrap.classList.add('queued');
+	p.wrap.querySelector('.msg-time').textContent = 'Held until the switch finishes';
+}
 
 // what a message's bubble says while it isn't sent
 function markUnsent(item, text) {
@@ -515,7 +549,8 @@ async function flushOutbox() {
 			saveOutbox(outbox().filter((i) => i.id !== item.id));
 			const p = outboxShown.get(item.id);
 			outboxShown.delete(item.id);
-			if (p?.slash && view) unshowSent(view, p);
+			if (p?.slash && view) { unshowSent(view, p); if (r.data?.held) markHeld(null); }
+			else if (r.data?.held) markHeld(p?.wrap.isConnected ? p : null); // a model switch is pending: tether sends it after
 			else if (p?.wrap.isConnected && p.wrap.classList.contains('queued') && view?.chat?.pending.includes(p) && p.sent) {
 				p.wrap.classList.remove('queued', 'unsent');
 				p.wrap.querySelector('.msg-time').replaceWith(stamp(new Date().toISOString()));

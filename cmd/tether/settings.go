@@ -346,6 +346,8 @@ func (s *server) handleVoices(w http.ResponseWriter, r *http.Request) {
 // hookEvents are the Claude Code hooks `tether hook` has to be in.
 var hookEvents = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "PreCompact", "Stop", "StopFailure"}
 
+var statusLineRe = regexp.MustCompile(`tether[^\s/'"]*['"]?\s+limits\b`) // passes the JSON on, maybe from a script of your own
+
 var tetherHookRe = regexp.MustCompile(`(^|[/\s'"])tether[^/\s'"]*['"]?\s+hook\b`) // also tether-linux-amd64, as downloaded
 
 func claudeSettingsPath() string {
@@ -548,6 +550,7 @@ func (s *server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		var missing []string
 		if missing, err = missingHooks(data); err == nil {
 			hooks["ok"], hooks["missing"], hooks["sum"] = len(missing) == 0, missing, fileSum(data)
+			hooks["statusLine"] = statusLineRe.MatchString(statusLineOf(data)) // optional: the model chip and usage bars (see install.go)
 		}
 	}
 	if err != nil {

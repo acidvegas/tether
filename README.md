@@ -45,6 +45,9 @@ Every interactive Claude Code session runs inside its own tmux session, and a sm
 - **Full terminal** in the browser when you need it.
 - **File browser** with highlighted code, pictures, and diffs of what isn't committed yet.
 - **Car mode** reads replies and prompts out loud and takes spoken answers.
+- **Hands-free car mode** on Android Chromium: headset double-press to talk, silence or a second press to send, tone cues.
+- **Model, effort and ultracode per chat**, switched from the chat header with warnings about cost and interruptions first.
+- **Slash command autocomplete** for built-ins, skills, commands and plugins.
 - **Phone alerts** over ntfy when Claude needs you, finishes or stops on an error, with Approve and Deny buttons on the notification.
 - **25 themes**, for the whole app or a different one per session.
 - **Passkeys**: sign in with Face ID, a fingerprint or a YubiKey, or just a PIN.
@@ -72,6 +75,8 @@ Everything else *(car mode voices, phone alerts, commands, security, [troublesho
 ## Keyboard shortcuts
 
 Outside a text box, Esc stops Claude and Shift+Delete asks to end the session *(Shift+delete on a Mac keyboard)*. N starts a new session from the home screen, H goes back to it, 1-9 pick an option on a prompt card, and the arrow keys switch sessions. The message box has the cursor when a session opens: Tab leaves it and Enter goes back in. On the home screen, Up/Down pick a session and Enter opens it. You can [change any of them](https://tether.acid.vegas/docs.html#hotkeys).
+
+Typing `/` in the message box lists slash commands: the arrows move, Enter or Tab picks and Esc closes the list. While it's open those keys are its own, so Esc doesn't stop Claude.
 
 On a Mac, Firefox leaves full screen when you press Esc. To keep it in full screen, open `about:config` and set `browser.fullscreen.exit_on_escape` to `false`.
 

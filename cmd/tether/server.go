@@ -75,7 +75,11 @@ type server struct {
 	pin         pinLock                            // the optional PIN lock, see auth.go
 	stopReplies atomic.Pointer[context.CancelFunc] // drops the ntfy reply stream, so it reconnects with new settings
 
-	car sync.Map // session name: when a page in car mode last fetched its chat
+	car sync.Map  // session name: when a page in car mode last fetched its chat
+	sw  *switcher // per-chat model, effort and ultracode switches, see switch.go
+
+	startFn func(dir string, argv []string) (string, error) // starts a session; nil means newSession, tests swap it
+	choices sync.WaitGroup                                  // new chats' choices waiting to be saved (saveChoiceWhenKnown); they end with root
 }
 
 func serve(listen string, skipPermissions, insecure bool, newRoot string) error {
@@ -107,6 +111,9 @@ func serve(listen string, skipPermissions, insecure bool, newRoot string) error 
 	s := &server{bin: bin, restart: func() { again.Store(true); stop() }, exposed: exposed, claude: argv, newRoot: filepath.Clean(newRoot), hostname: strings.ToLower(hostname), root: root, unix: strings.HasPrefix(listen, "unix:")}
 	go s.watchReplies(root)
 	go watchLogin(root)
+	s.sw = newSwitcher(s)
+	s.sw.recover()
+	go s.sw.run(root)
 
 	static, _ := fs.Sub(webFS, "assets/web")
 	mux := http.NewServeMux()
@@ -168,7 +175,13 @@ func serve(listen string, skipPermissions, insecure bool, newRoot string) error 
 	mux.HandleFunc("GET /api/search", s.handleSearch)
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("GET /api/chat", s.handleChat)
+	mux.HandleFunc("GET /api/commands", s.handleCommands)
 	mux.HandleFunc("POST /api/send", once(s.handleSend))
+	mux.HandleFunc("POST /api/switch", s.handleSwitch)
+	mux.HandleFunc("POST /api/switch/cancel", s.handleSwitchCancel)
+	mux.HandleFunc("POST /api/switch/now", s.handleSwitchNow)
+	mux.HandleFunc("POST /api/switch/dismiss", s.handleSwitchDismiss)
+	mux.HandleFunc("POST /api/unsent/dismiss", s.handleUnsentDismiss)
 	mux.HandleFunc("POST /api/online", s.handleOnline)
 	mux.HandleFunc("POST /api/rename", s.handleRename)
 	mux.HandleFunc("POST /api/answer", once(s.handleAnswer))
@@ -366,7 +379,7 @@ func (s *server) live() ([]liveSession, map[string]bool, error) {
 	if s.liveList != nil && time.Since(s.liveAt) < time.Second {
 		return s.liveList, s.liveIDs, nil
 	}
-	list, ids, err := scanLive()
+	list, ids, err := scanLive(s.keepState)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -381,13 +394,20 @@ func (s *server) forgetLive() {
 	s.liveMu.Unlock()
 }
 
-// scanLive lists the live sessions with their state and transcript summary.
-func scanLive() ([]liveSession, map[string]bool, error) {
+// keepState says whether a session's state files must outlive it for now: a model switch is
+// restarting it.
+func (s *server) keepState(name string) bool {
+	return s.sw != nil && s.sw.busy(name)
+}
+
+// scanLive lists the live sessions with their state and transcript summary. keep is passed on to
+// reapStates.
+func scanLive(keep func(string) bool) ([]liveSession, map[string]bool, error) {
 	list, err := listSessions()
 	if err != nil {
 		return nil, nil, err
 	}
-	reapStates(list)
+	reapStates(list, keep)
 	states := readStates()
 	ids := map[string]bool{}
 	out := make([]liveSession, 0, len(list))
@@ -435,7 +455,7 @@ func (s *server) handleSessions(w http.ResponseWriter, r *http.Request) {
 			recent = append(recent, t)
 		}
 	}
-	writeJSON(w, map[string]any{"live": live, "recent": recent, "limits": planLimits(), "version": version, "build": buildID(), "updates": availableUpdates(), "loginExpires": loginExpiring(loginWarning)})
+	writeJSON(w, map[string]any{"live": live, "recent": recent, "limits": planLimits(), "version": version, "build": buildID(), "updates": availableUpdates(), "loginExpires": loginExpiring(loginWarning), "unsent": listUnsent()})
 }
 
 // handleDocs returns the contents list and text of the website's documentation page, for the page's own.
@@ -574,7 +594,10 @@ func (s *server) handleLs(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleNew(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Dir string `json:"dir"`
+		Dir       string `json:"dir"`
+		Model     string `json:"model"`
+		Effort    string `json:"effort"`
+		Ultracode bool   `json:"ultracode"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -584,7 +607,69 @@ func (s *server) handleNew(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err, http.StatusBadRequest)
 		return
 	}
-	s.start(w, dir, s.claude)
+	choice := ChatChoice{Model: req.Model, Effort: req.Effort, Ultracode: req.Ultracode}
+	if !choice.valid() {
+		httpError(w, errors.New("invalid model or effort"), http.StatusBadRequest)
+		return
+	}
+	if choice.Model != "" { // with no model picked, the default's levels aren't known here
+		lv := levelsFor(choice.Model)
+		if choice.Ultracode && !slices.Contains(lv, "xhigh") {
+			httpError(w, errors.New(ultraNeedsXhigh), http.StatusBadRequest)
+			return
+		}
+		if choice.Effort != "" && len(lv) > 0 && !slices.Contains(lv, choice.Effort) {
+			httpError(w, errors.New("this model doesn't take that effort level"), http.StatusBadRequest)
+			return
+		}
+	}
+	argv := append(slices.Clone(s.claude), choiceFlags(choice)...)
+	before := readStates() // a reused name still has the previous chat's state until the new one reports
+	name, ok := s.start(w, dir, argv)
+	if ok && (choice.Model != "" || choice.Effort != "" || choice.Ultracode) {
+		ctx := s.root
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		s.choices.Go(func() {
+			saveChoiceWhenKnown(ctx, newSessionID(name, before[name].SessionID), choice, time.Second, 60*time.Second)
+		})
+	}
+}
+
+// newSessionID looks up the transcript id a new session's hooks report, ignoring old: the id the
+// name's state file held before the session started, which belongs to an earlier chat.
+func newSessionID(name, old string) func() string {
+	return func() string {
+		if id := readStates()[name].SessionID; id != old {
+			return id
+		}
+		return ""
+	}
+}
+
+// saveChoiceWhenKnown records a new session's choice under its transcript id once Claude Code's
+// first hook reports one, so resuming it from tether reapplies the choice. It gives up after max,
+// or when ctx ends (tether shutting down).
+func saveChoiceWhenKnown(ctx context.Context, lookup func() string, c ChatChoice, every, max time.Duration) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for end := time.Now().Add(max); time.Now().Before(end); {
+		if ctx.Err() != nil {
+			return
+		}
+		if id := lookup(); id != "" {
+			if err := saveChoice(id, c); err != nil {
+				log.Printf("save choice: %v", err)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 func (s *server) handleResume(w http.ResponseWriter, r *http.Request) {
@@ -617,18 +702,28 @@ func (s *server) handleResume(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err, http.StatusBadRequest)
 		return
 	}
-	s.start(w, dir, append(slices.Clone(s.claude), "--resume", t.ID))
+	argv := append(slices.Clone(s.claude), "--resume", t.ID)
+	if c, ok := loadChoice(t.ID); ok {
+		argv = append(argv, choiceFlags(c)...)
+	}
+	s.start(w, dir, argv)
 }
 
-func (s *server) start(w http.ResponseWriter, dir string, argv []string) {
-	name, err := newSession(dir, argv)
+// start launches a session and answers with its name; ok says whether it started.
+func (s *server) start(w http.ResponseWriter, dir string, argv []string) (name string, ok bool) {
+	spawn := newSession
+	if s.startFn != nil {
+		spawn = s.startFn
+	}
+	name, err := spawn(dir, argv)
 	if err != nil {
 		httpError(w, err, http.StatusInternalServerError)
-		return
+		return "", false
 	}
 	s.forgetLive()
 	log.Printf("started %s in %s", name, dir)
 	writeJSON(w, map[string]string{"name": name})
+	return name, true
 }
 
 func (s *server) handleKill(w http.ResponseWriter, r *http.Request) {
@@ -637,6 +732,9 @@ func (s *server) handleKill(w http.ResponseWriter, r *http.Request) {
 	}
 	if !readJSON(w, r, &req) {
 		return
+	}
+	if validName(req.Name) && s.sw != nil {
+		s.sw.drop(req.Name) // ending a chat cancels its switch first, so the switcher can't start it again
 	}
 	if !validName(req.Name) || !sessionExists(req.Name) {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
@@ -691,7 +789,7 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	path, ok := sessionTranscript(l.Name)
 	if !ok {
-		resp := map[string]any{"events": []ChatEvent{}, "offset": -1, "transcript": "", "state": l.State}
+		resp := map[string]any{"events": []ChatEvent{}, "offset": -1, "transcript": "", "state": l.State, "model": s.modelInfo(l.Name)}
 		if !addLogin(resp, l.Name, "") { // a first run with no login shows Claude Code's sign-in
 			if p, ok := panePrompt(l.Name); ok { // before the first hook: Claude may be asking to trust the folder
 				resp["state"], resp["prompt"] = "waiting", p
@@ -730,7 +828,7 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	if events == nil {
 		events = []ChatEvent{}
 	}
-	resp := map[string]any{"events": events, "start": start, "offset": next, "more": moreChat(path, offset, next), "transcript": l.SessionID, "state": l.State, "title": l.Title}
+	resp := map[string]any{"events": events, "start": start, "offset": next, "more": moreChat(path, offset, next), "transcript": l.SessionID, "state": l.State, "title": l.Title, "model": s.modelInfo(l.Name)}
 	if c := sessionContext(l.Name); c != nil {
 		resp["context"] = c
 	}
@@ -835,6 +933,22 @@ func (s *server) handleUnwatch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
+// readyForText gets a chat ready for a typed message: before the first hook the folder trust screen
+// must be answered (Enter would pick its "No, exit"), and the plugin prompt, which would swallow the
+// message, is closed. Messages from the page and those a model switch held go through it.
+func readyForText(name string) error {
+	if _, started := sessionTranscript(name); !started { // the trust screen shows before the first hook
+		if p, ok := panePrompt(name); ok && p.trust { // Enter would pick its "No, exit"
+			return errors.New("answer the folder trust prompt first")
+		}
+	}
+	if p, ok := panePrompt(name); ok && p.Title == pluginPrompt { // it would swallow the message
+		sendKeys(name, []string{"Escape"})
+		waitCleared(2*time.Second, func() bool { p, ok := panePrompt(name); return !ok || p.Title != pluginPrompt })
+	}
+	return nil
+}
+
 func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name string `json:"name"`
@@ -848,19 +962,21 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
 		return
 	}
-	if _, started := sessionTranscript(req.Name); !started { // the trust screen shows before the first hook
-		if p, ok := panePrompt(req.Name); ok && p.trust { // Enter would pick its "No, exit"
-			httpError(w, errors.New("answer the folder trust prompt first"), http.StatusConflict)
-			return
-		}
+	if err := readyForText(req.Name); err != nil {
+		httpError(w, err, http.StatusConflict)
+		return
 	}
-	if p, ok := panePrompt(req.Name); ok && p.Title == pluginPrompt { // it would swallow the message
-		sendKeys(req.Name, []string{"Escape"})
-		waitCleared(2*time.Second, func() bool { p, ok := panePrompt(req.Name); return !ok || p.Title != pluginPrompt })
+	// during a model switch the message waits in tether and goes in right after it
+	if req.Text != "" && s.sw != nil && s.sw.hold(req.Name, req.Text) {
+		writeJSON(w, map[string]bool{"ok": true, "held": true})
+		return
 	}
 	if err := sendText(req.Name, req.Text, req.Now); err != nil {
 		httpError(w, err, http.StatusInternalServerError)
 		return
+	}
+	if s.sw != nil {
+		s.sw.noteSent(req.Name, req.Text)
 	}
 	writeJSON(w, map[string]bool{"ok": true})
 }
@@ -1219,7 +1335,10 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	chatSig := func() string {
 		st := readStates()[name]
 		sig := fmt.Sprint(st.State, st.Event, st.Updated, st.Transcript)
-		for _, path := range []string{st.Transcript, filepath.Join(contextDir(), name+".json")} {
+		if s.sw != nil {
+			sig += s.sw.mark(name) // a model switch moved along
+		}
+		for _, path := range []string{st.Transcript, filepath.Join(contextDir(), name+".json"), filepath.Join(modelDir(), name+".json")} {
 			if info, err := os.Stat(path); err == nil {
 				sig += fmt.Sprint(info.Size(), info.ModTime().UnixNano())
 			}

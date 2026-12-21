@@ -54,7 +54,7 @@ const voiceFor = () => {
 let serverVoice = null; // its name, when the server has one
 let serverSTT = false; // the server can transcribe (stt.env, see the docs)
 let liveSTT = false; // and may be asked again and again while you talk
-const loadServerVoice = () => api('/api/voice/info').then((r) => { serverVoice = r.server ? r.name : null; serverSTT = !!r.stt; liveSTT = !!r.sttLive; }).catch(() => {});
+const loadServerVoice = () => api('/api/voice/info').then((r) => { serverVoice = r.server ? r.name : null; serverSTT = !!r.stt; liveSTT = !!r.sttLive; if (HANDSFREE) carStarted(); }).catch(() => {});
 loadServerVoice();
 const useServerVoice = () => serverVoice && localStorage.getItem('tether.voice') === 'server';
 
@@ -69,6 +69,11 @@ let speechGen = 0; // bumped by stopSpeaking, so a clip or timer from before a s
 
 // Server voice audio plays in one audio element, which a tap unlocks for later (see below).
 const carAudio = new Audio();
+// On Android Chromium the silent hold loop keeps playing on carAudio and clips play on their own
+// element: a short clip replacing the loop makes the browser drop the page's media button session.
+const HANDSFREE = handsfreeOK(navigator.userAgent, 'mediaSession' in navigator, 'AudioWorkletNode' in window);
+const speechAudio = new Audio();
+const speechEl = HANDSFREE ? speechAudio : carAudio; // where clips play
 const SILENT_AUDIO = 'data:audio/mp4;base64,AAAAHGZ0eXBNNEEgAAACAE00QSBpc29taXNvMgAAAxNtb292AAAAbG12aGQAAAAAAAAAAAAAAAAAAAPoAAAAyAABAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAACPXRyYWsAAABcdGtoZAAAAAMAAAAAAAAAAAAAAAEAAAAAAAAAyAAAAAAAAAAAAAAAAQEAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAACRlZHRzAAAAHGVsc3QAAAAAAAAAAQAAAMgAAAQAAAEAAAAAAbVtZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAAF3AAAAWwFXEAAAAAAAtaGRscgAAAAAAAAAAc291bgAAAAAAAAAAAAAAAFNvdW5kSGFuZGxlcgAAAAFgbWluZgAAABBzbWhkAAAAAAAAAAAAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAAAAEAAAEkc3RibAAAAGpzdHNkAAAAAAAAAAEAAABabXA0YQAAAAAAAAABAAAAAAAAAAAAAQAQAAAAAF3AAAAAAAA2ZXNkcwAAAAADgICAJQABAASAgIAXQBUAAAAAAH0AAAAFRwWAgIAFEwhW5QAGgICAAQIAAAAgc3R0cwAAAAAAAAACAAAABQAABAAAAAABAAACwAAAABxzdHNjAAAAAAAAAAEAAAABAAAABgAAAAEAAAAsc3RzegAAAAAAAAAAAAAABgAAABUAAAAEAAAABAAAAAQAAAAEAAAABAAAABRzdGNvAAAAAAAAAAEAAAM/AAAAGnNncGQBAAAAcm9sbAAAAAIAAAAB//8AAAAcc2JncAAAAAByb2xsAAAAAQAAAAYAAAABAAAAYnVkdGEAAABabWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAtaWxzdAAAACWpdG9vAAAAHWRhdGEAAAABAAAAAExhdmY2MC4xNi4xMDAAAAAIZnJlZQAAADFtZGF03gIATGF2YzYwLjMxLjEwMgACMEAOARggBwEYIAcBGCAHARggBwEYIAc=';
 
 // Debug log for the steering wheel controls, sent to the server (see handleCarLog) while they're on,
@@ -90,6 +95,11 @@ window.addEventListener('blur', () => clog('page blur'));
 for (const ev of ['play', 'playing', 'pause', 'ended', 'error', 'stalled', 'waiting', 'emptied', 'suspend']) {
 	carAudio.addEventListener(ev, () => clog('audio', ev, carAudio.loop ? 'silent' : 'clip', `t=${carAudio.currentTime.toFixed(1)}`, carAudio.error ? `err=${carAudio.error.code}` : ''));
 }
+if (HANDSFREE) {
+	for (const ev of ['play', 'playing', 'pause', 'ended', 'error', 'stalled', 'waiting', 'emptied', 'suspend']) {
+		speechAudio.addEventListener(ev, () => clog('speech', ev, `t=${speechAudio.currentTime.toFixed(1)}`, speechAudio.error ? `err=${speechAudio.error.code}` : ''));
+	}
+}
 clog('load', navigator.userAgent.replace(/.*(iPhone OS [\d_]+|Android [\d.]+).*/, '$1'), `mediaSession=${'mediaSession' in navigator}`, `audioSession=${navigator.audioSession ? navigator.audioSession.type : 'none'}`);
 
 // Browsers only let a page make sound after a tap. Car mode stays on across reloads, so the first
@@ -97,9 +107,27 @@ clog('load', navigator.userAgent.replace(/.*(iPhone OS [\d_]+|Android [\d.]+).*/
 let carUnlocked = false;
 function unlockSpeech() {
 	if (!carAudio.src || carAudio.ended || carAudio.paused) { carAudio.src = SILENT_AUDIO; carAudio.play().catch(() => {}); }
+	if (HANDSFREE && (!speechAudio.src || speechAudio.ended || speechAudio.paused)) { speechAudio.src = SILENT_AUDIO; speechAudio.play().catch(() => {}); }
 	if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
 }
 document.addEventListener('pointerdown', () => { if (!carUnlocked) { carUnlocked = true; unlockSpeech(); wheelHold(); } }, { passive: true });
+
+// Short tone cues on the speech element (never the hold loop). Blob URLs are built once per kind.
+const cueUrls = {};
+function playCue(kind) {
+	return new Promise((resolve) => {
+		let done = false;
+		const finish = (how) => { if (done) return; done = true; clearTimeout(timer); speechAudio.removeEventListener('ended', finish); clog('cue', kind, 'end', typeof how === 'string' ? how : ''); resolve(); };
+		const timer = setTimeout(() => finish('(timer)'), 600);
+		try {
+			if (!cueUrls[kind]) cueUrls[kind] = URL.createObjectURL(new Blob([cueWav(kind)], { type: 'audio/wav' }));
+			clog('cue', kind, 'start');
+			speechAudio.addEventListener('ended', finish);
+			speechAudio.src = cueUrls[kind];
+			speechAudio.play().catch((x) => { clog('cue play failed', kind, x.name); finish('(failed)'); });
+		} catch (x) { clog('cue failed', kind, x.message); finish('(failed)'); }
+	});
+}
 
 function speak(text) {
 	if (!text) return;
@@ -129,11 +157,11 @@ async function speakNext() {
 	const gen = speechGen;
 	const next = (gap) => () => { if (gen === speechGen) setTimeout(() => gen === speechGen && speakNext(), gap); };
 	if (item.clip) { // a server voice clip kept in memory (see keepClips)
-		carAudio.loop = false;
-		carAudio.src = item.clip;
-		carAudio.playbackRate = voiceRate() / 0.95;
-		carAudio.onended = carAudio.onerror = next(SERVER_GAP);
-		carAudio.play().catch(next(0));
+		speechEl.loop = false;
+		speechEl.src = item.clip;
+		speechEl.playbackRate = voiceRate() / 0.95;
+		speechEl.onended = speechEl.onerror = next(SERVER_GAP);
+		speechEl.play().catch(next(0));
 		return;
 	}
 	if (item.server) {
@@ -142,15 +170,15 @@ async function speakNext() {
 			const res = await fetch(url, { signal: AbortSignal.timeout(20000) }); // made first, so the player's own requests hit the server's cache
 			if (gen !== speechGen) return; // stopped while the clip was made
 			if (!res.ok) throw new Error(`HTTP ${res.status}`);
-			carAudio.loop = false;
-			carAudio.src = url;
-			carAudio.playbackRate = voiceRate() / 0.95;
-			carAudio.onended = carAudio.onerror = next(SERVER_GAP);
-			await carAudio.play();
+			speechEl.loop = false;
+			speechEl.src = url;
+			speechEl.playbackRate = voiceRate() / 0.95;
+			speechEl.onended = speechEl.onerror = next(SERVER_GAP);
+			await speechEl.play();
 			return;
 		} catch {
 			// the server voice failed: the phone's voice says it instead
-			carAudio.onended = carAudio.onerror = null;
+			speechEl.onended = speechEl.onerror = null;
 			if (gen !== speechGen) return;
 		}
 	}
@@ -232,7 +260,7 @@ function wheelHold() {
 		return;
 	}
 	if (resetting) return; // backToMusic starts it again
-	if (speaking) return;
+	if (speaking && !HANDSFREE) return; // hands-free: clips play on their own element, so the hold loop goes on under them
 	if (!listening) audioMode('playback');
 	if (!carAudio.loop || carAudio.paused) { // after a reload this waits for the first tap, like all car mode sound
 		if (!carAudio.loop || !carAudio.src.endsWith('/silence.mp3')) carAudio.src = '/silence.mp3'; // 30s: phones don't treat a clip of a fraction of a second as media
@@ -242,7 +270,7 @@ function wheelHold() {
 		carAudio.play().then(() => clog('hold: started'), (x) => clog('hold: play failed', x.name, x.message));
 	}
 	navigator.mediaSession.playbackState = 'playing';
-	if (listening) return; // the screen shows what you're saying
+	if (listening || speaking) return; // the screen shows what you're saying, or what's being said
 	const s = live.find((x) => x.name === view.name);
 	carScreen(s ? s.title || s.project || view.name : view.name);
 }
@@ -277,7 +305,10 @@ function wheelButtons() {
 		autoSend = true;
 		listen(true);
 	}, 'next'));
-	navigator.mediaSession.setActionHandler('previoustrack', act(() => $('car-again').click(), 'previous'));
+	navigator.mediaSession.setActionHandler('previoustrack', act(() => {
+		if (HANDSFREE && listening?.cancel) { listening.cancel(); return; } // hands-free: a triple press while listening throws it away
+		$('car-again').click();
+	}, 'previous'));
 	// Cars send play and pause by themselves whenever the phone switches between call audio (mic open)
 	// and music, so they only keep the silent track going; acting on them cancelled the mic just opened.
 	navigator.mediaSession.setActionHandler('play', act(() => (resetting ? endReset() : wheelHold()), 'play'));
@@ -288,8 +319,8 @@ function stopSpeaking() {
 	speechGen++;
 	speechQueue = [];
 	speaking = false;
-	if (!carAudio.loop) carAudio.pause(); // the silent track keeps playing: restarting it unsettles the phone's now playing
-	carAudio.onended = carAudio.onerror = null;
+	if (!speechEl.loop) speechEl.pause(); // the silent track keeps playing: restarting it unsettles the phone's now playing
+	speechEl.onended = speechEl.onerror = null;
 	wheelHold();
 	window.speechSynthesis?.cancel();
 }
@@ -310,6 +341,8 @@ function renderVoices(tries = 0) {
 	$('narrate-on').checked = narrateOn();
 	$('wheel-on').checked = localStorage.getItem('tether.car.wheel') === '1';
 	$('wheel-row').hidden = !('mediaSession' in navigator);
+	$('tapsend-row').hidden = !(HANDSFREE && serverSTT); // elsewhere a tap never sends
+	$('tapsend-on').checked = tapSends();
 	rateSlider.value = voiceRate();
 	rateValue.textContent = `${voiceRate().toFixed(2)}×`;
 }
@@ -326,6 +359,7 @@ $('wheel-on').onchange = (e) => {
 	}
 	wheelHold(); // this change event is a tap, so the silent loop may start now
 };
+$('tapsend-on').onchange = (e) => (e.target.checked ? localStorage.removeItem('tether.car.tapsend') : localStorage.setItem('tether.car.tapsend', '0'));
 $('narrate-on').onchange = (e) => (e.target.checked ? localStorage.setItem('tether.car.narrate', '1') : localStorage.removeItem('tether.car.narrate'));
 const testVoice = () => { stopSpeaking(); unlockSpeech(); speak('Claude finished. I fixed the bug and the tests pass. The diff is on the screen if you want a look.'); };
 
@@ -351,11 +385,22 @@ let sendAfter = false; // Send was tapped while listening: send once the words a
 
 function carPanel() {
 	const on = !!view && carOn(view.name);
+	const was = $('view').classList.contains('car');
 	$('view').classList.toggle('car', on);
 	carMenu(); // the desktop toolbar shows it without opening the menu
-	if (!on && listening) listening.stop();
+	if (!on && listening) listening.cancel ? listening.cancel('carOff') : listening.stop(); // hands-free: dropped, not sent
 	if (!on) growCompose(); // back from hidden: size it to its text
+	if (HANDSFREE) { // the screen stays on while car mode is (see keepAwake), then the 5-minute rule again
+		if (on) { carAwake = true; keepAwake(); } else if (carAwake) { carAwake = false; keepAwake(); }
+		if (on && !was) carStarted();
+	}
 	wheelHold();
+}
+
+// Hands-free car mode just came on (or the server said it can transcribe): show the mic chip.
+function carStarted() {
+	$('car-microw').hidden = !serverSTT; // hands-free listening needs the server to transcribe
+	if (serverSTT && view && carOn(view.name)) micChip();
 }
 
 function micState(busy) {
@@ -372,7 +417,8 @@ function micState(busy) {
 function carLeave() {
 	stopSpeaking();
 	sendAfter = false;
-	if (listening) listening.stop();
+	if (listening) listening.cancel ? listening.cancel('carOff') : listening.stop();
+	carAwake = false; // the next session's screen goes back to the 5-minute rule until its car mode is on
 	setCarText('');
 	$('view').classList.remove('car');
 	wheelHold();
@@ -441,17 +487,22 @@ function backToMusic() {
 	audioMode('playback');
 	if (!wheelActive()) return;
 	resetting = true;
-	if (speaking) { // a line playing now waits for the switch instead of hanging paused
-		if (speechNow) speechQueue.unshift(speechNow);
-		speechGen++;
-		speaking = false;
-		carAudio.onended = carAudio.onerror = null;
-		window.speechSynthesis?.cancel();
-	}
-	carAudio.pause();
+	holdSpeech(); // a line playing now waits for the switch instead of hanging paused
+	if (HANDSFREE) speechEl.pause(); // the hold loop stays up: pausing it drops the media button session
+	else carAudio.pause();
 	clog('back to music: audio stopped');
 	clearTimeout(resetTimer);
 	resetTimer = setTimeout(endReset, 1200);
+}
+
+// The line being said goes back to the front of the queue, to be said again from its start.
+function holdSpeech() {
+	if (!speaking) return;
+	if (speechNow) speechQueue.unshift(speechNow);
+	speechGen++;
+	speaking = false;
+	speechEl.onended = speechEl.onerror = null;
+	window.speechSynthesis?.cancel();
 }
 
 // The end of backToMusic: the silent track plays again as music. Also run at once when the car says
@@ -500,6 +551,7 @@ function heard() {
 // phone's own mic: the phone's speech recognition always uses the car's mic, which puts the car in
 // call mode, and a car in call mode sends no more music buttons.
 function listen(fromWheel = false) {
+	if (HANDSFREE && serverSTT) { listenHandsfree(fromWheel ? 'wheel' : 'tap'); return; } // a tap sends on its own too
 	clog('mic listen', fromWheel && serverSTT ? 'server, own mic' : browserSTT ? 'phone' : serverSTT ? 'server' : 'none', `autoSend=${autoSend}`);
 	stopSpeaking();
 	if (!browserSTT && !serverSTT) { autoSend = false; toast('This browser can\'t listen here. Tap the text and use the keyboard\'s mic.'); return; }
@@ -720,6 +772,242 @@ function quietByLevel(stream, rec) {
 	}, 100);
 }
 
+// Hands-free listening (Android Chromium with a transcription server), for the steering wheel and the
+// mic tap alike: a cue says the mic is open, a detector on the voice band of the mic tells when you
+// stopped talking, and what you said sends on its own with a cue, or is dropped with another when it
+// was nothing or junk. A press or a tap on the mic sends at once; a triple press throws it away. The
+// hold loop keeps playing throughout, so the buttons keep reaching tether.
+
+// The mic to record from. The phone's voice processing is asked for by name (it's Chromium's default
+// anyway), so what Whisper gets doesn't depend on the browser.
+async function micConstraints() {
+	const c = { noiseSuppression: true, autoGainControl: true, echoCancellation: true };
+	const pick = pickMic(await micInputs(!!savedMic()), savedMic());
+	clog('mic ->', pick.label + (pick.missing ? ' (saved mic missing)' : ''));
+	if (pick.deviceId) c.deviceId = { exact: pick.deviceId };
+	return c;
+}
+
+// The chosen mic, kept as {id, label}. Ids rotate, so the label is what finds it again (see pickMic).
+function savedMic() {
+	try { const m = JSON.parse(localStorage.getItem('tether.car.mic')); return m && typeof m.label === 'string' ? m : null; } catch { return null; }
+}
+
+// The audio inputs. Names only show once the mic is allowed, so with allowAsk it asks for any mic once.
+async function micInputs(allowAsk) {
+	const inputs = async () => (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+	try {
+		let ins = await inputs();
+		if (allowAsk && !ins.some((d) => d.label)) {
+			(await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach((t) => t.stop());
+			ins = await inputs();
+		}
+		clog('mic inputs', ins.map((d) => d.label).join(' | '));
+		return ins.filter((d) => d.label);
+	} catch { return []; }
+}
+
+// The chip beside the big mic: shows the mic car mode listens with, and a tap moves to the next one.
+// Looked up when car mode comes on, on a tap and when a mic comes or goes; only the newest lookup shows.
+let micChipSeq = 0;
+async function micChip() {
+	if (!HANDSFREE || !serverSTT) return;
+	const seq = ++micChipSeq;
+	const saved = savedMic();
+	const pick = pickMic(await micInputs(false), saved);
+	if (seq !== micChipSeq) return; // a newer lookup started meanwhile
+	const text = micChipText(pick, saved);
+	const chip = $('car-micpick');
+	chip.textContent = text;
+	chip.setAttribute('aria-label', `Microphone: ${text}, tap to change`);
+	$('car-mic-hint').textContent = !pick.missing && callAudioMic(pick.label) ? MIC_BT_HINT : '';
+}
+const MIC_BT_HINT = 'AirPods mic switches them to call audio; presses may not work while listening';
+
+async function micChipNext() {
+	const ins = await micInputs(true);
+	if (ins.length) {
+		const cur = pickMic(ins, savedMic());
+		const at = ins.findIndex((d) => d.deviceId === cur.deviceId || (cur.deviceId === null && d === ins[0]));
+		const next = ins[(Math.max(at, 0) + 1) % ins.length];
+		localStorage.setItem('tether.car.mic', JSON.stringify({ id: next.deviceId, label: next.label }));
+	}
+	micChip();
+}
+
+// The detector: the level of the band-passed mic against an adaptive noise floor (see createLevelDetector).
+// It's handed the filtered node and calls onEvent with 'start', 'end', 'max' or 'nothing'; stop() ends it.
+function levelDetector(ctx, node, onEvent) {
+	const an = ctx.createAnalyser();
+	an.fftSize = 1024;
+	node.connect(an);
+	const buf = new Float32Array(an.fftSize);
+	const d = createLevelDetector();
+	let frames = 0, peak = -100;
+	const tick = setInterval(() => {
+		an.getFloatTimeDomainData(buf);
+		const db = rmsDb(buf);
+		peak = Math.max(peak, db);
+		const ev = d.push(db, performance.now());
+		if (++frames % (1000 / DETECT.frameMs) === 0) { clog('floor', d.floorDb.toFixed(1), 'level', peak.toFixed(1)); peak = -100; } // once a second, for tuning from the carlog
+		if (ev) onEvent(ev);
+	}, DETECT.frameMs);
+	return { stop: () => clearInterval(tick) };
+}
+
+// Whether what you say after a tap on the mic is sent when you stop talking. A headset or steering wheel press always sends.
+const tapSends = () => localStorage.getItem('tether.car.tapsend') !== '0';
+
+// Hands-free words on their way to the server, with cancel() for Clear, which throws them away.
+let transcribing = null;
+
+function listenHandsfree(source) {
+	stopSpeaking(); // also so the cue below doesn't cut a clip off: it plays on the same element
+	const v = view;
+	let over = false, stream = null, rec = null, ctx = null, det = null, endedAt = 0;
+	const parts = [];
+	const mine = {
+		stop: (send = true) => end('press', send), // a press, a tap on the mic or Send; false only fills the text box
+		cancel: (reason = 'cancel') => end(reason), // a triple press or Clear, or 'carOff' when car mode goes away
+	};
+	listening = mine;
+	micState();
+	clog('mic listen', 'handsfree', source);
+
+	// Everything that hears the mic stops, on every way out.
+	const release = () => { det?.stop(); det = null; ctx?.close().catch(() => {}); ctx = null; };
+	const drop = (cue) => {
+		if (rec?.state === 'recording') { rec.onstop = null; rec.stop(); }
+		stream?.getTracks().forEach((t) => t.stop());
+		if (listening === mine) listening = null;
+		handsfreeDone(false, cue);
+	};
+	function end(reason, send = true) {
+		if (over) return;
+		over = true;
+		endedAt = performance.now();
+		clog('end', reason);
+		release();
+		if (source === 'tap' && !sendAfter && !tapSends()) send = false; // sendAfter: Send or a press ended it
+		const { transcribe, cue } = listenEnd(reason);
+		if (transcribe && rec?.state === 'recording') { rec.onstop = () => words(send); rec.stop(); return; }
+		drop(transcribe ? 'nothing' : cue); // pressed before the mic was even open: there's nothing to send
+	}
+	function fail(x) {
+		if (over) return;
+		over = true;
+		clog('mic failed', x.name || '', x.message || '');
+		release();
+		toast(x.name === 'NotAllowedError' ? 'The microphone is blocked' : `The microphone failed: ${x.message || x.name}`);
+		drop('nothing');
+	}
+
+	async function words(send) {
+		stream.getTracks().forEach((t) => t.stop());
+		if (listening === mine) listening = null;
+		micState(true); // a press now is ignored until the words are in
+		let cleared = false;
+		const job = transcribing = { cancel: () => { cleared = true; transcribing = null; clog('words dropped: cleared'); handsfreeDone(false, 'nothing'); } };
+		const ext = /mp4/.test(rec.mimeType) ? 'mp4' : /ogg/.test(rec.mimeType) ? 'ogg' : 'webm';
+		const asked = performance.now();
+		let text;
+		try {
+			const res = await fetch(`/api/transcribe?ext=${ext}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob(parts, { type: rec.mimeType }), signal: AbortSignal.timeout(60000) });
+			const data = await res.json().catch(() => ({}));
+			if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+			text = data.text || '';
+			clog('transcribed in', `${Math.round(performance.now() - asked)}ms`, `chars=${text.length}`);
+		} catch (x) {
+			clog('transcribe failed', x.message);
+			if (!cleared) toast(x.message);
+		}
+		if (cleared) return; // Clear threw it away meanwhile, and already finished the listen
+		if (transcribing === job) transcribing = null;
+		if (view !== v || !carOn(v.name)) { clog('words dropped: car mode left'); handsfreeDone(false, null); return; } // not into another session, and no cue
+		if (text === undefined) { handsfreeDone(false, 'nothing'); return; } // transcription failed
+		const joined = joinWords($('car-text').value.trim(), text);
+		if (!send) { setCarText(joined); handsfreeDone(false, null); return; }
+		const o = openOptions(); // a one-word answer to an open prompt is meant, not junk
+		const pick = o && pickOption(joined, o.opts);
+		if (shouldSend(text, !!pick) === 'junk') { clog('junk dropped', `"${text}"`); handsfreeDone(false, 'nothing'); return; }
+		if (pick && isJunk(text)) clog('prompt answer', `"${text}"`, '->', pick.firstChild.textContent);
+		setCarText(joined);
+		handsfreeDone(true, 'sent', endedAt);
+	}
+
+	// What the detector heard: speech starting, or the end of the listen.
+	const onDetect = (ev) => {
+		if (ev === 'start') { clog('speech start'); return; }
+		const reason = detectorEnd(ev);
+		if (reason === 'silence') clog('speech end');
+		if (reason) end(reason);
+	};
+
+	// The mic opens while the cue plays, so words said right after it aren't lost to the mic's start-up;
+	// the detector only counts once the cue is over, so the cue isn't taken for speech.
+	const cued = playCue('listen');
+	(async () => {
+		let constraints;
+		try { constraints = await micConstraints(); } catch (x) { fail(x); return; }
+		if (over) return; // cancelled during the device lookup: never open the mic
+		try { stream = await navigator.mediaDevices.getUserMedia({ audio: constraints }); } catch (x) {
+			// the picked mic went away or can't be opened as asked: the default one instead
+			if (!constraints.deviceId || !['OverconstrainedError', 'NotFoundError'].includes(x.name)) { fail(x); return; }
+			clog('mic', x.name, 'for the picked mic, trying the default');
+			if (over) return;
+			delete constraints.deviceId;
+			try { stream = await navigator.mediaDevices.getUserMedia({ audio: constraints }); } catch (y) { fail(y); return; }
+		}
+		if (over) { stream.getTracks().forEach((t) => t.stop()); return; } // cancelled while the mic opened
+		const track = stream.getAudioTracks()[0], got = track?.getSettings?.() || {};
+		clog('track', `"${track?.label || ''}"`, `ec=${got.echoCancellation}`, `ns=${got.noiseSuppression}`, `agc=${got.autoGainControl}`, `rate=${got.sampleRate}`);
+		let lp;
+		try {
+			const type = ['audio/mp4', 'audio/webm', 'audio/ogg'].find((t) => MediaRecorder.isTypeSupported(t));
+			rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+			rec.ondataavailable = (e) => parts.push(e.data);
+			rec.start();
+			// the detector hears only the voice band; the recording keeps the full band, which Whisper does better with
+			const c = ctx = new AudioContext();
+			c.onstatechange = () => clog('ctx', c.state);
+			c.resume().catch(() => {}); // started from a car button, not a tap, it may begin suspended
+			const hp = c.createBiquadFilter();
+			hp.type = 'highpass';
+			hp.frequency.value = 250;
+			hp.Q.value = 0.7;
+			lp = c.createBiquadFilter();
+			lp.type = 'lowpass';
+			lp.frequency.value = 3800;
+			c.createMediaStreamSource(stream).connect(hp).connect(lp);
+		} catch (x) { fail(x); return; }
+		await cued;
+		if (over) return; // ended during the cue: end() already let everything go
+		try {
+			det = levelDetector(ctx, lp, onDetect);
+			clog('detector', `ctx=${ctx.state}`);
+		} catch (x) { fail(x); return; } // no detector means a listen that never ends on its own: give up instead
+	})();
+}
+
+// The end of a hands-free listen, like heard(): the mic button comes back, the phone goes back to
+// music, the words are sent if they're to be, and the cue plays before anything that waited is said.
+// endedAt: when the listen ended, to log how long sending took.
+async function handsfreeDone(send, cue, endedAt = 0) {
+	clog('mic heard', `send=${send}`, `chars=${$('car-text').value.length}`);
+	sendAfter = false;
+	autoSend = false;
+	backToMusic();
+	micState();
+	carHint();
+	if (send) carSend();
+	if (cue) {
+		holdSpeech(); // a line that began while the words were made waits for the cue, rather than being cut by it
+		if (endedAt) clog('cue', cue, `${Math.round(performance.now() - endedAt)}ms after the end`);
+		await playCue(cue);
+	}
+	if (speechQueue.length && !speaking && !resetting && !listening) speakNext();
+}
+
 // What Claude is waiting on, if anything: a permission prompt, or a single question's options
 // and its Submit.
 function openOptions() {
@@ -769,6 +1057,11 @@ function carSend() {
 	$('compose').requestSubmit();
 }
 
+if (HANDSFREE) {
+	$('car-micpick').hidden = false; // its row shows once the server says it can transcribe (see carStarted)
+	$('car-micpick').onclick = micChipNext;
+	navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (view && carOn(view.name)) micChip(); });
+}
 $('car-mic').onclick = () => (listening ? listening.stop() : listen());
 // Says a summary ({text, parts}) or a prompt ({text}): a server voice plays the first sentence while it makes the rest.
 function sayAgain(r) {
@@ -790,14 +1083,14 @@ $('car-again').onclick = async () => {
 	else speak("There's nothing to say again yet.");
 };
 
-$('car-clear').onclick = () => { stopSpeaking(); sendAfter = false; if (listening) listening.stop(); setCarText(''); }; // also hushes whatever is being said
+$('car-clear').onclick = () => { stopSpeaking(); sendAfter = false; if (listening) listening.cancel ? listening.cancel() : listening.stop(); transcribing?.cancel(); setCarText(''); }; // also hushes whatever is being said
 $('car-send').onclick = () => {
 	if (listening) { sendAfter = true; listening.stop(); } else carSend();
 };
 $('car-text').oninput = () => { carHint(); growCarText(); };
 $('car-view').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('car-view').click(); } };
 $('car-view').onclick = () => {
-	if (listening) listening.stop();
+	if (listening) listening.stop(false); // hands-free: the words come into the box to edit, not sent
 	$('car-view').hidden = true;
 	const t = $('car-text');
 	t.hidden = false;

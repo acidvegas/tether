@@ -133,19 +133,13 @@ func newSession(dir string, argv []string) (string, error) {
 		used[s.Name] = true
 	}
 
-	// With a single argument tmux hands the command to sh -c, so quote it and exec.
-	if len(argv) == 1 {
-		argv = []string{"exec " + shQuote(argv[0])}
-	}
-
 	base := slug(dir)
 	for n := 1; n < 10000; n++ {
 		name := fmt.Sprintf("claude-%s-%d", base, n)
 		if used[name] {
 			continue
 		}
-		args := append([]string{"new-session", "-d", "-s", name, "-c", dir, "-e", "TETHER_SESSION=" + name, "-e", "COLORTERM=truecolor", "--"}, argv...)
-		_, err := tmux(args...)
+		err := newSessionNamed(name, dir, argv)
 		if err == nil {
 			return name, nil
 		}
@@ -154,6 +148,21 @@ func newSession(dir string, argv []string) (string, error) {
 		}
 	}
 	return "", errors.New("no free session name")
+}
+
+// newSessionNamed starts a detached session with a fixed name and remembers its launch argv.
+func newSessionNamed(name, dir string, argv []string) error {
+	orig := argv
+	// With a single argument tmux hands the command to sh -c, so quote it and exec.
+	if len(argv) == 1 {
+		argv = []string{"exec " + shQuote(argv[0])}
+	}
+	args := append([]string{"new-session", "-d", "-s", name, "-c", dir, "-e", "TETHER_SESSION=" + name, "-e", "COLORTERM=truecolor", "--"}, argv...)
+	if _, err := tmux(args...); err != nil {
+		return err
+	}
+	recordArgv(name, orig) // best effort: sessionArgv falls back to the pane's start command
+	return nil
 }
 
 func killSession(name string) error {

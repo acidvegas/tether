@@ -25,11 +25,21 @@ const idleAfter = 45 * time.Second
 type HookState struct {
 	State      string     `json:"state"` // working, waiting, idle
 	Event      string     `json:"event"`
+	Source     string     `json:"source,omitempty"` // SessionStart: startup, resume, clear, compact
 	SessionID  string     `json:"session_id"`
 	Transcript string     `json:"transcript"`
 	Cwd        string     `json:"cwd"`
 	Updated    int64      `json:"updated"`
+	At         int64      `json:"at,omitempty"`   // when it was written, in unix ms (Updated is whole seconds)
 	Tool       *ChatEvent `json:"tool,omitempty"` // the call PreToolUse reported, kept while a prompt asks about it
+}
+
+// when is the time a state was written: At, or Updated for a state written before At existed.
+func (st HookState) when() time.Time {
+	if st.At > 0 {
+		return time.UnixMilli(st.At)
+	}
+	return time.Unix(st.Updated, 0)
 }
 
 func sessionsDir() string { return filepath.Join(stateDir(), "sessions") }
@@ -41,6 +51,15 @@ func limitsPath() string { return filepath.Join(stateDir(), "limits.json") }
 
 // contextDir holds one file per session with the context window use last seen by `tether limits`.
 func contextDir() string { return filepath.Join(stateDir(), "context") }
+
+// modelDir holds one file per session with the model and effort last seen by `tether limits`.
+func modelDir() string { return filepath.Join(stateDir(), "model") }
+
+// argvDir holds one file per session with the argv it was launched with, as a JSON string array.
+func argvDir() string { return filepath.Join(stateDir(), "argv") }
+
+// heldDir holds one file per session with a model switch under way and the messages held for it.
+func heldDir() string { return filepath.Join(stateDir(), "held") }
 
 // webUseDir holds one empty file per session, touched whenever the web UI views or drives it.
 func webUseDir() string { return filepath.Join(stateDir(), "webuse") }
@@ -222,7 +241,11 @@ func cmdHook() {
 	case in.Event == "Notification":
 		tool = last.Tool
 	}
-	writeState(name, HookState{State: st, Event: in.Event, SessionID: in.SessionID, Transcript: in.Transcript, Cwd: in.Cwd, Updated: time.Now().Unix(), Tool: tool})
+	src := ""
+	if in.Event == "SessionStart" {
+		src = in.Source
+	}
+	writeState(name, HookState{State: st, Event: in.Event, Source: src, SessionID: in.SessionID, Transcript: in.Transcript, Cwd: in.Cwd, Updated: time.Now().Unix(), Tool: tool})
 	if _, ok := pendingRename(name); ok && st == "idle" {
 		if self, err := os.Executable(); err == nil {
 			cmd := exec.Command(self, "rename", name)
@@ -322,6 +345,7 @@ func markAnswered(name string) (undo func()) {
 }
 
 func writeState(name string, st HookState) {
+	st.At = time.Now().UnixMilli()
 	data, _ := json.Marshal(st)
 	writeAtomic(filepath.Join(sessionsDir(), name+".json"), data)
 }
@@ -369,7 +393,51 @@ func cmdLimits() {
 			os.MkdirAll(contextDir(), 0o700)
 			writeAtomic(filepath.Join(contextDir(), name+".json"), out)
 		}
+		if m := parseSessionModel(data); m != nil {
+			out, _ := json.Marshal(m)
+			writeAtomic(filepath.Join(modelDir(), name+".json"), out)
+		}
 	}
+}
+
+// SessionModel is the model a session runs and its effort level ("" when the model has none).
+type SessionModel struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Effort string `json:"effort"`
+}
+
+// parseSessionModel reads the model and effort from the status line JSON, or nil without a model id.
+func parseSessionModel(data []byte) *SessionModel {
+	var in struct {
+		Model struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
+		} `json:"model"`
+		Effort struct {
+			Level string `json:"level"`
+		} `json:"effort"`
+	}
+	if json.Unmarshal(data, &in) != nil || in.Model.ID == "" {
+		return nil
+	}
+	return &SessionModel{in.Model.ID, in.Model.DisplayName, in.Effort.Level}
+}
+
+// sessionModel returns the model and effort last recorded for a session, or nil.
+func sessionModel(name string) *SessionModel {
+	if !validName(name) {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(modelDir(), name+".json"))
+	if err != nil {
+		return nil
+	}
+	var m SessionModel
+	if json.Unmarshal(data, &m) != nil || m.ID == "" {
+		return nil
+	}
+	return &m
 }
 
 // Context is a session's context window use: tokens in it, the model's window, and the size
@@ -400,14 +468,20 @@ func parseContext(data []byte) *Context {
 // 20k it reserves for output. Past compactions at 75% of 500k landed at ~363k, which this matches.
 func compactAt(size int64) int64 {
 	window := size
-	var s struct {
+	var st struct {
 		Window int64 `json:"autoCompactWindow"`
 	}
-	if data, err := os.ReadFile(claudeSettingsPath()); err == nil && json.Unmarshal(data, &s) == nil && s.Window > 0 {
-		window = min(s.Window, size)
+	if data, err := os.ReadFile(claudeSettingsPath()); err == nil && json.Unmarshal(data, &st) == nil && st.Window > 0 {
+		window = min(st.Window, size)
 	}
+	return compactPoint(window, os.Getenv)
+}
+
+// compactPoint applies the auto-compact rule to a window: CLAUDE_AUTOCOMPACT_PCT_OVERRIDE percent
+// (95 unset) of the window less the 20k reserved for output.
+func compactPoint(window int64, env func(string) string) int64 {
 	pct := int64(95)
-	if n, err := strconv.ParseInt(os.Getenv("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"), 10, 64); err == nil && n >= 1 && n <= 100 {
+	if n, err := strconv.ParseInt(env("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"), 10, 64); err == nil && n >= 1 && n <= 100 {
 		pct = n
 	}
 	return max(window-20000, 0) * pct / 100
@@ -482,15 +556,21 @@ func readStates() map[string]HookState {
 }
 
 // reapStates deletes state for sessions that no longer exist, plus temp files left by a
-// hook that died mid-write. The grace period covers a session that is still starting.
-func reapStates(live []Session) {
+// hook that died mid-write. The grace period covers a session that is still starting. keep (may be
+// nil) names sessions to leave alone though tmux doesn't list them: a chat a model switch is
+// restarting is gone for a moment, and its files (argv, uploads, held messages) must survive it.
+func reapStates(live []Session, keep func(name string) bool) {
 	alive := map[string]bool{}
 	for _, s := range live {
 		alive[s.Name+".json"] = true
 	}
+	kept := func(file string) bool {
+		name := strings.TrimSuffix(file, ".json")
+		return keep != nil && validName(name) && keep(name)
+	}
 	entries, _ := os.ReadDir(sessionsDir())
 	for _, e := range entries {
-		if alive[e.Name()] {
+		if alive[e.Name()] || kept(e.Name()) {
 			continue
 		}
 		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > 30*time.Second {
@@ -498,10 +578,10 @@ func reapStates(live []Session) {
 		}
 	}
 	// files uploaded from the page, the web-use and seen marks, queued renames and context use go away with their session
-	for _, dir := range []string{uploadsDir(), webUseDir(), seenDir(), renameDir(), contextDir()} {
+	for _, dir := range []string{uploadsDir(), webUseDir(), seenDir(), renameDir(), contextDir(), modelDir(), argvDir(), heldDir()} {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
-			if alive[e.Name()+".json"] || alive[e.Name()] { // context files are named like the session's
+			if alive[e.Name()+".json"] || alive[e.Name()] || kept(e.Name()) { // context files are named like the session's
 				continue
 			}
 			if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > 30*time.Second {

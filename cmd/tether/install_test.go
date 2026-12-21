@@ -120,3 +120,82 @@ func TestShellLine(t *testing.T) {
 		}
 	}
 }
+
+// Install sets the status line only when there is none, and uninstall takes out only that one.
+func TestStatusLine(t *testing.T) {
+	const bin = "/home/u/.local/bin/tether"
+	parse := func(s string) any {
+		var v any
+		json.Unmarshal([]byte(s), &v)
+		return v
+	}
+	for name, in := range map[string]string{
+		"no file":  "",
+		"empty":    "{}",
+		"no hooks": "{\n\t\"model\": \"x\",\n\t\"env\": {\"A\": \"<b> & c\"}\n}\n",
+	} {
+		with, err := addHooks([]byte(in), bin)
+		if err == nil {
+			with, err = addStatusLine(with, bin)
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var got struct {
+			StatusLine struct{ Type, Command string } `json:"statusLine"`
+		}
+		if json.Unmarshal(with, &got) != nil || got.StatusLine.Type != "command" || got.StatusLine.Command != bin+" limits" {
+			t.Errorf("%s: status line not set\n%s", name, with)
+		}
+		if again, _ := addStatusLine(with, bin); string(again) != string(with) {
+			t.Errorf("%s: adding twice changed it", name)
+		}
+		out, err := removeHooks(with)
+		if in == "" {
+			in = "{}"
+		}
+		if err != nil || strings.Contains(string(out), bin) || !reflect.DeepEqual(parse(string(out)), parse(in)) {
+			t.Errorf("%s: %v\n%s\nwant\n%s", name, err, out, in)
+		}
+	}
+	// a status line of your own is left alone, even one that passes the JSON on to tether
+	for _, own := range []string{`{"statusLine": {"type": "command", "command": "~/bin/line.sh"}}`, `{"statusLine": {"type": "command", "command": "tee >(tether limits) | mine"}}`} {
+		if m, err := missingStatusLine([]byte(own)); err != nil || m {
+			t.Errorf("%s: missing = %v %v", own, m, err)
+		}
+		if out, _ := addStatusLine([]byte(own), bin); string(out) != own {
+			t.Errorf("%s: changed to %s", own, out)
+		}
+		if out, _ := removeHooks([]byte(own)); string(out) != own {
+			t.Errorf("%s: removed to %s", own, out)
+		}
+	}
+	if c := statusLineCommand("/home/u/my bin/tether"); c != "'/home/u/my bin/tether' limits" || !installedStatusLine(c) {
+		t.Errorf("quoted = %q", c)
+	}
+	// uninstall takes out only the exact line install wrote, never one of yours that ends in tether limits
+	for cmd, ours := range map[string]bool{
+		"tether limits": true, "/home/u/.local/bin/tether limits": true, "/x/tether-linux-amd64 limits": true,
+		statusLineCommand("/home/u/it's/tether"): true, statusLineCommand("/home/u/a b/tether"): true,
+		"cat | tether limits": false, "sh -c 'tether limits'": false, "'a'; 'tether' limits": false, "tether limits; mine": false,
+		"mytool limits": false, "tether  limits --x": false, "'/x/tether limits": false, "": false,
+	} {
+		if installedStatusLine(cmd) != ours {
+			t.Errorf("installedStatusLine(%q) = %v", cmd, !ours)
+		}
+		data, _ := json.Marshal(map[string]any{"statusLine": map[string]string{"type": "command", "command": cmd}})
+		out, err := removeHooks(data)
+		if gone := !strings.Contains(string(out), "statusLine"); err != nil || gone != ours {
+			t.Errorf("%q: removed %v (%v)", cmd, gone, err)
+		}
+	}
+	// Settings → Setup's optional note: a line that passes the JSON on to tether, or not
+	for cmd, passes := range map[string]bool{"tether limits": true, statusLineCommand("/home/u/a b/tether"): true, `input=$(cat); tether limits <<<"$input"`: true, "~/bin/line.sh": false, "": false, "tether limitsx": false} {
+		if statusLineRe.MatchString(cmd) != passes {
+			t.Errorf("statusLineRe(%q) = %v", cmd, !passes)
+		}
+	}
+	if _, err := missingStatusLine([]byte("[]")); err == nil {
+		t.Error("an array is not settings")
+	}
+}

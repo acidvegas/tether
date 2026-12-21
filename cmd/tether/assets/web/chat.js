@@ -305,6 +305,7 @@ async function pollChat(v, now) {
 		const s = live.find((x) => x.name === v.name);
 		if (s && data.title) s.title = data.title; // a /rename shows without waiting for the session list
 		viewHeader(v.name, data.state);
+		renderModelChip(v, data.model);
 		contextBar(data.context, data.usage);
 		cacheHint(v, data);
 		loginHints();
@@ -727,7 +728,7 @@ function renderEvent(v, e) {
 	switch (e.k) {
 	case 'queued': {
 		// sent while Claude works: show it now, marked queued, until Claude takes it in
-		const sent = c.pending.find((p) => p.sent && (!e.text || pendingMatch(p, e.text))); // no text: sent during a compaction
+		const sent = c.pending.find((p) => p.sent && (!e.text ? !p.held : pendingMatch(p, e.text))); // no text: sent during a compaction, so not one tether still holds for a model switch
 		if (sent) { // already on screen from the compose box: just mark it queued
 			sent.sent = false;
 			sent.wrap.classList.add('queued');
@@ -820,6 +821,7 @@ function renderEvent(v, e) {
 		if (log.lastElementChild?.classList.contains('flagged')) log.lastElementChild.remove(); // switched twice in a row: the last model is the one answering
 		const d = el('div', 'msg-ai flagged');
 		d.append(el('div', 'msg-body', e.text), stamp(e.ts));
+		if (c.live) chipChat(v.name).flagged = true; // this reply, as it comes in: the model chip doesn't call it a busy fallback (model.js). Not from the first load or older history
 		log.append(d);
 		break;
 	}

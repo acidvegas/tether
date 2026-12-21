@@ -363,7 +363,7 @@ async def check_shells(bench: Bench):
 	rows = bench.page.locator('#shells .shell')
 	row  = rows.filter(has_text='Nap 72')
 	await bench.until(lambda: row.inner_text(), lambda text: 'number 72' in text, 10, 'what the command printed')
-	await row.locator('button').click()
+	await row.locator('.shell-stop').click()
 	await row.wait_for(state='detached', timeout=15_000)
 	assert await rows.filter(has_text='Nap 71').count() and await rows.filter(has_text='Nap 73').count(), 'it stopped another one'
 	await bench.page.click('#shells-close')
@@ -372,9 +372,9 @@ async def check_shells(bench: Bench):
 	await asyncio.sleep(1)
 	await run('tmux', '-L', SOCKET, 'send-keys', '-t', f'={bench.name}:', '-l', 'half a thought') # typed in the terminal
 	await bench.page.click('#view-shells', timeout=10_000)
-	await rows.filter(has_text='Nap 73').locator('button').click()
+	await rows.filter(has_text='Nap 73').locator('.shell-stop').click()
 	await rows.filter(has_text='Nap 73').wait_for(state='detached', timeout=15_000)
-	await rows.filter(has_text='Nap 71').locator('button').click()
+	await rows.filter(has_text='Nap 71').locator('.shell-stop').click()
 	await rows.filter(has_text='Nap 71').wait_for(state='detached', timeout=15_000)
 	await bench.page.click('#shells-close')
 	await bench.last('Done.', 25) # stopping them didn't stop Claude

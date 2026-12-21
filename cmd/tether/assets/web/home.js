@@ -87,6 +87,63 @@ function renderLive() {
 	$('live-panel').hidden = live.length === 0;
 }
 
+// Messages a model switch held but couldn't send because their chat ended (or the name went to a
+// new chat): kept by tether until copied out and discarded here.
+const unsentCards = new Map(); // id -> { card, confirm }
+function renderUnsentHome(list) {
+	const box = $('unsent-panel');
+	const ids = new Set(list.map((r) => r.id));
+	for (const [id, c] of unsentCards) {
+		if (!ids.has(id)) { c.card.remove(); unsentCards.delete(id); }
+	}
+	for (const r of list) {
+		if (unsentCards.has(r.id)) continue;
+		const card = el('div', 'switch-unsent home-unsent');
+		card.setAttribute('role', 'region');
+		const n = r.texts.length;
+		const title = el('p', 'unsent-text', `${n === 1 ? 'A message' : `${n} messages`} for ${r.name} couldn't be sent`);
+		title.id = `unsent-${r.id}`;
+		card.setAttribute('aria-labelledby', title.id);
+		const ul = el('ul', 'unsent-list');
+		ul.append(...r.texts.map((t) => el('li', null, t)));
+		const copy = el('button', 'btn ghost', 'Copy');
+		const discard = el('button', 'btn ghost', 'Discard');
+		copy.type = discard.type = 'button';
+		const actions = el('div', 'unsent-actions');
+		actions.append(discard, copy);
+		card.append(title, el('p', 'unsent-why', r.error || ''), ul, actions);
+		const c = { card, confirm: false };
+		const label = () => { // Discard asks first; Keep backs out
+			discard.classList.toggle('danger', c.confirm);
+			discard.classList.toggle('ghost', !c.confirm);
+			copy.textContent = c.confirm ? 'Keep' : 'Copy';
+			title.textContent = c.confirm ? `Discard ${n === 1 ? 'this message' : `these ${n} messages`}? They won't be sent.` : `${n === 1 ? 'A message' : `${n} messages`} for ${r.name} couldn't be sent`;
+		};
+		copy.onclick = async () => {
+			if (c.confirm) { c.confirm = false; label(); copy.focus(); return; }
+			try { await copyText(r.texts.join('\n\n')); toast('Copied'); } catch { toast("Couldn't copy. Select the text instead."); }
+		};
+		discard.onclick = async () => {
+			if (!c.confirm) { c.confirm = true; label(); copy.focus(); return; } // the safe choice gets focus
+			if (discard.getAttribute('aria-busy')) return;
+			discard.setAttribute('aria-busy', 'true');
+			try {
+				await api('/api/unsent/dismiss', { id: r.id });
+				card.remove();
+				unsentCards.delete(r.id);
+				box.hidden = unsentCards.size === 0;
+			} catch (err) {
+				toast(err.message);
+			} finally {
+				discard.removeAttribute('aria-busy');
+			}
+		};
+		unsentCards.set(r.id, c);
+		box.append(card);
+	}
+	box.hidden = unsentCards.size === 0;
+}
+
 // Recent starts folded; a search opens it so the matches show.
 let recentOpen = false;
 $('recent-toggle').onclick = () => { recentOpen = !recentOpen; renderRecent(); };
@@ -319,6 +376,7 @@ function showSessions(current) {
 		loginExpires = data.loginExpires || 0;
 		loginHints();
 		renderVersion(data.version, data.updates);
+		renderUnsentHome(data.unsent || []);
 		if (view) updateViewState();
 		else { renderLive(); renderRecent(); }
 	} catch { /* the next tick retries */ }
@@ -479,6 +537,7 @@ $('new-search').onkeydown = async (e) => {
 		e.preventDefault();
 		let i = pick.rows[pick.idx] === pick.sel ? pick.idx : pick.rows.indexOf(pick.sel); // a recent folder can be listed twice
 		if (i < 0) i = step > 0 ? (pick.sel === pick.at ? pick.recentN : 0) - 1 : pick.rows.length; // an opened folder goes on to its first entry
+		if (step > 0 && i >= pick.rows.length - 1) { $('new-opts').querySelector('summary').focus(); return; } // past the last folder: on to the model and effort
 		pick.idx = Math.min(Math.max(i + step, 0), pick.rows.length - 1);
 		pick.sel = pick.rows[pick.idx];
 		renderPick();
@@ -506,7 +565,89 @@ async function resume(id, btn) {
 	}
 }
 
+// New-session model, effort and ultracode. The last choice is remembered but the disclosure starts
+// collapsed. With no running session to dry-run against, this is the one place the effort levels
+// come from the client's own list (levelsFor in model-core.js); the server re-checks on submit.
+const NEW_KEY = 'tether.new.choice';
+let newSel = { model: '', effort: '', ultracode: false };
+try { newSel = newChoice(JSON.parse(localStorage.getItem(NEW_KEY))); } catch { /* none saved */ }
+
+function newSeg(host, items, current, pick) {
+	const had = host.contains(document.activeElement); // picked from the keyboard: the focus stays in the row
+	host.replaceChildren();
+	for (const [value, label] of items) {
+		const b = document.createElement('button');
+		b.type = 'button';
+		b.className = 'seg-opt';
+		b.setAttribute('role', 'radio');
+		b.setAttribute('aria-checked', String(value === current));
+		b.tabIndex = value === current ? 0 : -1; // Tab stops once per row, on its choice
+		b.textContent = label;
+		b.onclick = () => pick(value);
+		host.append(b);
+	}
+	if (!host.querySelector('[tabindex="0"]')) host.firstChild.tabIndex = 0;
+	if (had) host.querySelector('[tabindex="0"]').focus();
+}
+
+function renderNewOpts() {
+	newSel = newChoice(newSel);
+	const levels = newSel.model ? levelsFor(newSel.model) : EFFORTS;
+	newSeg($('new-models'), [['', 'Default'], ...MODEL_ALIASES.map((m) => [m, m[0].toUpperCase() + m.slice(1)])], newSel.model, (m) => { newSel.model = m; renderNewOpts(); });
+	$('new-effort-row').hidden = !levels.length;
+	newSeg($('new-efforts'), [['', 'Default'], ...levels.map((l) => [l, l])], newSel.ultracode ? '' : newSel.effort, (e) => { newSel.effort = e; newSel.ultracode = false; renderNewOpts(); });
+	$('new-efforts').classList.toggle('dim', newSel.ultracode);
+	const can = levels.includes('xhigh');
+	const u = $('new-ultra');
+	u.setAttribute('aria-checked', String(newSel.ultracode));
+	u.setAttribute('aria-disabled', String(!can));
+	$('new-ultra-why').hidden = can;
+	// with Model on Default, tether can't tell which levels the default model takes
+	const hint = $('new-default-hint');
+	hint.textContent = 'Applies if your default model supports it.';
+	hint.hidden = !!newSel.model || !(newSel.effort || newSel.ultracode);
+}
+
+$('new-ultra').onclick = () => {
+	if ($('new-ultra').getAttribute('aria-disabled') === 'true') return;
+	newSel.ultracode = !newSel.ultracode;
+	renderNewOpts();
+};
+
+// Keys in the options, which go on from the folder list: Up and Down move between the disclosure and
+// its rows (Up from the top back to the search box), Left and Right pick within a row (Right and Left
+// open and close the disclosure), Tab and Space work as usual, and Enter is the form's Start, as it
+// is in the search box.
+$('new-opts').addEventListener('keydown', (e) => {
+	if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+	const opts = $('new-opts'), summary = opts.querySelector('summary');
+	const rows = () => [summary, ...(opts.open ? [$('new-models'), ...($('new-effort-row').hidden ? [] : [$('new-efforts')]), $('new-ultra')] : [])];
+	const focusRow = (r) => (r.classList.contains('seg') ? r.querySelector('[tabindex="0"]') : r).focus();
+	const at = rows().findIndex((r) => r.contains(document.activeElement));
+	if (at < 0) return;
+	const row = rows()[at];
+	if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+		e.preventDefault();
+		if (e.key === 'ArrowUp' && !at) { $('new-search').focus(); return; } // back to the folders
+		if (!opts.open) opts.open = true; // Down on the closed disclosure opens it
+		focusRow(rows()[Math.min(Math.max(at + (e.key === 'ArrowDown' ? 1 : -1), 0), rows().length - 1)]);
+	} else if (row === summary && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+		e.preventDefault();
+		opts.open = e.key === 'ArrowRight';
+	} else if (row.classList.contains('seg') && ['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) {
+		e.preventDefault();
+		const btns = [...row.children], i = btns.indexOf(document.activeElement);
+		const next = e.key === 'Home' ? btns[0] : e.key === 'End' ? btns[btns.length - 1] : btns[(i + (e.key === 'ArrowRight' ? 1 : -1) + btns.length) % btns.length];
+		next.focus();
+		next.click(); // the row is drawn again with the focus on the new choice (see newSeg)
+	} else if (e.key === 'Enter' && row !== summary) { // the summary's Enter opens and closes it
+		e.preventDefault();
+		$('new-start').click(); // does nothing until a folder is picked
+	}
+});
+
 $('new-btn').onclick = () => {
+	renderNewOpts();
 	$('new-search').value = '';
 	loadDirs();
 	browse('');
@@ -578,7 +719,9 @@ $('new-form').onsubmit = async (e) => {
 	const btn = e.submitter;
 	if (btn) btn.disabled = true;
 	try {
-		const { name } = await api('/api/new', { dir: pick.sel ? `${pick.root}/${pick.sel}` : pick.root });
+		const choice = newChoice(newSel);
+		try { localStorage.setItem(NEW_KEY, JSON.stringify(choice)); } catch { /* private mode */ }
+		const { name } = await api('/api/new', { dir: pick.sel ? `${pick.root}/${pick.sel}` : pick.root, ...choice });
 		$('new-dialog').close();
 		go(name);
 	} catch (err) {

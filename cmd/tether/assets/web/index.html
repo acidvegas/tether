@@ -48,6 +48,8 @@
 
 	<div id="home-login" class="cache-hint login-hint" hidden></div>
 
+	<section id="unsent-panel" class="unsent-panel" aria-label="Unsent messages" hidden></section>
+
 	<section id="live-panel" hidden>
 		<h2 class="section">Live <span class="count" id="live-count">0</span></h2>
 		<div id="live" class="list"></div>
@@ -113,6 +115,7 @@
 		<div id="srv-stt"></div>
 		<div class="set-card">
 			<label class="set-row set-toggle"><span class="set-name">Narrate while working<small>Says what Claude is thinking as it works</small></span><input type="checkbox" id="narrate-on"></label>
+			<label class="set-row set-toggle" id="tapsend-row" hidden><span class="set-name">Send when I stop talking<small>After a tap on the mic. Off, your words wait in the box until you tap Send. Headset and steering wheel presses always send.</small></span><input type="checkbox" id="tapsend-on"></label>
 			<label class="set-row set-toggle" id="wheel-row"><span class="set-name">Steering wheel controls<small>Experimental. Next track talks and sends when you stop; previous says again. Pauses your music.</small></span><input type="checkbox" id="wheel-on"></label>
 		</div>
 	</section>
@@ -145,14 +148,16 @@
 		<span id="view-avatar" class="avatar small" aria-hidden="true"></span>
 		<div class="view-title">
 			<button type="button" id="view-name" class="view-name"></button>
-			<span class="view-sub"><span id="view-proj" class="view-proj"></span><span id="view-git" class="view-git" hidden></span><span id="view-state" class="view-state"></span><button type="button" id="view-shells" class="view-shells" hidden></button></span>
+			<span class="view-sub"><span id="view-proj" class="view-proj"></span><span id="view-git" class="view-git" hidden></span><span id="view-state" class="view-state"></span><button type="button" id="view-shells" class="view-shells" hidden></button><button type="button" id="model-chip" class="model-btn" aria-haspopup="dialog" aria-controls="switch-sheet" hidden></button><button type="button" id="effort-chip" class="model-btn" aria-haspopup="dialog" aria-controls="switch-sheet" hidden></button></span>
 		</div>
+		<span id="model-live" class="sr-only" role="status"></span>
 		<div id="ctx-bar" class="ctx-bar" hidden><span id="limit-warn" class="limit-warn" role="img" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4L2.8 20h18.4zM12 10v4.5M12 17.2v.1"/></svg></span><div class="ctx-track"><div class="ctx-fill"></div><div class="ctx-mark"></div></div><span class="ctx-label"></span></div>
 		<button type="button" id="limit-warn-m" class="icon-btn limit-warn-m" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4L2.8 20h18.4zM12 10v4.5M12 17.2v.1"/></svg></button>
 		<button class="icon-btn" id="menu-btn" title="More" aria-label="More" aria-haspopup="menu">
 			<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>
 		</button>
 		<div id="menu" class="menu" role="menu" hidden>
+			<button id="model-item" class="model-item" role="menuitem" aria-haspopup="dialog" aria-controls="switch-sheet" hidden><span class="label">Model</span><span class="model-now"></span></button>
 			<button id="mode-item" role="menuitem" title="Open terminal"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M12.5 15H17"/></svg><span class="label">Open terminal</span></button>
 			<button id="files-item" role="menuitem"></button>
 			<button id="font-up" role="menuitem" title="Larger text"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19l5-13 5 13M5 14h6M17 8v6M14 11h6"/></svg><span class="label">Larger text</span></button>
@@ -210,13 +215,27 @@
 				<button type="button" id="car-send" class="car-side send" aria-label="Send" title="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg></button>
 			</span>
 		</div>
+		<div id="car-microw" class="car-microw" hidden>
+			<button type="button" id="car-micpick" class="car-chip" aria-label="Microphone: Phone, tap to change" hidden>Phone</button>
+			<p id="car-mic-hint" class="car-mic-hint"></p>
+		</div>
+	</div>
+	<div id="switch-unsent" class="switch-unsent" role="region" aria-labelledby="unsent-text" hidden>
+		<p id="unsent-text" class="unsent-text"></p>
+		<ul id="unsent-list" class="unsent-list"></ul>
+		<div class="unsent-actions">
+			<button type="button" class="btn ghost" id="unsent-discard">Discard</button>
+			<button type="button" class="btn primary" id="unsent-restore">Put back in the message box</button>
+		</div>
 	</div>
 	<form id="compose" class="compose" autocomplete="off">
+		<div id="cmd-list" class="cmd-list" role="listbox" aria-label="Commands" hidden></div>
+		<p id="cmd-status" class="sr-only" role="status" aria-live="polite"></p>
 		<input id="compose-file" type="file" multiple hidden>
 		<button type="button" id="compose-attach-btn" class="round-btn attach" aria-label="Attach photo or file" title="Attach photo or file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg></button>
 		<div class="compose-box">
 			<div id="compose-images" class="compose-images" hidden></div>
-			<textarea id="compose-input" rows="1" placeholder="Message" enterkeyhint="enter" aria-label="Message"></textarea>
+			<textarea id="compose-input" rows="1" placeholder="Message" enterkeyhint="enter" aria-label="Message" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="cmd-list"></textarea>
 		</div>
 		<button type="submit" class="round-btn send" aria-label="Send" title="Send">
 			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg>
@@ -231,6 +250,20 @@
 		<p class="dialog-title">New session</p>
 		<input id="new-search" type="search" placeholder="Search projects" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="search">
 		<div id="new-list" class="pick-list"></div>
+		<details class="new-opts" id="new-opts">
+			<summary>Model and effort</summary>
+			<div class="sheet-row">
+				<span class="sheet-label" id="new-model-label">Model</span>
+				<div class="seg" id="new-models" role="radiogroup" aria-labelledby="new-model-label"></div>
+			</div>
+			<div class="sheet-row" id="new-effort-row" hidden>
+				<span class="sheet-label" id="new-effort-label">Effort</span>
+				<div class="seg" id="new-efforts" role="radiogroup" aria-labelledby="new-effort-label"></div>
+			</div>
+			<button type="button" class="sheet-switch" id="new-ultra" role="switch" aria-checked="false" aria-describedby="new-ultra-why"><span class="sw-text">Ultracode<small>Uses many agents; runs at xhigh.</small></span><span class="sw-track" aria-hidden="true"></span></button>
+			<p id="new-ultra-why" class="sheet-help" hidden>This model can't run ultracode (needs xhigh effort).</p>
+			<p id="new-default-hint" class="sheet-help" hidden></p>
+		</details>
 		<div class="dialog-actions">
 			<button type="button" class="btn ghost" id="new-cancel">Cancel</button>
 			<button type="submit" class="btn primary" id="new-start" disabled>Start</button>
@@ -263,9 +296,8 @@
 </dialog>
 
 <dialog id="shells-dialog" class="dialog shells-dialog">
-	<p class="dialog-title">Running in the background</p>
+	<div class="shells-head"><p class="dialog-title">Running in the background</p><button type="button" class="icon-btn" id="shells-close" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 	<div id="shells"></div>
-	<div class="dialog-actions"><button type="button" class="btn ghost" id="shells-close">Close</button></div>
 </dialog>
 
 <dialog id="rename-dialog" class="dialog">
@@ -288,6 +320,39 @@
 			<button value="ok" class="btn danger">End</button>
 		</div>
 	</form>
+</dialog>
+
+<dialog id="switch-sheet" class="dialog sheet" aria-labelledby="sheet-title">
+	<div class="sheet-body">
+		<h2 id="sheet-title" class="sheet-title">Model and effort</h2>
+		<div id="sheet-pick">
+			<div class="sheet-row" id="sheet-model-row">
+				<div class="seg" id="sheet-models" role="radiogroup" aria-label="Model"></div>
+				<button type="button" class="sheet-more" id="sheet-more" aria-expanded="false" aria-controls="sheet-custom-wrap">Other model…</button>
+				<div id="sheet-custom-wrap" class="sheet-custom" hidden>
+					<input id="sheet-custom" type="text" inputmode="text" maxlength="64" placeholder="opusplan, sonnet[1m], claude-opus-4-6" aria-label="Model alias or id" aria-describedby="sheet-custom-help" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" enterkeyhint="done">
+					<p id="sheet-custom-help" class="sheet-help">Any alias or full model id. Replaces the choice above.</p>
+				</div>
+			</div>
+			<div class="sheet-row" id="sheet-effort-row" hidden>
+				<span class="sheet-label" id="sheet-effort-label">Effort</span>
+				<div class="seg" id="sheet-efforts" role="radiogroup" aria-labelledby="sheet-effort-label" aria-describedby="sheet-effort-note"></div>
+				<p id="sheet-levels-err" class="sheet-help" hidden>Couldn't check this model's effort levels.</p>
+				<p id="sheet-effort-note" class="sheet-help" hidden>Ultracode runs at xhigh.</p>
+			</div>
+			<button type="button" class="sheet-switch" id="sheet-ultra" role="switch" aria-checked="false" aria-describedby="sheet-ultra-why"><span class="sw-text">Ultracode<small>Many agents at once, at xhigh</small></span><span class="sw-track" aria-hidden="true"></span></button>
+			<p id="sheet-ultra-why" class="sheet-help" hidden>This model can't run ultracode (needs xhigh effort).</p>
+			<button type="button" class="sheet-switch" id="sheet-default" role="switch" aria-checked="false"><span class="sw-text">Use for new chats too<small>Becomes your default</small></span><span class="sw-track" aria-hidden="true"></span></button>
+		</div>
+		<p id="sheet-pending" class="sheet-pending" hidden></p>
+		<div class="sheet-warnings" role="status"><ul id="sheet-warnings"></ul></div>
+		<p id="sheet-error" class="sheet-error" role="alert" hidden></p>
+		<div class="sheet-actions">
+			<button type="button" class="btn primary sheet-wide" id="sheet-apply"><span class="btn-spin" aria-hidden="true"></span><span class="label">Switch</span></button>
+			<button type="button" class="btn sheet-wide" id="sheet-cancel" hidden>Cancel switch</button>
+			<button type="button" class="btn sheet-wide" id="sheet-now" hidden>Switch now anyway</button>
+		</div>
+	</div>
 </dialog>
 
 <dialog id="update-dialog" class="dialog update-dialog">
@@ -322,10 +387,15 @@
 <script src="/files.js"></script>
 <script src="/fixes.js"></script>
 <script src="/alerts.js"></script>
+<script src="/car-core.js"></script>
 <script src="/car.js"></script>
 <script src="/keys.js"></script>
 <script src="/settings.js"></script>
 <script src="/docs.js"></script>
+<script src="/model-core.js"></script>
+<script src="/model.js"></script>
+<script src="/complete-core.js"></script>
+<script src="/complete.js"></script>
 <script src="/main.js"></script>
 </body>
 </html>

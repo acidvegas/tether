@@ -200,7 +200,7 @@ document.addEventListener('keydown', (e) => {
 	let start = null;
 	document.addEventListener('touchstart', (e) => {
 		start = null;
-		if (!view || view.mode !== 'chat' || e.touches.length !== 1) return;
+		if (!view || view.mode !== 'chat' || e.touches.length !== 1 || document.querySelector('dialog[open]')) return; // a sheet's own swipes stay in it
 		const { clientX: x, clientY: y } = e.touches[0];
 		if (x < 24 || x > innerWidth - 24) return; // screen edges are the browser's back/forward swipe
 		for (let n = e.target; n instanceof Element; n = n.parentElement) { // code blocks and tables scroll sideways themselves
