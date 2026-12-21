@@ -447,12 +447,12 @@ button.set-row { appearance: none; border: 0; background: none; text-align: left
 .view-name.renaming { font-style: italic; opacity: .7; }
 .view-sub { display: flex; gap: 6px; min-width: 0; font-size: 12.5px; white-space: nowrap; }
 .view-proj, .view-git { flex: none; color: var(--text-2); }
-.view-git { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+.view-git { flex: 0 1000000 auto; overflow: hidden; text-overflow: ellipsis; }
 .view-sub > :not([hidden]):not(:empty) ~ :not([hidden]):not(:empty)::before { content: '·'; margin-right: 6px; color: var(--text-2); font-weight: 400; }
 .view-shells { padding: 0; border: 0; background: none; color: var(--ok); font: inherit; cursor: pointer; }
 .view-state.background { cursor: pointer; }
 .view-shells:hover, .view-state.background:hover { text-decoration: underline; text-underline-offset: 3px; }
-.view-state { min-width: 0; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
+.view-state { flex: none; max-width: 7em; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
 .view-state.working, .view-state.background { color: var(--ok); }
 .view-state.waiting { color: var(--danger); font-weight: 600; }
 
@@ -1087,15 +1087,22 @@ pre.has-copy { position: relative; padding-top: 30px; }
 	.ctx-label { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 }
 
-/* ---------- model button and its dropdown ---------- */
+/* ---------- model and effort, and their menu ---------- */
 
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
-/* the chat's model and effort, beside the other actions; a spinner while a switch is under way */
+/* the chat's model and effort, after its state: each opens its part of the menu. The padding makes room for a finger */
+.model-btn { flex: none; margin: -8px 0; padding: 8px 0; border: 0; background: none; color: var(--text-2); font: inherit; cursor: pointer; touch-action: manipulation; }
+.model-btn:hover, .model-btn[aria-expanded="true"] { color: var(--text); }
+.model-btn.busy, .model-btn:focus-visible { outline: none; color: var(--accent-hi); }
+.view-proj { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; } /* gives way once the branch has, which shrinks first */
+@media (min-width: 900px) {
+	.view-state { max-width: 14em; }
+	.view-bar .menu { margin-left: auto; }
+	.view[data-mode="chat"] .view-bar:has(.ctx-bar:not([hidden])) .view-title { max-width: calc(50% - 141px - 100px); } /* clear of the context bar in the middle */
+}
 .view[data-mode="term"] .model-btn, .view[data-mode="files"] .model-btn, .model-btn[hidden] { display: none; } /* chat only, like the context bar */
-.model-btn.busy svg { display: none; }
-.model-btn.busy .btn-spin { display: block; width: 18px; height: 18px; }
-@media (min-width: 900px) { .model-btn { margin-right: 2px; color: var(--text-2); } .model-btn:hover { background: var(--surface-2); color: var(--text); } }
+.sheet[data-part="effort"] #sheet-model-row, .sheet[data-part="effort"] #sheet-effort-label, .sheet[data-part="model"] #sheet-effort-row, .sheet[data-part="model"] #sheet-ultra, .sheet[data-part="model"] #sheet-ultra-why { display: none; }
 
 /* messages held during a switch that couldn't be sent: put back or discard */
 .switch-unsent { flex: none; padding: 10px 12px; font-size: 14px; color: var(--text); background: var(--surface-2); border-top: 1px solid var(--line); }
@@ -1112,7 +1119,7 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .home-unsent .unsent-list { max-height: 12em; }
 .home-unsent .unsent-list li { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 
-/* opens under its button (placed by model.js), over a clear backdrop: a tap outside closes it */
+/* opens under what was tapped (placed by model.js), over a clear backdrop: a tap outside closes it */
 .dialog.sheet { position: fixed; margin: 0; width: min(320px, calc(100vw - 16px)); padding: 0; overflow: hidden; border-radius: 16px; animation: sheet-fade 0.12s ease-out; }
 .dialog.sheet::backdrop { background: none; }
 .sheet-body { max-height: inherit; overflow-y: auto; overscroll-behavior: contain; padding: 12px 12px 0; }

@@ -1,6 +1,6 @@
 // tether - Developed by acidvegas in JavaScript (https://github.com/acidvegas)
 // cmd/tether/assets/web/model.js
-// The model button in the chat header and its dropdown: pick a model, effort and ultracode for
+// The model and effort in the chat header and their menu: pick a model, effort and ultracode for
 // this chat, see what the switch costs, and apply it. Tether restarts Claude Code on the same
 // conversation with the new flags (or types the ultracode toggle); it only says "Switched"
 // once Claude Code's status line reports the new model.
@@ -40,7 +40,8 @@ function modelNotice(name, text) {
 // renderModelChip draws the chip from the chat poll's model block; null hides it.
 function renderModelChip(v, m) {
 	const chip = $('model-chip');
-	if (!v || !m) { chip.hidden = true; return; }
+	const effort = $('effort-chip');
+	if (!v || !m) { chip.hidden = effort.hidden = true; return; }
 	const st = chipChat(v.name);
 	const prev = st.status;
 	const status = m.status || '';
@@ -93,16 +94,25 @@ function renderModelChip(v, m) {
 		text = ws.some((w) => w.kind === 'background') ? 'Switch pending: waiting for background work'
 			: ws.some((w) => w.kind === 'queued') ? 'Switch pending: waiting for queued messages'
 			: 'Switch pending'; // "Switching…" is the restart itself
-	} else if (status === 'switching') text = 'Switching…';
+		chip.title = text;
+		text = 'Switch pending'; // why is in the tooltip and the menu
+	} else if (status === 'switching') chip.title = text = 'Switching…';
 	else {
 		busy = false;
-		text = `Model: ${modelLabel(m) || 'not reported yet'}`; // until the status line first reports
+		text = shortName(m.name, m.id) || 'Model'; // until the status line first reports
 	}
 	chip.hidden = false;
 	chip.classList.toggle('busy', busy);
 	if (busy) chip.setAttribute('aria-busy', 'true');
 	else chip.removeAttribute('aria-busy');
-	if (chip.title !== text) { chip.title = text; chip.setAttribute('aria-label', text); }
+	if (!busy) chip.title = 'Change model';
+	setText(chip, text);
+	chip.setAttribute('aria-label', busy ? chip.title : `Model: ${text}`);
+	const level = m.ultracode ? 'ultracode' : m.effort;
+	effort.hidden = busy || !level;
+	effort.title = 'Change effort';
+	setText(effort, level || '');
+	effort.setAttribute('aria-label', `Effort: ${level}`);
 
 	renderUnsent(v, m);
 	if (sheet.open && sheet.name === v.name) sheetSync(m);
@@ -199,7 +209,9 @@ let dryTimer = 0, drySeq = 0, dryDue = false, applying = false;
 const MODEL_LABELS = { fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' };
 
 // openSwitchSheet opens the sheet for a chat, prefilled from /model or /effort typed in the compose box.
-function openSwitchSheet(v, prefill) {
+// part shows only the 'model' or the 'effort' choices, under the one that was tapped.
+let sheetFrom = null; // what it opened under, which gets the focus back
+function openSwitchSheet(v, prefill, part = '') {
 	if (!v) return;
 	const st = chipChat(v.name);
 	const m = st.m || { id: '', name: '', effort: '', ultracode: false };
@@ -232,15 +244,18 @@ function openSwitchSheet(v, prefill) {
 		sheetDry(0);
 	}
 	$('sheet-pick').hidden = sheet.mode !== 'pick';
-	setText($('sheet-title'), sheet.mode === 'pick' ? 'Model and effort' : 'Switch pending');
-	const at = $('model-chip').getBoundingClientRect(); // under the button, its right edge on the button's
+	if (sheet.mode === 'pending') part = '';
+	sheet.dataset.part = part;
+	setText($('sheet-title'), sheet.mode === 'pending' ? 'Switch pending' : { model: 'Model', effort: 'Effort' }[part] || 'Model and effort');
+	sheetFrom = $(part === 'effort' ? 'effort-chip' : 'model-chip');
+	sheetFrom.setAttribute('aria-expanded', 'true');
+	const at = sheetFrom.getBoundingClientRect();
 	sheet.style.top = `${at.bottom + 6}px`;
-	sheet.style.right = `${Math.max(8, document.documentElement.clientWidth - at.right)}px`;
-	sheet.style.left = 'auto';
 	sheet.style.maxHeight = `calc(100dvh - ${at.bottom + 14}px)`;
 	if (!sheet.open) sheet.showModal();
+	sheet.style.left = `${Math.max(8, Math.min(at.left - 12, document.documentElement.clientWidth - sheet.offsetWidth - 8))}px`;
 	const first = sheet.mode === 'pick' // a choice, not the text field: no keyboard popping up on a phone
-		? $('sheet-models').querySelector('[tabindex="0"]')
+		? $(part === 'effort' ? 'sheet-efforts' : 'sheet-models').querySelector('[tabindex="0"]')
 		: [$('sheet-cancel'), $('sheet-now')].find((b) => !b.hidden); // the safe choice first
 	if (first) first.focus({ preventScroll: true });
 }
@@ -257,15 +272,16 @@ sheet.addEventListener('close', () => {
 	sheet.mode = '';
 	sheetPick = null;
 	sheetBusy(false);
-	const chip = $('model-chip');
-	if (view && view.name === sheet.name && !chip.hidden) chip.focus({ preventScroll: true });
+	sheetFrom?.setAttribute('aria-expanded', 'false');
+	if (view && view.name === sheet.name && sheetFrom && !sheetFrom.hidden) sheetFrom.focus({ preventScroll: true });
 });
 // The backdrop (the body fills the dialog, so only the backdrop targets it): pressed and let go
 // there, not a drag that started inside the sheet and ended outside it.
 let downOnBackdrop = false;
 sheet.addEventListener('pointerdown', (e) => { downOnBackdrop = e.target === sheet; });
 sheet.addEventListener('click', (e) => { if (e.target === sheet && downOnBackdrop) closeSwitchSheet(); downOnBackdrop = false; });
-$('model-chip').onclick = () => { if (view) openSwitchSheet(view); };
+$('model-chip').onclick = () => { if (view) openSwitchSheet(view, null, 'model'); };
+$('effort-chip').onclick = () => { if (view) openSwitchSheet(view, null, 'effort'); };
 
 function sheetError(text) {
 	const e = $('sheet-error');
@@ -478,7 +494,7 @@ $('sheet-apply').onclick = async () => {
 	try {
 		const d = await api('/api/switch', { name, ...req });
 		if (d.status === 'pending') localStorage.setItem(pendingKey(name), JSON.stringify({ ...req, at: Date.now() }));
-		closeSwitchSheet(); // the button spins from the next poll on
+		closeSwitchSheet(); // the header says so from the next poll on
 		if (view?.name === name && view.mode === 'chat') pollChat(view, true);
 	} catch (err) {
 		applying = false;
