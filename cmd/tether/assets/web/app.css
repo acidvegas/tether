@@ -469,7 +469,7 @@ button.set-row { appearance: none; border: 0; background: none; text-align: left
 .view-sub { display: flex; gap: 6px; min-width: 0; font-size: 12.5px; white-space: nowrap; }
 .view-proj, .view-git { flex: none; color: var(--text-2); }
 .view-git { flex: 0 1000000 auto; overflow: hidden; text-overflow: ellipsis; }
-.view-sub > :not([hidden]):not(:empty) ~ :not([hidden]):not(:empty)::before { content: '·'; margin-right: 6px; color: var(--text-2); font-weight: 400; }
+.view-sub > :not([hidden]):not(:empty) ~ :not([hidden]):not(:empty)::before { content: '·'; display: inline-block; margin-right: 6px; color: var(--text-2); font-weight: 400; } /* inline-block: not underlined with what follows */
 .view-shells { padding: 0; border: 0; background: none; color: var(--ok); font: inherit; cursor: pointer; }
 .view-state.background { cursor: pointer; }
 .view-shells:hover, .view-state.background:hover { text-decoration: underline; text-underline-offset: 3px; }
