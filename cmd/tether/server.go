@@ -274,11 +274,41 @@ var buildID = sync.OnceValue(func() string {
 	return hex.EncodeToString(h.Sum(nil)[:8])
 })
 
-// handler wraps the routes in what every request goes through, outermost first: the host and
-// cross-site checks, the share gate (before the sign-in, so a link from another site never gets
-// even the sign-in page), the sign-in, then compression and caching.
+// handler wraps the routes in what every request goes through, outermost first: the limit on stalled
+// ones, the host and cross-site checks, the share gate (before the sign-in, so a link from another
+// site never gets even the sign-in page), the sign-in, then compression and caching.
 func (s *server) handler(mux http.Handler) http.Handler {
-	return s.guard(shareGate(s.auth(slim(mux))))
+	return stalled(s.guard(shareGate(s.auth(slim(mux)))))
+}
+
+// bodyIdle is how long a request may take to send more of its body. A variable for the tests.
+var bodyIdle = 30 * time.Second
+
+// stalled gives up on a request that stops sending halfway, which would otherwise hold its connection
+// for good, also without signing in. A slow upload that's still coming in can take as long as it needs.
+func stalled(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength != 0 {
+			b := &idleBody{r.Body, http.NewResponseController(w)}
+			b.conn.SetReadDeadline(time.Now().Add(bodyIdle)) // also when nothing reads it: the server does, afterwards
+			r.Body = b
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+type idleBody struct {
+	io.ReadCloser
+	conn *http.ResponseController
+}
+
+func (b *idleBody) Read(p []byte) (int, error) {
+	b.conn.SetReadDeadline(time.Now().Add(bodyIdle))
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF { // all there: the answer may take longer
+		b.conn.SetReadDeadline(time.Time{})
+	}
+	return n, err
 }
 
 // guard rejects requests for unknown Host names (DNS rebinding) and cross-site writes,

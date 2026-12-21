@@ -16,6 +16,7 @@ import (
 	"image/png"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1104,6 +1105,59 @@ func TestNewerReleases(t *testing.T) {
 	}
 	if got, _ := publishedReleases(data); len(got) != 4 || got[3].Tag != "v1.2.0" { // the changelog has the old ones too
 		t.Fatalf("published: got %+v", got)
+	}
+}
+
+func TestStalledRequest(t *testing.T) {
+	bodyIdle = 300 * time.Millisecond
+	defer func() { bodyIdle = 30 * time.Second }()
+	s := &server{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/login", func(w http.ResponseWriter, r *http.Request) {
+		if data, err := io.ReadAll(r.Body); err != nil || len(data) != 8 {
+			httpError(w, errors.New("cut off"), http.StatusBadRequest)
+			return
+		}
+		select { // a slow answer isn't a stalled request
+		case <-r.Context().Done():
+			t.Error("given up while answering")
+		case <-time.After(3 * bodyIdle):
+		}
+		writeJSON(w, map[string]bool{"ok": true})
+	})
+	srv := httptest.NewServer(s.handler(mux))
+	defer srv.Close()
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	send := func(path, kind string, parts ...string) (answer string, took time.Duration) {
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		start := time.Now()
+		fmt.Fprintf(c, "POST %s HTTP/1.1\r\nHost: %s\r\nOrigin: %s\r\nContent-Type: %s\r\nContent-Length: 8\r\nConnection: close\r\n\r\n", path, addr, srv.URL, kind)
+		for i, p := range parts {
+			if i > 0 {
+				time.Sleep(2 * bodyIdle / 3)
+			}
+			io.WriteString(c, p)
+		}
+		c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		data, err := io.ReadAll(c)
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Errorf("%s: still held open", path)
+		}
+		answer, _, _ = strings.Cut(string(data), "\r\n")
+		return answer, time.Since(start)
+	}
+	if a, took := send("/api/login", "application/json", "{"); !strings.Contains(a, "400") || took > 2*time.Second {
+		t.Errorf("stalled: %q after %v", a, took)
+	}
+	if a, took := send("/api/login", "text/plain", "{"); !strings.Contains(a, "403") || took > 2*time.Second { // refused without reading it
+		t.Errorf("stalled and refused: %q after %v", a, took)
+	}
+	if a, _ := send("/api/login", "application/json", "ab", "cd", "ef", "gh"); !strings.Contains(a, "200") {
+		t.Errorf("slow but coming in: %q", a)
 	}
 }
 
