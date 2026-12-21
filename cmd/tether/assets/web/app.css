@@ -1095,10 +1095,15 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .model-btn { flex: none; margin: -8px 0; padding: 8px 0; border: 0; background: none; color: var(--text-2); font: inherit; cursor: pointer; touch-action: manipulation; }
 .model-btn:hover, .model-btn[aria-expanded="true"] { color: var(--text); }
 .model-btn.busy, .model-btn:focus-visible { outline: none; color: var(--accent-hi); }
+.menu .model-item { display: flex; justify-content: space-between; gap: 18px; white-space: nowrap; }
+.model-now { color: var(--text-2); }
+.menu .model-item[hidden], .view[data-mode="term"] .model-item, .view[data-mode="files"] .model-item { display: none; }
+@media (max-width: 899px) { .model-btn:not(.busy) { display: none; } } /* phones: in the menu instead, but a switch under way still shows */
 .view-proj { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; } /* gives way once the branch has, which shrinks first */
 @media (min-width: 900px) {
 	.view-state { max-width: 14em; }
 	.view-bar .menu { margin-left: auto; }
+	.view-bar .menu .model-item { display: none; }
 	.view[data-mode="chat"] .view-bar:has(.ctx-bar:not([hidden])) .view-title { max-width: calc(50% - 141px - 100px); } /* clear of the context bar in the middle */
 }
 .view[data-mode="term"] .model-btn, .view[data-mode="files"] .model-btn, .model-btn[hidden] { display: none; } /* chat only, like the context bar */

@@ -41,7 +41,8 @@ function modelNotice(name, text) {
 function renderModelChip(v, m) {
 	const chip = $('model-chip');
 	const effort = $('effort-chip');
-	if (!v || !m) { chip.hidden = effort.hidden = true; return; }
+	const item = $('model-item'); // the same in the phone's menu
+	if (!v || !m) { chip.hidden = effort.hidden = item.hidden = true; return; }
 	const st = chipChat(v.name);
 	const prev = st.status;
 	const status = m.status || '';
@@ -109,6 +110,8 @@ function renderModelChip(v, m) {
 	setText(chip, text);
 	chip.setAttribute('aria-label', busy ? chip.title : `Model: ${text}`);
 	const level = m.ultracode ? 'ultracode' : m.effort;
+	item.hidden = false;
+	setText(item.querySelector('.model-now'), busy || !level ? text : `${text} · ${level}`);
 	effort.hidden = busy || !level;
 	effort.title = 'Change effort';
 	setText(effort, level || '');
@@ -248,6 +251,7 @@ function openSwitchSheet(v, prefill, part = '') {
 	sheet.dataset.part = part;
 	setText($('sheet-title'), sheet.mode === 'pending' ? 'Switch pending' : { model: 'Model', effort: 'Effort' }[part] || 'Model and effort');
 	sheetFrom = $(part === 'effort' ? 'effort-chip' : 'model-chip');
+	if (!sheetFrom.offsetParent) sheetFrom = $('menu-btn'); // on a phone they're in its menu
 	sheetFrom.setAttribute('aria-expanded', 'true');
 	const at = sheetFrom.getBoundingClientRect();
 	sheet.style.top = `${at.bottom + 6}px`;
@@ -281,6 +285,7 @@ let downOnBackdrop = false;
 sheet.addEventListener('pointerdown', (e) => { downOnBackdrop = e.target === sheet; });
 sheet.addEventListener('click', (e) => { if (e.target === sheet && downOnBackdrop) closeSwitchSheet(); downOnBackdrop = false; });
 $('model-chip').onclick = () => { if (view) openSwitchSheet(view, null, 'model'); };
+$('model-item').onclick = () => { if (view) openSwitchSheet(view); };
 $('effort-chip').onclick = () => { if (view) openSwitchSheet(view, null, 'effort'); };
 
 function sheetError(text) {
