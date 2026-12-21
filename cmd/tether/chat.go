@@ -1250,7 +1250,11 @@ func panePrompt(name string) (Prompt, bool) {
 	if err != nil {
 		return Prompt{}, false
 	}
-	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	return screenPrompt(strings.Split(strings.TrimRight(out, "\n"), "\n"))
+}
+
+// screenPrompt is what the screen asks, a menu or the folder trust screen.
+func screenPrompt(lines []string) (Prompt, bool) {
 	if p, ok := parsePrompt(lines); ok {
 		return p, true
 	}

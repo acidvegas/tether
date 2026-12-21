@@ -385,7 +385,8 @@ async def check_shells(bench: Bench):
 async def check_trust(bench: Bench):
 	'''A folder Claude Code hasn't opened yet asks to be trusted, as a card.'''
 
-	await bench.card('Do you trust this folder?', 25)
+	await bench.until(bench.screen, lambda screen: 'trust this folder' in screen, 25, 'the trust screen')
+	await bench.card('Do you trust this folder?', 4) # the page is told, and doesn't wait for its next look 15s later
 	await bench.pick('Yes, I trust this folder')
 	await bench.until(bench.screen, lambda screen: 'Claude Code v' in screen and '❯' in screen, 20, "Claude Code's message box")
 	await asyncio.sleep(1)

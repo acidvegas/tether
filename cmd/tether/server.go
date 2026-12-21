@@ -1352,7 +1352,7 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-		if p, ok := parsePrompt(lines); ok {
+		if p, ok := screenPrompt(lines); ok {
 			sig += fmt.Sprint(p.Question, p.cancel)
 		}
 		return sig
