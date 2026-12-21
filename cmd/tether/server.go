@@ -1008,6 +1008,7 @@ func once(next http.HandlerFunc) http.HandlerFunc {
 		}
 		onces.Unlock()
 		if again {
+			w.Header().Set("X-Repeat", "1")
 			select {
 			case <-c.done:
 			case <-r.Context().Done():

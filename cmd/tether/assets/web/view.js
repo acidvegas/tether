@@ -552,6 +552,7 @@ async function flushOutbox() {
 			outboxShown.delete(item.id);
 			if (p?.slash && view) { unshowSent(view, p); if (r.data?.held) markHeld(null); }
 			else if (r.data?.held) markHeld(p?.wrap.isConnected ? p : null); // a model switch is pending: tether sends it after
+			else if (r.repeat && view?.chat?.pending.includes(p) && view.chat.said.some((text) => pendingMatch(p, text))) unshowSent(view, p); // the chat had it from the transcript already
 			else if (p?.wrap.isConnected && p.wrap.classList.contains('queued') && view?.chat?.pending.includes(p) && p.sent) {
 				p.wrap.classList.remove('queued', 'unsent');
 				p.wrap.querySelector('.msg-time').replaceWith(stamp(new Date().toISOString()));

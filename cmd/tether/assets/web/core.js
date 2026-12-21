@@ -124,7 +124,7 @@ async function ask(path, { body, id, etag, wait = 15000, ctl = new AbortControll
 			parts.push(value);
 		}
 		if (res.status === 401) { signIn(); throw new Error('signed out'); }
-		const r = { ok: res.ok, status: res.status, etag: res.headers.get('ETag'), data: {} };
+		const r = { ok: res.ok, status: res.status, etag: res.headers.get('ETag'), repeat: res.headers.has('X-Repeat'), data: {} }; // repeat: the server had it already
 		const gone = res.status >= 502 && res.status <= 504; // the proxy is up, tether isn't
 		if (res.status !== 304) {
 			try { r.data = JSON.parse(await new Blob(parts).text()); } catch { if (res.ok || gone) throw new Error('not tether'); }

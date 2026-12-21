@@ -214,7 +214,7 @@ for (const type of ['pointerdown', 'keydown', 'wheel', 'touchmove', 'scroll']) d
 
 function startChat(v) {
 	if (!v.chat) {
-		const c = v.chat = { offset: -1, transcript: null, tools: new Map(), asks: new Map(), timer: 0, busy: false, state: '', live: false, group: null, prevTS: 0, pending: [], turn: [] };
+		const c = v.chat = { offset: -1, transcript: null, tools: new Map(), asks: new Map(), timer: 0, busy: false, state: '', live: false, group: null, prevTS: 0, pending: [], said: [], turn: [] }; // said: your messages in the transcript that had no bubble yet
 		$('chat-log').classList.add('loading'); // a big spinner until the backlog is drawn
 		c.busy = true; // what this device kept of it comes first, then what's new
 		savedChat(v.name).then((kept) => {
@@ -245,6 +245,7 @@ function drawChat(v, data) {
 		c.prevTS = 0;
 		c.followed = null;
 		c.pending = [];
+		c.said = [];
 		c.cacheSeen = new Set();
 		c.turn = [];
 		c.transcript = data.transcript;
@@ -778,6 +779,7 @@ function renderEvent(v, e) {
 		wrap.append(bubble);
 		log.append(wrap);
 		c.pending.push({ text: e.text, wrap, ts: e.ts });
+		c.said.push(e.text.trim());
 		break;
 	}
 	case 'cache': { // a reply that re-sent its context uncached: one line per reply, which spans several transcript lines
@@ -812,9 +814,10 @@ function renderEvent(v, e) {
 				p.wrap.querySelector('.msg-time').before(chatImage(v, e.img));
 			}
 			p.wrap.querySelector('.msg-time').replaceWith(stamp(e.ts || p.ts));
-			log.append(p.wrap);
+			log.append(p.wrap, ...c.pending.map((q) => q.wrap)); // the ones still waiting stay under it
 			break;
 		}
+		if (e.text) c.said.push(e.text.trim());
 		const wrap = el('div', 'msg-user-wrap');
 		const up = uploadImages(v, e.text && e.img ? dropImageTags(e.text) : e.text || '');
 		const bubble = userBubble(up.text);

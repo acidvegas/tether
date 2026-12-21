@@ -204,22 +204,33 @@ async def check_connection(bench: Bench):
 
 	async def lose(route):
 		'''
-		Let the request through and lose its answer.
+		Let the request through, lose its answer and the connection.
 
 		:param route: The request.
 		'''
 
+		await bench.page.route('**/api/**', lambda route: route.abort()) # before it's tried again
 		await route.fetch()
 		await route.abort()
+
+	async def late(route):
+		'''
+		Let the request through once the page has drawn the history, which has the first message.
+
+		:param route: The request.
+		'''
+
+		await asyncio.sleep(2)
+		await route.continue_()
 
 	await bench.page.route('**/api/send', lose, times=1)
 	await bench.send('the answer is lost')
 	await bench.until(lambda: bench.page.inner_text('#chat-log'), lambda text: 'Waiting for connection' in text, 10, 'the message to wait')
-	await bench.page.route('**/api/**', lambda route: route.abort()) # before it's tried again
 	for text in ('written first', 'written second'):
 		await bench.send(text)
 	await bench.until(lambda: bench.page.inner_text('#chat-log'), lambda text: text.count('Waiting for connection') == 3, 10, 'all three messages to wait')
 	await bench.page.unroute('**/api/**')
+	await bench.page.route('**/api/send', late, times=1)
 	await bench.page.reload()
 	await bench.until(lambda: bench.page.evaluate('outbox().length'), lambda left: left == 0, 20, 'the messages to go out')
 	await bench.last('Done.')
