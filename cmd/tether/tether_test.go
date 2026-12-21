@@ -2432,14 +2432,14 @@ func TestSwitchWarnings(t *testing.T) {
 		if w := has(ws, "ultracode"); w == nil || !strings.HasSuffix(w.Text, "You're at 4% of your 5-hour limit.") {
 			t.Fatalf("ultracode %v", w)
 		}
-		if has(ws, "cache") != nil || has(ws, "reset") != nil || needsRestart(opus, false, req) {
+		if has(ws, "cache") != nil || needsRestart(opus, false, req) {
 			t.Fatalf("restart-only warnings: %v", ws)
 		}
 	})
 	t.Run("alias with ultracode only", func(t *testing.T) {
 		req := SwitchReq{Model: "opus", Effort: "high", Ultracode: true}
 		ws := switchWarnings(SwitchInput{Cur: opus, Req: req, TargetID: opus.ID, Cache: fresh, Now: now})
-		if has(ws, "reset") != nil || has(ws, "cache") != nil {
+		if has(ws, "cache") != nil {
 			t.Fatalf("%v", ws)
 		}
 	})
@@ -2469,11 +2469,11 @@ func TestSwitchWarnings(t *testing.T) {
 			t.Fatal(got)
 		}
 	})
-	t.Run("default and reset", func(t *testing.T) {
+	t.Run("default", func(t *testing.T) {
 		in := base()
 		in.Req.MakeDefault = true
 		ws := switchWarnings(in)
-		if has(ws, "reset") == nil || has(ws, "default") == nil || !needsRestart(opus, false, in.Req) {
+		if has(ws, "default") == nil || !needsRestart(opus, false, in.Req) {
 			t.Fatalf("%v", ws)
 		}
 	})

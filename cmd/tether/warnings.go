@@ -130,9 +130,6 @@ func switchWarnings(in SwitchInput) []Warning {
 	}
 	mChanged := modelChanged(in.Cur, target)
 	eChanged := effortChanged(in.Cur, in.Req.Effort)
-	resolved := in.Req
-	resolved.Model = target
-	restart := switchRestarts(in.Cur, in.CurUltracode, resolved) // a request that changes nothing restarts nothing
 
 	if in.Waiting {
 		add("waiting", "Answer Claude's question first.", true)
@@ -161,9 +158,6 @@ func switchWarnings(in SwitchInput) []Warning {
 		if !expired {
 			add("cache", "First reply after switching will be slower and use more of your limit.", false)
 		}
-	}
-	if restart {
-		add("reset", "Permissions you allowed for this session and folders added with /add-dir will be reset.", false)
 	}
 	if in.Req.Ultracode && !in.CurUltracode {
 		add("ultracode", fmt.Sprintf("Ultracode runs many agents and uses your limit faster. You're at %d%% of your 5-hour limit.", int(math.Round(in.LimitPct))), false)
