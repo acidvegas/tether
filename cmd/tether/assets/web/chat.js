@@ -70,7 +70,7 @@ function cacheHint(v, data) {
 		const act = (label, cmd) => {
 			const b = el('button', 'cache-hint-btn', label);
 			b.type = 'button';
-			b.onclick = () => { h.hidden = true; $('compose-input').value = cmd; $('compose').requestSubmit(); };
+			b.onclick = () => { h.hidden = true; resend(cmd); };
 			return b;
 		};
 		const x = el('button', 'cache-hint-x', '✕');
@@ -272,7 +272,7 @@ async function pollChat(v, now) {
 	c.busy = true;
 	c.asked = Date.now();
 	c.ctl = new AbortController();
-	let failed = true;
+	let failed = true, more = false; // more: a long backlog comes in parts
 	try {
 		const q = new URLSearchParams({ name: v.name, offset: c.offset, transcript: c.transcript || '', idle: ((Date.now() - lastInput) / 1000).toFixed(1) });
 		if (carOn(v.name)) q.set('car', '1'); // the server starts the spoken summary as soon as a turn ends
@@ -296,8 +296,9 @@ async function pollChat(v, now) {
 			if (last?.matches('.tool-item, .think-item')) { last.open = true; c.followed = last; }
 		}
 		c.offset = data.offset;
+		more = !!data.more;
 		c.state = data.state;
-		if (turnDone(data.state) && c.turn?.length) showTurnEdits(v.name, c.turn); // the live turn only: older history (loadOlder) never feeds c.turn
+		if (!more && turnDone(data.state) && c.turn?.length) showTurnEdits(v.name, c.turn); // the live turn only: older history (loadOlder) never feeds c.turn
 		if (data.state !== 'working' || COMPACTING_RE.test(data.activity || '')) endGroup(v); // turn over, or compacting: fold it
 		else if (c.group && !c.group.opened) c.group.el.open = c.group.opened = true; // running: open once, so you see it work; closing it yourself sticks
 		const empty = log.querySelector(':scope > .chat-empty');
@@ -318,7 +319,7 @@ async function pollChat(v, now) {
 		if (nearBottom) box.scrollTop = box.scrollHeight;
 		else if (data.events.length) $('jump').classList.add('new');
 		if (!c.live && box.scrollTop < 400) await loadOlder(v); // first load too short to scroll: fill the screen from further back
-		c.live = true;
+		c.live ||= !more; // the rest of the backlog isn't new either
 		if ($('chat-log').classList.contains('loading')) {
 			$('chat-log').classList.remove('loading');
 			box.scrollTop = box.scrollHeight; // the status line just appeared under the backlog
@@ -327,7 +328,7 @@ async function pollChat(v, now) {
 		c.busy = false;
 		const again = c.again;
 		c.again = false;
-		if (v === view && v.mode === 'chat' && !v.ended) c.timer = setTimeout(() => pollChat(v), again ? 0 : failed ? 3000 : events.ok ? 15000 : c.state === 'working' ? 800 : 2000);
+		if (v === view && v.mode === 'chat' && !v.ended) c.timer = setTimeout(() => pollChat(v), again || more ? 0 : failed ? 3000 : events.ok ? 15000 : c.state === 'working' ? 800 : 2000);
 	}
 }
 

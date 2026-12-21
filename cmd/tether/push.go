@@ -168,13 +168,10 @@ func startUnpush(name string) {
 	}
 }
 
-// pushPriority is the ntfy priority for an alert kind: 5 (urgent) rings through for a question or an
-// error, 3 (default) stays quiet for a finished turn, and 4 (high) is for everything else.
+// pushPriority is the ntfy priority for an alert kind: 3 (default) for a finished turn, which can
+// wait, and 4 (high) for everything else.
 func pushPriority(kind string) int {
-	switch kind {
-	case pushNeeds, pushError:
-		return 5
-	case pushDone:
+	if kind == pushDone {
 		return 3
 	}
 	return 4

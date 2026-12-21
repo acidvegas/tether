@@ -7,30 +7,35 @@
 
 const turnCards = new Set(); // cards being fetched, so a poll doesn't start a second one
 
-// Puts the card after the chat's last element, once per turn. Not for a turn still working (chat.js asks only when it's over).
+// Puts the card after the chat's last element, once per turn; it's drawn again when the turn went on and changed more files. Not for a turn still working (chat.js asks only when it's over).
 async function showTurnEdits(name, events) {
 	const key = turnKey(events), files = turnEdits(events), log = $('chat-log');
 	if (!key || !files.length || !log) return;
-	const id = `${name}\0${key}`;
-	if (turnCards.has(id) || [...log.querySelectorAll('.turn-edits')].some((d) => d.dataset.turn === key)) return;
+	const id = `${name}\0${key}`, list = files.join('\n');
+	const drawn = () => [...log.querySelectorAll('.turn-edits')].find((d) => d.dataset.turn === key);
+	if (turnCards.has(id) || drawn()?.dataset.files === list) return;
 	turnCards.add(id);
 	const anchor = log.lastElementChild;
 	let changes = null; // not a repo, or no answer: the files without counts
 	try { changes = (await api(`/api/files/changes?${new URLSearchParams({ name })}`)).changes || null; } catch { /* listed without counts */ }
 	turnCards.delete(id);
-	if (!log.isConnected || view?.name !== name || log.querySelector(`.turn-edits[data-turn="${CSS.escape(key)}"]`)) return;
-	const card = turnCard(name, key, editRows(files, changes));
+	if (!log.isConnected || view?.name !== name) return;
+	const old = drawn(), card = turnCard(name, key, editRows(files, changes));
+	card.dataset.files = list;
+	card.open = !!old?.open;
 	const box = $('chat'), follow = view.chat?.stuck !== false;
 	if (anchor?.isConnected && anchor.parentNode === log) anchor.after(card); else log.append(card);
+	old?.remove();
 	if (follow && box) box.scrollTop = box.scrollHeight; // pinned to the bottom stays there
 }
 
 function turnCard(name, key, rows) {
-	const card = el('div', 'turn-edits');
+	const card = el('details', 'turn-edits');
 	card.dataset.turn = key;
-	card.setAttribute('role', 'group');
-	card.setAttribute('aria-label', 'Files this turn changed');
-	card.append(el('div', 'turn-edits-title', `Changed ${rows.length} ${rows.length === 1 ? 'file' : 'files'}`));
+	const sum = el('summary', 'turn-edits-title'), add = rows.reduce((n, r) => n + r.add, 0), del = rows.reduce((n, r) => n + r.del, 0);
+	sum.append(el('span', 'turn-edits-name', `Changed ${rows.length} ${rows.length === 1 ? 'file' : 'files'}`));
+	if (add || del) sum.append(el('span', 'turn-edits-add', `+${add}`), el('span', 'turn-edits-del', `−${del}`));
+	card.append(sum);
 	const { shown, more } = visibleRows(rows);
 	for (const r of shown) {
 		const a = el('a', 'turn-edits-row');

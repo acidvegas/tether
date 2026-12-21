@@ -9,9 +9,6 @@
 
 const CACHE = 'tether-app-BUILD_ID';
 const CHATS = 'tether-chats'; // kept by saved.js
-// Car-mode speech detection files under /vendor/vad/, filled on first use. Bump this when the
-// vendored files change (see vendor/vad/README), or clients keep the old copies.
-const VAD_CACHE = 'tether-vad-1';
 const OFFLINE = '/offline.html';
 const MORE = [OFFLINE, '/vendor/file-icons.js', '/fonts/JetBrainsMono-Regular.woff2', '/fonts/JetBrainsMono-Bold.woff2', '/fonts/Unbounded-title.woff2', '/icons/favicon.svg'];
 
@@ -39,7 +36,7 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
 	e.waitUntil(caches.keys()
-		.then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== CHATS && k !== VAD_CACHE).map((k) => caches.delete(k))))
+		.then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== CHATS).map((k) => caches.delete(k))))
 		.then(() => self.clients.claim()));
 });
 
@@ -63,32 +60,10 @@ self.addEventListener('fetch', (e) => {
 		else e.respondWith(fetch(r).then((res) => (res.status >= 502 && res.status <= 504 ? offline(res) : res), () => offline()));
 		return;
 	}
-	if (url.pathname.startsWith('/vendor/vad/')) {
-		e.respondWith(vadFile(e));
-		return;
-	}
 	if (!/^\/(api\/|ws$|sw\.js$)/.test(url.pathname)) e.respondWith(appFile(r));
 });
 
 const offline = async (res) => (await caches.match(OFFLINE)) || res || Response.error();
-
-// Car-mode speech detection files: served from the cache when present, otherwise fetched once and kept.
-async function vadFile(e) {
-	const cache = await caches.open(VAD_CACHE);
-	const hit = await cache.match(e.request);
-	if (hit) return hit;
-	const res = await fetch(e.request);
-	if (vadKeepable(res)) e.waitUntil(cache.put(e.request, res.clone()));
-	return res;
-}
-
-// Only the file itself is kept forever: with a PIN set, a request before signing in gets the sign-in
-// page (200, HTML, no-store), which would otherwise stand in for the file until the cache is bumped.
-function vadKeepable(res) {
-	return res.status === 200 && res.type === 'basic'
-		&& !/text\/html/i.test(res.headers.get('Content-Type') || '')
-		&& !/no-store/i.test(res.headers.get('Cache-Control') || '');
-}
 
 // The app's own files never change within a version, so the kept copy is the right one.
 async function appFile(r) {

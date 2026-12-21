@@ -56,14 +56,13 @@ function claimAlert(key) {
 async function alertFor(kind, s) {
 	if (!(await claimAlert(`${kind}:${s.name}:${s.updated || ''}`))) return;
 	const a = ALERTS[kind];
-	// Car mode cues a question and a finished turn itself, but only for the session on screen, in its chat,
+	// Hands-free car mode cues a question and a finished turn itself, but only for the session on screen, in its chat,
 	// past the chat's first load, while the page is focused: carUpdate runs from the chat's poll (pollChat,
 	// chat mode only), stays quiet until the chat is live, and carHere() is pageFocused(). Skip the tone only
 	// under that same condition, or a session car mode is not watching (its files or terminal on screen
 	// included) would get no cue at all.
-	const carCues = (kind === 'waiting' || kind === 'done') && typeof carOn === 'function' && carOn(s.name)
-		&& view?.name === s.name && view.mode === 'chat' && !!view.chat?.live
-		&& typeof pageFocused === 'function' && pageFocused();
+	const carCues = HANDSFREE && (kind === 'waiting' || kind === 'done') && carOn(s.name)
+		&& view?.name === s.name && view.mode === 'chat' && !!view.chat?.live && pageFocused();
 	if (soundOn() && !carCues) {
 		tones(a.notes);
 		navigator.vibrate?.(a.buzz); // Android; iPhones have no vibration API

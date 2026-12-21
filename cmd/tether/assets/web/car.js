@@ -341,8 +341,8 @@ function renderVoices(tries = 0) {
 	$('narrate-on').checked = narrateOn();
 	$('wheel-on').checked = localStorage.getItem('tether.car.wheel') === '1';
 	$('wheel-row').hidden = !('mediaSession' in navigator);
-	$('detector-row').hidden = !(HANDSFREE && serverSTT); // only hands-free listening has a detector
-	for (const r of document.querySelectorAll('input[name=detector]')) r.checked = r.value === detectorMode();
+	$('tapsend-row').hidden = !(HANDSFREE && serverSTT); // elsewhere a tap never sends
+	$('tapsend-on').checked = tapSends();
 	rateSlider.value = voiceRate();
 	rateValue.textContent = `${voiceRate().toFixed(2)}×`;
 }
@@ -359,7 +359,7 @@ $('wheel-on').onchange = (e) => {
 	}
 	wheelHold(); // this change event is a tap, so the silent loop may start now
 };
-for (const r of document.querySelectorAll('input[name=detector]')) r.onchange = () => localStorage.setItem('tether.car.detector', r.value);
+$('tapsend-on').onchange = (e) => (e.target.checked ? localStorage.removeItem('tether.car.tapsend') : localStorage.setItem('tether.car.tapsend', '0'));
 $('narrate-on').onchange = (e) => (e.target.checked ? localStorage.setItem('tether.car.narrate', '1') : localStorage.removeItem('tether.car.narrate'));
 const testVoice = () => { stopSpeaking(); unlockSpeech(); speak('Claude finished. I fixed the bug and the tests pass. The diff is on the screen if you want a look.'); };
 
@@ -397,13 +397,10 @@ function carPanel() {
 	wheelHold();
 }
 
-// Hands-free car mode just came on (or the server said it can transcribe): show the mic chip, and fetch
-// the speech model ahead of the first listen so Auto has it ready (see prefetchVAD).
+// Hands-free car mode just came on (or the server said it can transcribe): show the mic chip.
 function carStarted() {
 	$('car-microw').hidden = !serverSTT; // hands-free listening needs the server to transcribe
-	if (!serverSTT || !view || !carOn(view.name)) return;
-	micChip();
-	if (detectorMode() === 'auto') prefetchVAD();
+	if (serverSTT && view && carOn(view.name)) micChip();
 }
 
 function micState(busy) {
@@ -838,9 +835,8 @@ async function micChipNext() {
 	micChip();
 }
 
-// Detector A: the level of the band-passed mic against an adaptive noise floor (see createLevelDetector).
-// A detector is handed the filtered node and calls onEvent with 'start', 'end', 'max' or 'nothing';
-// stop() ends it. Another kind can be put in its place as long as it keeps that shape.
+// The detector: the level of the band-passed mic against an adaptive noise floor (see createLevelDetector).
+// It's handed the filtered node and calls onEvent with 'start', 'end', 'max' or 'nothing'; stop() ends it.
 function levelDetector(ctx, node, onEvent) {
 	const an = ctx.createAnalyser();
 	an.fftSize = 1024;
@@ -856,12 +852,11 @@ function levelDetector(ctx, node, onEvent) {
 		if (++frames % (1000 / DETECT.frameMs) === 0) { clog('floor', d.floorDb.toFixed(1), 'level', peak.toFixed(1)); peak = -100; } // once a second, for tuning from the carlog
 		if (ev) onEvent(ev);
 	}, DETECT.frameMs);
-	return { name: 'A', get spoke() { return d.spoke; }, stop: () => clearInterval(tick) };
+	return { stop: () => clearInterval(tick) };
 }
 
-// Detector B (car-vad.js) failed to load or start: the level detector alone until the page reloads. Only
-// being slow doesn't count: that listen uses A, and the next one tries B again.
-let neuralFailed = false;
+// Whether what you say after a tap on the mic is sent when you stop talking. A headset or steering wheel press always sends.
+const tapSends = () => localStorage.getItem('tether.car.tapsend') !== '0';
 
 // Hands-free words on their way to the server, with cancel() for Clear, which throws them away.
 let transcribing = null;
@@ -871,7 +866,6 @@ function listenHandsfree(source) {
 	const hinted = micPermissionHint(); // getUserMedia doesn't wait for it; only the detectors do
 	const v = view;
 	let over = false, stream = null, rec = null, ctx = null, det = null, endedAt = 0;
-	let neuralReady = null, gate = null, peak = 0, peakAt = 0, bInSpeech = false; // detector B before it takes over, its time limits, its carlog
 	const parts = [];
 	const mine = {
 		stop: (send = true) => end('press', send), // a press, a tap on the mic or Send; false only fills the text box
@@ -882,7 +876,7 @@ function listenHandsfree(source) {
 	clog('mic listen', 'handsfree', source);
 
 	// Everything that hears the mic stops, on every way out.
-	const release = () => { det?.stop(); det = null; neuralReady?.stop(); neuralReady = null; ctx?.close().catch(() => {}); ctx = null; };
+	const release = () => { det?.stop(); det = null; ctx?.close().catch(() => {}); ctx = null; };
 	const drop = (cue) => {
 		if (rec?.state === 'recording') { rec.onstop = null; rec.stop(); }
 		stream?.getTracks().forEach((t) => t.stop());
@@ -895,6 +889,7 @@ function listenHandsfree(source) {
 		endedAt = performance.now();
 		clog('end', reason);
 		release();
+		if (source === 'tap' && !sendAfter && !tapSends()) send = false; // sendAfter: Send or a press ended it
 		const { transcribe, cue } = listenEnd(reason);
 		if (transcribe && rec?.state === 'recording') { rec.onstop = () => words(send); rec.stop(); return; }
 		drop(transcribe ? 'nothing' : cue); // pressed before the mic was even open: there's nothing to send
@@ -941,7 +936,7 @@ function listenHandsfree(source) {
 		handsfreeDone(true, 'sent', endedAt);
 	}
 
-	// What a detector heard: speech starting, or the end of the listen.
+	// What the detector heard: speech starting, or the end of the listen.
 	const onDetect = (ev) => {
 		if (ev === 'start') { clog('speech start'); return; }
 		const reason = detectorEnd(ev);
@@ -950,7 +945,7 @@ function listenHandsfree(source) {
 	};
 
 	// The mic opens while the cue plays, so words said right after it aren't lost to the mic's start-up;
-	// the detectors only count once the cue is over, so the cue isn't taken for speech.
+	// the detector only counts once the cue is over, so the cue isn't taken for speech.
 	const cued = playCue('listen');
 	(async () => {
 		let constraints;
@@ -986,57 +981,14 @@ function listenHandsfree(source) {
 			lp.frequency.value = 3800;
 			c.createMediaStreamSource(stream).connect(hp).connect(lp);
 		} catch (x) { fail(x); return; }
-		if (detectorMode() === 'auto' && !neuralFailed) neural(lp); // loads while the cue plays
 		await cued;
 		await hinted;
 		if (over) return; // ended during the cue: end() already let everything go
-		gate = createNeuralGate(performance.now()); // B's time limits count from here, like A's
 		try {
-			det = levelDetector(ctx, lp, (ev) => { if (det?.name === 'A') onDetect(ev); }); // once B takes over, A only measures
-			clog('detector', det.name, `ctx=${ctx.state}`);
+			det = levelDetector(ctx, lp, onDetect);
+			clog('detector', `ctx=${ctx.state}`);
 		} catch (x) { fail(x); return; } // no detector means a listen that never ends on its own: give up instead
-		handover();
 	})();
-
-	// Auto: Silero starts loading as soon as the mic is open, and takes over from the level detector once
-	// both it's ready and the cue is over, unless A already heard speech start (B would miss its
-	// beginning). B keeps A's 60 s and 10 s limits (createNeuralGate).
-	function neural(lp) {
-		const at = performance.now();
-		const onFrame = (p) => { // the highest speech probability each second, for tuning from the carlog
-			if (det?.name !== 'B') return;
-			peak = Math.max(peak, p);
-			const now = performance.now();
-			if (now - peakAt >= 1000) { clog('B peak', peak.toFixed(2)); peak = 0; peakAt = now; }
-		};
-		const onEvent = (ev) => {
-			bInSpeech = ev === 'start';
-			if (det?.name === 'B') onDetect(gate.event(ev));
-		};
-		startNeuralVAD(stream, ctx, lp, onEvent, onFrame).then((b) => {
-			if (over) { b.stop(); return; }
-			clog('detector B ready in', `${Math.round(performance.now() - at)}ms`);
-			neuralReady = b;
-			handover();
-		}, (x) => {
-			if (over) return; // the listen ended first and took the audio context with it: not B's fault
-			if (x.name === 'TimeoutError') { clog(`detector B timeout after ${NEURAL.loadMs} ms (retry next listen)`); return; }
-			neuralFailed = true;
-			clog(`detector B failed after ${Math.round(performance.now() - at)} ms:`, x.message || String(x));
-			clog('detector A for the rest of this visit');
-		});
-	}
-	function handover() {
-		if (!neuralReady || over || det?.name !== 'A') return; // still waiting on the other: B loading, or the cue
-		const a = det, b = neuralReady;
-		neuralReady = null;
-		if (a.spoke) { b.stop(); clog('detector B ready after speech began, staying on A'); return; }
-		const tick = setInterval(() => onDetect(gate.tick(performance.now())), 250);
-		det = { name: 'B', stop: () => { clearInterval(tick); b.stop(); a.stop(); } };
-		peakAt = performance.now();
-		clog('detector', det.name, `ctx=${ctx.state}`);
-		if (bInSpeech) onDetect(gate.event('start')); // talking began as the cue ended: B won't say start again until it stops
-	}
 }
 
 // The end of a hands-free listen, like heard(): the mic button comes back, the phone goes back to
@@ -1246,15 +1198,13 @@ async function carUpdate(v, data, wasLive) {
 	keepClips();
 	const was = car.state;
 	car.state = data.state;
-	if (askCue(was, data.state, carOn(v.name)) && carHere()) {
+	if (askCue(was, data.state, HANDSFREE) && carHere()) { // elsewhere the alert tone does it: iPhones only play a tone from an element a tap unlocked
 		navigator.vibrate?.(ASK_BUZZ);
-		// never a tone into an open mic, nor over a clip that can't be held: outside hands-free the clip plays
-		// on the hold loop's element, which holdSpeech doesn't pause
-		if (!listening && (HANDSFREE || !speaking)) {
-			if (HANDSFREE) holdSpeech(); // a line playing now waits for the cue instead of being cut, as after a listen
+		if (!listening) { // never a tone into an open mic
+			holdSpeech(); // a line playing now waits for the cue instead of being cut, as after a listen
 			await playCue('ask');
 			if (view !== v || !carOn(v.name)) return;
-			if (HANDSFREE && speechQueue.length && !speaking && !resetting && !listening) speakNext();
+			if (speechQueue.length && !speaking && !resetting && !listening) speakNext();
 		}
 	}
 	const here = carHere();

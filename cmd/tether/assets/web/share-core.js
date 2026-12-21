@@ -7,10 +7,15 @@
 
 const SHARE_MAX = 8000;
 
+// Text without what can't be seen in the message box: control characters but tab and newline, and
+// invisible or direction-changing ones, which could hide instructions from you that Claude would
+// read. Emoji and some scripts need the two joiners.
+const visible = (s) => s.replace(/\r\n?/g, '\n').replace(/(?![\t\n\u200c\u200d])[\p{Cc}\p{Cf}]/gu, '');
+
 // The title, text and link another app shared, as one message: each on its own line, the link only
 // when the text doesn't already have it.
 function shareJoin({ title, text, url } = {}) {
-	const [t, body, u] = [title, text, url].map((x) => (typeof x === 'string' ? x.trim() : ''));
+	const [t, body, u] = [title, text, url].map((x) => (typeof x === 'string' ? visible(x).trim() : ''));
 	return [t, body, u && !body.includes(u) ? u : ''].filter(Boolean).join('\n').trim();
 }
 
@@ -48,11 +53,13 @@ function mergeDraft(old, text, mode) {
 
 // A line of code from a diff, quoted to ask about: `path:line`, then the code as a one-line code span,
 // then a blank line for the question. A deleted line has no number (null). Backticks in the code get a
-// longer fence, padded when the code starts or ends with one. The code is untrusted: only ever text,
-// and capped like a share (a minified line can be a whole file).
+// longer fence, padded when the code starts or ends with one. The code and the file's name are
+// untrusted: only ever text, nothing invisible in them, and the code capped like a share (a minified
+// line can be a whole file).
 function lineQuote(path, line, text) {
-	const where = `\`${path}${line == null ? '' : `:${line}`}\``;
-	const code = shareCap(String(text ?? '').replace(/\r?\n|\r/g, ' '));
+	const flat = (s) => visible(String(s ?? '')).replace(/\n/g, ' ');
+	const where = `\`${flat(path)}${line == null ? '' : `:${line}`}\``;
+	const code = shareCap(flat(text).trim());
 	if (!code.trim()) return `${where}\n\n`;
 	const runs = code.match(/`+/g) || [];
 	const fence = '`'.repeat(runs.length ? Math.max(1, ...runs.map((r) => r.length)) + 1 : 1);

@@ -576,8 +576,8 @@ func TestCrossSiteAPI(t *testing.T) {
 	}
 }
 
-// WebAssembly (car mode's speech detection) may compile, but scripts still can't eval or come from elsewhere.
-func TestCSPAllowsWasmOnly(t *testing.T) {
+// Scripts only come from tether itself, and can't eval.
+func TestCSPScripts(t *testing.T) {
 	s := &server{unix: true}
 	w := httptest.NewRecorder()
 	s.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})).ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
@@ -588,71 +588,11 @@ func TestCSPAllowsWasmOnly(t *testing.T) {
 			script = d
 		}
 	}
-	if script != "script-src 'self' 'wasm-unsafe-eval'" {
+	if script != "script-src 'self'" {
 		t.Errorf("script-src = %q", script)
 	}
-	if strings.Contains(strings.ReplaceAll(csp, "'wasm-unsafe-eval'", ""), "unsafe-eval") || strings.Contains(csp, "http") {
+	if strings.Contains(csp, "unsafe-eval") || strings.Contains(csp, "http") {
 		t.Errorf("CSP allows eval or a remote origin: %s", csp)
-	}
-}
-
-// The speech detector's big files skip slim: sent as they are, not zipped or buffered, and still
-// answered with 304 when the browser has them.
-func TestSlimSkipsVAD(t *testing.T) {
-	static, _ := fs.Sub(webFS, "assets/web")
-	h := slim(http.FileServerFS(static))
-	const p = "/vendor/vad/silero_vad_v5.onnx"
-	r := httptest.NewRequest("GET", p, nil)
-	r.Header.Set("Accept-Encoding", "gzip")
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	want, _ := webFS.ReadFile("assets/web" + p)
-	etag := w.Header().Get("ETag")
-	if w.Code != 200 || w.Header().Get("Content-Encoding") != "" || !bytes.Equal(w.Body.Bytes(), want) || etag == "" {
-		t.Fatalf("code %d, encoding %q, etag %q, %d bytes", w.Code, w.Header().Get("Content-Encoding"), etag, w.Body.Len())
-	}
-	r = httptest.NewRequest("GET", p, nil)
-	r.Header.Set("If-None-Match", etag)
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	if w.Code != http.StatusNotModified || w.Body.Len() != 0 {
-		t.Fatalf("again: code %d, %d bytes", w.Code, w.Body.Len())
-	}
-	if vadETag("/vendor/vad/nope") != "" {
-		t.Error("an ETag for a missing file")
-	}
-}
-
-// The vendored speech detection files are the ones listed, with the sums, in their README.
-func TestVendoredVADChecksums(t *testing.T) {
-	const dir = "assets/web/vendor/vad/"
-	readme, err := webFS.ReadFile(dir + "README")
-	if err != nil {
-		t.Fatal(err)
-	}
-	listed := map[string]bool{}
-	for _, m := range regexp.MustCompile(`(?m)^([0-9a-f]{64})  (\S+)$`).FindAllStringSubmatch(string(readme), -1) {
-		listed[m[2]] = true
-		b, err := webFS.ReadFile(dir + m[2])
-		if err != nil {
-			t.Errorf("%s: %v", m[2], err)
-			continue
-		}
-		if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != m[1] {
-			t.Errorf("%s: sha256 %x, README says %s", m[2], sum, m[1])
-		}
-	}
-	ents, err := webFS.ReadDir(strings.TrimSuffix(dir, "/"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range ents {
-		if e.Name() != "README" && !listed[e.Name()] {
-			t.Errorf("%s is not listed in the README", e.Name())
-		}
-	}
-	if len(listed) == 0 {
-		t.Error("no sums in the README")
 	}
 }
 
@@ -861,6 +801,32 @@ func TestReadChatLongLine(t *testing.T) {
 	}
 }
 
+// A backlog past chatMaxBytes comes in parts: every part but the last says there's more to ask for.
+func TestReadChatMore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	line := `{"type":"user","message":{"content":"` + strings.Repeat("x", 1<<20) + `"}}` + "\n"
+	if err := os.WriteFile(path, []byte(strings.Repeat(line, 20)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var offset int64
+	var got []int
+	for more := true; more && len(got) < 10; {
+		events, next, err := readChat(path, offset)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, len(events))
+		more = moreChat(path, offset, next)
+		offset = next
+	}
+	if fmt.Sprint(got) != "[7 7 6]" || offset != int64(20*len(line)) {
+		t.Fatalf("parts = %v, ended at %d of %d", got, offset, 20*len(line))
+	}
+	if moreChat(path, -1, offset) || moreChat(path, 0, 0) {
+		t.Fatal("more after a first load, or a read that got nowhere")
+	}
+}
+
 func TestToolCode(t *testing.T) {
 	cases := []struct{ name, input, code, lang string }{
 		{"Bash", `{"command":"ls -la"}`, "ls -la", "bash"},
@@ -1066,6 +1032,18 @@ func TestParseTrust(t *testing.T) {
 	}
 	if k := strings.Join(p.Options[0].keys, " "); k != "Enter" {
 		t.Errorf("exit keys = %q", k)
+	}
+	pane = []string{ // newer Claude Code's wording
+		"────────────────────────────────────────",
+		" Trust this folder?",
+		" /home/user/dev/project",
+		" Files here can run code without asking. Learn more",
+		" ❯ No, exit",
+		"   Yes, I trust this folder",
+		" enter to confirm · esc to cancel",
+	}
+	if p, ok := parseTrust(pane); !ok || len(p.Options) != 2 {
+		t.Errorf("parseTrust (new wording) = %+v %v", p, ok)
 	}
 	lower := append(append([]string{}, pane[:len(pane)-1]...), " enter to confirm · esc to cancel") // newer Claude Code
 	if _, ok := parseTrust(lower); !ok {
@@ -1733,6 +1711,7 @@ func TestSayText(t *testing.T) {
 		"1/2, 3/4, 8/8 and 5/12, on 12/19 and 1/2/2027, at 16:9":                 "one half, three quarters, eight out of eight and five out of twelve, on December nineteenth and January second, twenty twenty seven, at sixteen by nine",
 		"a != b && c == d || e, @alice or bob@example.com ✅":                     "a not equal to b and c equals d or e, at alice or bob at example dot com",
 		"localhost:3000, 192.0.2.1:8080/x, C#, C++, H.264 at 4K with 2FA, TL;DR": "localhost port three thousand, one hundred ninety-two dot zero dot two dot one port eighty eighty, C sharp, C plus plus, H two sixty-four at four K with two F A, T L D R",
+		"In geoip, the geo data":                                                 "In jee oh I P, the jee oh data",
 	} {
 		if got := sayText(in); got != want {
 			t.Errorf("%q:\n got %q\nwant %q", in, got, want)
@@ -2453,14 +2432,14 @@ func TestSwitchWarnings(t *testing.T) {
 		if w := has(ws, "ultracode"); w == nil || !strings.HasSuffix(w.Text, "You're at 4% of your 5-hour limit.") {
 			t.Fatalf("ultracode %v", w)
 		}
-		if has(ws, "cache") != nil || has(ws, "reset") != nil || needsRestart(opus, false, req) {
+		if has(ws, "cache") != nil || needsRestart(opus, false, req) {
 			t.Fatalf("restart-only warnings: %v", ws)
 		}
 	})
 	t.Run("alias with ultracode only", func(t *testing.T) {
 		req := SwitchReq{Model: "opus", Effort: "high", Ultracode: true}
 		ws := switchWarnings(SwitchInput{Cur: opus, Req: req, TargetID: opus.ID, Cache: fresh, Now: now})
-		if has(ws, "reset") != nil || has(ws, "cache") != nil {
+		if has(ws, "cache") != nil {
 			t.Fatalf("%v", ws)
 		}
 	})
@@ -2490,11 +2469,11 @@ func TestSwitchWarnings(t *testing.T) {
 			t.Fatal(got)
 		}
 	})
-	t.Run("default and reset", func(t *testing.T) {
+	t.Run("default", func(t *testing.T) {
 		in := base()
 		in.Req.MakeDefault = true
 		ws := switchWarnings(in)
-		if has(ws, "reset") == nil || has(ws, "default") == nil || !needsRestart(opus, false, in.Req) {
+		if has(ws, "default") == nil || !needsRestart(opus, false, in.Req) {
 			t.Fatalf("%v", ws)
 		}
 	})
@@ -2777,7 +2756,7 @@ func TestSwitchKeepsPermissionModeAndMakesDefault(t *testing.T) {
 	// plan mode on screen wins over whatever mode the command names: a restart never relaxes it
 	for _, argv := range [][]string{
 		{"claude", "--permission-mode", "acceptEdits", "--add-dir", "a"},
-		{"claude", "--add-dir", "a", "--permission-mode=bypassPermissions"},
+		{"claude", "--add-dir", "a", "--permission-mode=plan"},
 	} {
 		f2 := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: argv,
 			pane: paneWith("  ⏸ plan mode on (shift+tab to cycle)")}
@@ -2814,12 +2793,13 @@ func TestFooterPermissionMode(t *testing.T) {
 	cases := map[string]string{
 		paneWith("  ⏸ plan mode on (shift+tab to cycle)"):                                                 "plan",
 		paneWith("  ⏸ plan mode on (shift+tab to cycle) · 1 shell", "  ● main", "  ◯ general-purpose  x"): "plan",
-		// accept edits is never carried over: it would make the restarted chat more permissive
-		paneWith("  ⏵⏵ accept edits on (shift+tab to cycle)"): "",
+		paneWith("  ⏵⏵ accept edits on (shift+tab to cycle)"):                                             "acceptEdits",
+		paneWith("  ⏸ manual mode on · ← for agents"):                                                     "manual",
+		paneWith("  my status line", "  ⏸ plan mode on · 1 shell"):                                        "plan", // your own status line comes first
 		// the same words printed by Claude above the input box don't count
 		"  ⏵⏵ accept edits on (shift+tab to cycle)\n" + paneWith("  ? for shortcuts"):                                     "",
 		"  ⏸ plan mode on (shift+tab to cycle)\n" + paneWith("  ? for shortcuts"):                                         "",
-		"tool output:\n  ⏸ plan mode on (shift+tab to cycle)\n" + rule + "\n❯ \n" + rule + "\n  ⏵⏵ bypass permissions on": "",
+		"tool output:\n  ⏸ plan mode on (shift+tab to cycle)\n" + rule + "\n❯ \n" + rule + "\n  ⏵⏵ bypass permissions on": "bypassPermissions",
 		// no input box: no footer
 		"  ⏸ plan mode on (shift+tab to cycle)\n": "",
 		"": "",
@@ -2829,15 +2809,79 @@ func TestFooterPermissionMode(t *testing.T) {
 			t.Errorf("%q = %q, want %q", screen, got, want)
 		}
 	}
-	// end to end: accept-edits text above the footer adds no mode to the restart
+	// end to end: the footer's mode is kept, not what Claude printed above it
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	f := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"},
-		pane: "  ⏵⏵ accept edits on (shift+tab to cycle)\n" + paneWith("  ⏵⏵ accept edits on (shift+tab to cycle)")}
+		pane: "  ⏵⏵ bypass permissions on (shift+tab to cycle)\n" + paneWith("  ⏸ manual mode on")}
 	sw := newFakeSwitcher(f)
 	sw.request("claude-work-1", SwitchReq{Model: "fable", Effort: "high"})
 	sw.tick()
-	if want := []string{"claude", "--resume", swTID, "--model", "fable", "--effort", "high"}; len(f.starts) != 1 || !reflect.DeepEqual(f.starts[0], want) {
+	if want := []string{"claude", "--permission-mode", "manual", "--resume", swTID, "--model", "fable", "--effort", "high"}; len(f.starts) != 1 || !reflect.DeepEqual(f.starts[0], want) {
 		t.Fatalf("starts = %q", f.starts)
+	}
+}
+
+// A chat launched with permissions skipped, then set to ask again, still asks after a switch.
+func TestKeepMode(t *testing.T) {
+	skip, allow := "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions"
+	cases := []struct {
+		mode       string
+		base, want []string
+	}{
+		{"bypassPermissions", []string{"claude", skip}, []string{"claude", skip}},
+		{"manual", []string{"claude", skip, "--add-dir", "a"}, []string{"claude", "--permission-mode", "manual", allow, "--add-dir", "a"}},
+		{"plan", []string{"claude", "--permission-mode=bypassPermissions"}, []string{"claude", "--permission-mode", "plan", allow}},
+		{"acceptEdits", []string{"claude"}, []string{"claude", "--permission-mode", "acceptEdits"}},
+		{"bypassPermissions", []string{"claude", "--permission-mode", "manual", allow}, []string{"claude", "--permission-mode", "bypassPermissions", allow}}, // switched before, then set back
+		{"bypassPermissions", []string{"claude", "--permission-mode", "plan"}, []string{"claude", "--permission-mode", "plan"}},                              // never looser than launched
+		{"", []string{"claude", "--permission-mode", "plan"}, []string{"claude", "--permission-mode", "plan"}},
+		{"", []string{"claude", skip}, nil}, // can't tell: refused
+	}
+	for _, c := range cases {
+		got, err := keepMode(c.base, c.mode)
+		if !reflect.DeepEqual(got, c.want) || (err != nil) != (c.want == nil) {
+			t.Errorf("keepMode(%q, %q) = %q %v, want %q", c.base, c.mode, got, err, c.want)
+		}
+	}
+}
+
+// Claude Code runs a Haiku chat on Sonnet while it's in plan mode: that's a switch done, not one failed.
+func TestSwitchHaikuInPlanMode(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const name = "claude-work-1"
+	for footer, want := range map[string]string{"  ⏸ plan mode on": "done", "  ⏸ manual mode on": "switching"} {
+		f := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"}, pane: paneWith(footer)}
+		sw := newFakeSwitcher(f)
+		if _, err := sw.request(name, SwitchReq{Model: "haiku", Effort: "low"}); err != nil {
+			t.Fatal(err)
+		}
+		sw.tick()
+		f.set(func() { f.cur = &SessionModel{"claude-sonnet-5-5", "Sonnet 5.5", "low"} })
+		sw.tick()
+		if st, msg := swStatus(sw, name); st != want || (msg != "") != (want == "done") {
+			t.Errorf("%s: status %s %q, want %s", footer, st, msg, want)
+		}
+	}
+}
+
+// A restart would lose what's typed in Claude's message box, so the switch is refused and nothing is ended.
+func TestSwitchRefusesDraft(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	f := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"}}
+	sw := newFakeSwitcher(f)
+	draft := true
+	sw.draft = func(string) bool { return draft }
+	if _, err := sw.request("claude-work-1", SwitchReq{Model: "fable"}); err == nil || err.Error() != refuseDraft {
+		t.Fatalf("err = %v", err)
+	}
+	draft = false
+	if _, err := sw.request("claude-work-1", SwitchReq{Model: "fable"}); err != nil {
+		t.Fatal(err)
+	}
+	draft = true // typed while the switch waited
+	sw.tick()
+	if st, msg := swStatus(sw, "claude-work-1"); st != "failed" || msg != refuseDraft || len(f.callList()) != 0 {
+		t.Fatalf("status %s %q, calls %q", st, msg, f.callList())
 	}
 }
 
@@ -4435,8 +4479,8 @@ func TestCmdPushKind(t *testing.T) {
 		kind string
 		want float64
 	}{
-		{[]string{"--kind", pushNeeds, "claude-x-1", "t", "b", "buttons"}, pushNeeds, 5},
-		{[]string{"--kind", pushError, "claude-x-1", "t", "b"}, pushError, 5},
+		{[]string{"--kind", pushNeeds, "claude-x-1", "t", "b", "buttons"}, pushNeeds, 4},
+		{[]string{"--kind", pushError, "claude-x-1", "t", "b"}, pushError, 4},
 		{[]string{"--kind", pushDone, "claude-x-1", "t", "b"}, pushDone, 3},
 		{[]string{"--kind", pushOnline, "", "t", "b"}, pushOnline, 4},
 		{[]string{"claude-x-1", "t", "b"}, "", 4},
@@ -4461,7 +4505,7 @@ func TestCmdPushKind(t *testing.T) {
 }
 
 func TestPushPriority(t *testing.T) {
-	for kind, want := range map[string]int{pushNeeds: 5, pushError: 5, pushDone: 3, pushLogin: 4, pushOnline: 4, pushPIN: 4} {
+	for kind, want := range map[string]int{pushNeeds: 4, pushError: 4, pushDone: 3, pushLogin: 4, pushOnline: 4, pushPIN: 4} {
 		if got := pushPriority(kind); got != want {
 			t.Errorf("pushPriority(%q) = %d, want %d", kind, got, want)
 		}
@@ -4486,8 +4530,8 @@ func TestPushMsgKind(t *testing.T) {
 	if got := pushMsg(cfg, pushDone, "s", "t", "b")["priority"]; got != 3 {
 		t.Errorf("done priority = %v, want 3", got)
 	}
-	if got := pushMsg(cfg, pushNeeds, "s", "t", "b")["priority"]; got != 5 {
-		t.Errorf("needs priority = %v, want 5", got)
+	if got := pushMsg(cfg, pushNeeds, "s", "t", "b")["priority"]; got != 4 {
+		t.Errorf("needs priority = %v, want 4", got)
 	}
 }
 

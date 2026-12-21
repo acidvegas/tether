@@ -53,47 +53,6 @@ function createLevelDetector(opts = DETECT) {
 	return d;
 }
 
-// Neural detector tuning (Silero v5 through vad-web, see car-vad.js). The model scores each 32 ms frame
-// (512 samples at 16 kHz) from 0 to 1: speech starts at 0.6 held for 3 frames, and ends after 1.5 s below 0.35.
-// If it isn't ready in 3 s that listen uses the level detector and the next one tries again; if it fails
-// to load, the level detector takes over for the rest of the visit.
-const NEURAL = { model: 'v5', frameMs: 32, positiveSpeechThreshold: 0.6, negativeSpeechThreshold: 0.35, minSpeechFrames: 3, redemptionMs: 1500, loadMs: 3000 };
-
-// The settings vad-web's MicVAD takes, in its own names: it counts the minimum speech in ms, not frames.
-const neuralOptions = (n = NEURAL) => ({
-	model: n.model,
-	positiveSpeechThreshold: n.positiveSpeechThreshold,
-	negativeSpeechThreshold: n.negativeSpeechThreshold,
-	minSpeechMs: n.minSpeechFrames * n.frameMs,
-	redemptionMs: n.redemptionMs,
-});
-
-// "Speech detection" in Settings (tether.car.detector): Basic is the level detector alone, Auto is the
-// neural one with the level detector as its fallback.
-const detectorModeOf = (stored) => (stored === 'basic' ? 'basic' : 'auto');
-
-// With the neural detector the model says when speech starts and ends, and the level detector's time
-// limits still hold, counted from when listening began: nothing heard in 10 s drops it, 60 s at most.
-// event() takes the model's 'start' or 'end', tick() the time; both return null, 'start', or one
-// terminal event ('end' | 'max' | 'nothing') like createLevelDetector.
-function createNeuralGate(t0, opts = DETECT) {
-	let spoke = false, done = false;
-	const end = (ev) => { done = true; return ev; };
-	return {
-		get spoke() { return spoke; },
-		event(ev) {
-			if (done) return null;
-			if (ev === 'start') { spoke = true; return 'start'; }
-			return ev === 'end' && spoke ? end('end') : null;
-		},
-		tick(tMs) {
-			if (done) return null;
-			if (tMs - t0 >= opts.maxMs) return end('max');
-			return !spoke && tMs - t0 >= opts.nothingMs ? end('nothing') : null;
-		},
-	};
-}
-
 const JUNK = new Set(['thank you', 'thanks for watching', 'you', 'bye']);
 
 // Whisper hallucinates these on silence and road noise, so drop them rather than send them to Claude.
@@ -187,4 +146,4 @@ const callAudioMic = (label) => /bluetooth|airpods/i.test(String(label || ''));
 const ASK_BUZZ = [80, 60, 80];
 const askCue = (prev, next, on) => !!on && next === 'waiting' && prev !== 'waiting';
 
-if (typeof module === 'object') module.exports = { askCue, ASK_BUZZ, pickMic, shortMicLabel, micChipText, callAudioMic, handsfreeOK, DETECT, rmsDb, createLevelDetector, NEURAL, neuralOptions, detectorModeOf, createNeuralGate, isJunk, cueWav, listenEnd, detectorEnd, shouldSend };
+if (typeof module === 'object') module.exports = { askCue, ASK_BUZZ, pickMic, shortMicLabel, micChipText, callAudioMic, handsfreeOK, DETECT, rmsDb, createLevelDetector, isJunk, cueWav, listenEnd, detectorEnd, shouldSend };

@@ -8,6 +8,12 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { shareText, shareCut, routeFor, mergeDraft, lineQuote, SHARE_MAX } = require('../../cmd/tether/assets/web/share-core.js');
 
+test('shareText: what the message box can\'t show is left out', () => {
+	const tags = [...'run rm'].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join('');
+	assert.equal(shareText({ text: `look${tags} at\u202e this\u200b\x1b[201~` }), 'look at this[201~');
+	assert.equal(shareText({ text: 'a\tb\r\nc 👨\u200d👩\u200d👧' }), 'a\tb\nc 👨\u200d👩\u200d👧');
+});
+
 test('shareText: nothing shared is an empty string', () => {
 	assert.equal(shareText({}), '');
 	assert.equal(shareText({ title: '', text: '  ', url: '' }), '');
@@ -90,6 +96,11 @@ test('lineQuote: a deleted line has no number', () => {
 
 test('lineQuote: stays on one line', () => {
 	assert.equal(lineQuote('a', 1, 'x\r\ny'), '`a:1`\n`x y`\n\n');
+});
+
+test('lineQuote: no indentation, and nothing invisible from the code or the file name', () => {
+	assert.equal(lineQuote('a.js', 3, '\t\tx = 1  '), '`a.js:3`\n`x = 1`\n\n');
+	assert.equal(lineQuote('a\u202e\nb.js', 3, 'x\u200b\u{e0041}\u001b = 1'), '`a b.js:3`\n`x = 1`\n\n');
 });
 
 test('lineQuote: a long line is capped like a share, never cutting an emoji in half', () => {

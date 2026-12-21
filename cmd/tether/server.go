@@ -317,7 +317,7 @@ func (s *server) guard(next http.Handler) http.Handler {
 			return
 		}
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self'; connect-src 'self' ws://"+r.Host+" wss://"+r.Host+"; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self'; connect-src 'self' ws://"+r.Host+" wss://"+r.Host+"; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
@@ -824,7 +824,7 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	if events == nil {
 		events = []ChatEvent{}
 	}
-	resp := map[string]any{"events": events, "start": start, "offset": next, "transcript": l.SessionID, "state": l.State, "title": l.Title, "model": s.modelInfo(l.Name)}
+	resp := map[string]any{"events": events, "start": start, "offset": next, "more": moreChat(path, offset, next), "transcript": l.SessionID, "state": l.State, "title": l.Title, "model": s.modelInfo(l.Name)}
 	if c := sessionContext(l.Name); c != nil {
 		resp["context"] = c
 	}
@@ -839,6 +839,12 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	switch l.State {
 	case "idle", "background": // a menu that comes up between turns, like the offer to install a language plugin
 		if p, ok := panePrompt(l.Name); ok && p.cancel {
+			// Claude Code's idle_prompt notification also fires while a question waits unanswered, so the
+			// menu on screen may be that question, which already has its own card
+			if _, asking := pendingAsk(path); asking {
+				resp["state"] = "waiting"
+				break
+			}
 			resp["state"], resp["prompt"] = "waiting", p
 		}
 	case "working":
@@ -1325,7 +1331,10 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	chatSig := func() string {
 		st := readStates()[name]
 		sig := fmt.Sprint(st.State, st.Event, st.Updated, st.Transcript)
-		for _, path := range []string{st.Transcript, filepath.Join(contextDir(), name+".json")} {
+		if s.sw != nil {
+			sig += s.sw.mark(name) // a model switch moved along
+		}
+		for _, path := range []string{st.Transcript, filepath.Join(contextDir(), name+".json"), filepath.Join(modelDir(), name+".json")} {
 			if info, err := os.Stat(path); err == nil {
 				sig += fmt.Sprint(info.Size(), info.ModTime().UnixNano())
 			}
@@ -1626,33 +1635,9 @@ func (b *buffered) Write(p []byte) (int, error) { return b.body.Write(p) }
 
 // slim saves phones data: text is gzipped, and a browser that already has the current copy of
 // something gets an empty 304. Images are left alone: they don't compress, and have a max-age.
-var vadTags sync.Map // path: ETag
-
-// vadETag is a speech detector file's ETag, worked out the first time it's asked for: the embedded
-// files never change while tether runs. "" when there's no such file.
-func vadETag(p string) string {
-	if t, ok := vadTags.Load(p); ok {
-		return t.(string)
-	}
-	data, err := webFS.ReadFile("assets/web" + p)
-	if err != nil {
-		return ""
-	}
-	t := fmt.Sprintf(`"%x"`, sha256.Sum256(data))
-	vadTags.Store(p, t)
-	return t
-}
-
 func slim(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.HasPrefix(path.Clean(p), "/vendor/vad/") { // car mode's speech detector, 11 MB: hashed once, never held in memory or zipped per request
-			if etag := vadETag(path.Clean(p)); etag != "" {
-				w.Header().Set("ETag", etag) // the file server answers If-None-Match with it
-			}
-			next.ServeHTTP(w, r)
-			return
-		}
 		if r.Method != http.MethodGet || r.Header.Get("Range") != "" || p == "/ws" || p == "/api/events" || p == "/api/image" || p == "/api/file/raw" || p == "/api/upload" {
 			next.ServeHTTP(w, r)
 			return

@@ -8,21 +8,20 @@
 'use strict';
 
 let pendingShare = ''; // shared text waiting for a session that "New session" is about to start
-let pendingSelect = null; // the inserted text to highlight when that session's chat opens
+let pendingSelect = null; // where the inserted text ends, for when that session's chat opens
 const SELECT_TTL = 30000; // a chat that opens later than this wasn't opened for it
 
 // Puts text in a session's unsent message, instead of what's there or in front of it. It is kept as
-// that session's draft, so it's there when the session opens, and stays through a reload. The text
-// is highlighted once the chat is up (selectShared): selected ('select'), or with the caret after it
-// ('caret', for a quote to ask about). Says so when it can't be kept.
-function prefillDraft(name, text, mode = 'replace', how = 'select') {
+// that session's draft, so it's there when the session opens, and stays through a reload. Once the
+// chat is up the caret goes after it (selectShared). Says so when it can't be kept.
+function prefillDraft(name, text, mode = 'replace') {
 	const open = view?.name === name;
 	const old = (open ? $('compose-input').value : localStorage.getItem(draftKey(name))) || '';
 	const next = mergeDraft(old, text, mode);
 	if (next === old) return;
 	const rest = mode === 'prepend' && old ? old.length + 2 : 0; // the draft after it, and the blank line between
 	const end = next.length - rest; // where the text put in ends
-	const mark = { name, how, end: how === 'caret' && rest ? end + 1 : end, at: Date.now() }; // caret: on the blank line, above the draft
+	const mark = { name, end: rest ? end + 1 : end, at: Date.now() }; // on the blank line, above the draft
 	const full = () => toast("Couldn't keep the shared text: this device's storage is full"); // it's lost if the chat doesn't open
 	if (open) {
 		$('compose-input').value = next;
@@ -46,9 +45,8 @@ function prefillDraft(name, text, mode = 'replace', how = 'select') {
 	pendingSelect = mark;
 }
 
-// Highlights the text prefillDraft put in, in the box of the chat that just opened. On a computer the
-// box is focused with it selected, or with the caret after a quote so typing the question doesn't
-// replace it; on a phone focusing would raise the keyboard, so the box is only scrolled to and flashed.
+// Shows the text prefillDraft put in, in the box of the chat that just opened. On a computer the box
+// is focused with the caret after it, ready to type more; on a phone focusing would raise the keyboard, so the box is only scrolled to and flashed.
 // Used once: another session's chat opening, or this one's much later, drops it.
 function selectShared(name) {
 	const p = pendingSelect;
@@ -58,7 +56,7 @@ function selectShared(name) {
 	const box = $('compose-input');
 	if (desktop.matches) {
 		box.focus();
-		box.setSelectionRange(p.how === 'caret' ? p.end : 0, p.end);
+		box.setSelectionRange(p.end, p.end);
 		return;
 	}
 	box.scrollIntoView({ block: 'nearest' });
@@ -69,7 +67,7 @@ function selectShared(name) {
 // "Ask about this line" from a diff: the line, quoted, goes in front of that session's message and the
 // chat opens with it, ready for the question. Never sent.
 function askAboutLine(name, path, line, text) {
-	prefillDraft(name, lineQuote(path, line, text), 'prepend', 'caret');
+	prefillDraft(name, lineQuote(path, line, text), 'prepend');
 	chatNext();
 	go(name);
 }
