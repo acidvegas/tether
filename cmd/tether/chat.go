@@ -1039,7 +1039,7 @@ func sendKeys(name string, keys []string) error {
 		}
 		var err error
 		if lit, ok := strings.CutPrefix(k, "lit:"); ok {
-			_, err = tmux("send-keys", "-t", target, "-l", "--", lit)
+			err = pasteText(name, lit, "-r") // as if typed: no bracketed paste
 		} else {
 			_, err = tmux("send-keys", "-t", target, k)
 		}
@@ -1066,6 +1066,16 @@ func sendFirstKey(name, key string) error {
 	return nil // the caller checks that the menu closed
 }
 
+// pasteText puts text into the session, with paste-buffer's options for how.
+func pasteText(name, text, how string) error {
+	buf := "tether-" + name
+	if _, err := tmuxIn(text, "load-buffer", "-b", buf, "-"); err != nil {
+		return err
+	}
+	_, err := tmux("paste-buffer", how, "-d", "-b", buf, "-t", "="+name+":")
+	return err
+}
+
 // sendText pastes text into the session as one bracketed paste (so "?" or "/" at the start are not
 // read as shortcuts and newlines stay inside the message), then presses Enter. With now, it presses
 // Claude Code's send-now key (Ctrl+X Ctrl+S) instead, so a message typed while Claude works goes
@@ -1076,11 +1086,7 @@ func sendText(name, text string, now bool) error {
 	defer mu.Unlock()
 	target := "=" + name + ":"
 	if text != "" {
-		buf := "tether-" + name
-		if _, err := tmux("set-buffer", "-b", buf, "--", text); err != nil {
-			return err
-		}
-		if _, err := tmux("paste-buffer", "-p", "-d", "-b", buf, "-t", target); err != nil {
+		if err := pasteText(name, text, "-p"); err != nil {
 			return err
 		}
 		time.Sleep(120 * time.Millisecond)

@@ -117,8 +117,9 @@ func haikuRun(key [32]byte, system, msg string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), explainTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, claude, "-p", "--model", "haiku", "--no-session-persistence", "--setting-sources", "",
-		"--strict-mcp-config", "--tools", "", "--system-prompt", system, msg)
-	cmd.Dir = os.TempDir() // no project CLAUDE.md
+		"--strict-mcp-config", "--tools", "", "--system-prompt", system)
+	cmd.Stdin = strings.NewReader(msg) // not an argument, which every user of the machine can see
+	cmd.Dir = os.TempDir()             // no project CLAUDE.md
 	cmd.Env = cleanEnv()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

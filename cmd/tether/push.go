@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -109,7 +110,8 @@ func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
 
 // startPush sends the alert from a detached child, so the hook returns at once and a slow or
 // unreachable ntfy server never holds up Claude. With buttons, it carries answer buttons for the
-// prompt the session is waiting on.
+// prompt the session is waiting on. The body goes in on stdin, as every user of the machine can see a
+// command's arguments and it can be Claude's reply.
 func startPush(kind, name, title, body string, buttons bool) {
 	if !pushWanted(kind) {
 		return
@@ -118,13 +120,22 @@ func startPush(kind, name, title, body string, buttons bool) {
 	if err != nil {
 		return
 	}
-	args := []string{"push", "--kind", kind, name, title, body}
+	args := []string{"push", "--kind", kind, name, title, "-"}
 	if buttons {
 		args = append(args, "buttons")
 	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		return
+	}
+	defer w.Close()
 	cmd := exec.Command(self, args...)
+	cmd.Stdin = r
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if cmd.Start() == nil {
+	err = cmd.Start()
+	r.Close()
+	if err == nil {
+		w.WriteString(body) // short enough for the pipe to hold, so this doesn't wait for the child
 		cmd.Process.Release()
 	}
 }
@@ -220,7 +231,12 @@ func cmdPush(args []string) {
 	if cfg == nil || len(args) < 3 || len(args) > 4 || (args[0] != "" && !validName(args[0])) { // no name: opens the home screen
 		return
 	}
-	msg := pushMsg(cfg, kind, args[0], args[1], args[2])
+	body := args[2]
+	if body == "-" { // see startPush
+		data, _ := io.ReadAll(io.LimitReader(os.Stdin, 64<<10))
+		body = string(data)
+	}
+	msg := pushMsg(cfg, kind, args[0], args[1], body)
 	if len(args) == 4 && args[3] == "buttons" && args[0] != "" {
 		if acts := pushActions(cfg, args[0]); len(acts) > 0 {
 			msg["actions"] = acts

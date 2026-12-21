@@ -66,8 +66,15 @@ func tmuxArgs(args ...string) []string {
 	return append([]string{"-u", "-L", socketName(), "-f", confPath()}, args...)
 }
 
-func tmux(args ...string) (string, error) {
+func tmux(args ...string) (string, error) { return tmuxIn("", args...) }
+
+// tmuxIn is tmux with something to read. Text you or Claude wrote goes in this way: every user of the
+// machine can see a command's arguments, and tmux takes only 16 KB of them.
+func tmuxIn(stdin string, args ...string) (string, error) {
 	cmd := exec.Command("tmux", tmuxArgs(args...)...)
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	cmd.Env = cleanEnv()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

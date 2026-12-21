@@ -1165,6 +1165,36 @@ func TestPromptKey(t *testing.T) {
 	}
 }
 
+// Every user of the machine can see a command's arguments, so what you and Claude write must not be in them.
+func TestTextNotInArguments(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
+	fake := []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + dir + "/args'\ncase \"$*\" in *load-buffer*|*haiku*) cat >> '" + dir + "/stdin';; esac\necho ok\n")
+	for _, name := range []string{"tmux", "claude"} {
+		os.WriteFile(filepath.Join(dir, name), fake, 0o700)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	t.Setenv("TETHER_CLAUDE", filepath.Join(dir, "claude"))
+	long := strings.Repeat("private ", 5000) // tmux takes 16 KB of arguments at most
+	if err := sendText("claude-x-1", long+"message", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := sendKeys("claude-x-1", []string{"1", "lit:private answer", "Enter"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := haikuRun([32]byte{}, "rules", "private reply"); err != nil {
+		t.Fatal(err)
+	}
+	args, _ := os.ReadFile(filepath.Join(dir, "args"))
+	stdin, _ := os.ReadFile(filepath.Join(dir, "stdin"))
+	if strings.Contains(string(args), "private") || !strings.Contains(string(args), "paste-buffer") {
+		t.Errorf("arguments: %s", clip(string(args), 2000))
+	}
+	if string(stdin) != long+"messageprivate answerprivate reply" {
+		t.Errorf("stdin has %d bytes", len(stdin))
+	}
+}
+
 func TestPushWithoutSession(t *testing.T) {
 	var title, body, click string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1184,6 +1214,15 @@ func TestPushWithoutSession(t *testing.T) {
 	cmdPush([]string{"claude-x-1", "t", "b"})
 	if click != "https://t.example/#/s/claude-x-1" {
 		t.Fatalf("click=%q", click)
+	}
+	r, w, _ := os.Pipe()
+	stdin := os.Stdin
+	os.Stdin = r
+	defer func() { os.Stdin = stdin }()
+	w.WriteString("Claude's reply")
+	w.Close()
+	if cmdPush([]string{"claude-x-1", "t", "-"}); body != "Claude's reply" { // startPush hands the body over on stdin
+		t.Fatalf("body=%q", body)
 	}
 }
 
