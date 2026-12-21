@@ -452,7 +452,7 @@ button.set-row { appearance: none; border: 0; background: none; text-align: left
 .view-shells { padding: 0; border: 0; background: none; color: var(--ok); font: inherit; cursor: pointer; }
 .view-state.background { cursor: pointer; }
 .view-shells:hover, .view-state.background:hover { text-decoration: underline; text-underline-offset: 3px; }
-.view-state { min-width: 0; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
+.view-state { flex-shrink: 0; min-width: 0; max-width: 60%; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
 .view-state.working, .view-state.background { color: var(--ok); }
 .view-state.waiting { color: var(--danger); font-weight: 600; }
 
@@ -1134,7 +1134,7 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .sheet-handle { display: none; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin-bottom: 4px; }
 .sheet-head .dialog-title { margin: 0; }
-.sheet-head .set-done { min-height: 44px; }
+.sheet-head .btn { min-height: 44px; }
 .sheet[open] { animation: sheet-fade 0.15s ease-out; }
 .sheet.settling { transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s ease-out; }
 @media (max-width: 599px) {
