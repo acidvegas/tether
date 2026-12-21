@@ -8,7 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const {
 	handsfreeOK, DETECT, rmsDb, createLevelDetector, isJunk, cueWav, listenEnd, detectorEnd, shouldSend,
-	NEURAL, neuralOptions, createNeuralGate, detectorModeOf, pickMic, shortMicLabel, micChipText, callAudioMic,
+	pickMic, shortMicLabel, micChipText, callAudioMic,
 } = require('../../cmd/tether/assets/web/car-core.js');
 
 test('android chromium only', () => {
@@ -108,42 +108,6 @@ test('shouldSend: an answer to an open prompt skips the junk filter, everything 
 	assert.equal(shouldSend('run the tests', false), 'send');
 	assert.equal(shouldSend('', true), 'junk');
 	assert.equal(shouldSend(undefined, false), 'junk');
-});
-
-test('detector setting: basic only when chosen, auto otherwise', () => {
-	assert.equal(detectorModeOf('basic'), 'basic');
-	for (const v of ['auto', null, '', 'neural']) assert.equal(detectorModeOf(v), 'auto');
-});
-test('Silero options: v5 thresholds, 3 frames of 32 ms, 1.5 s redemption', () => {
-	const o = neuralOptions();
-	assert.equal(o.model, 'v5');
-	assert.equal(o.positiveSpeechThreshold, 0.6);
-	assert.equal(o.negativeSpeechThreshold, 0.35);
-	assert.equal(Math.floor(o.minSpeechMs / NEURAL.frameMs), 3);
-	assert.equal(o.redemptionMs, 1500);
-	assert.equal(NEURAL.loadMs, 3000);
-});
-test('neural gate: speech then the model hearing it end ends', () => {
-	const g = createNeuralGate(1000);
-	assert.equal(g.tick(5000), null);
-	assert.equal(g.event('end'), null); // no end without a start
-	assert.equal(g.event('start'), 'start');
-	assert.equal(g.spoke, true);
-	assert.equal(g.tick(30000), null); // talking for long is fine until the max
-	assert.equal(g.event('end'), 'end');
-	assert.equal(g.event('start'), null); // over
-	assert.equal(g.tick(99999), null);
-});
-test('neural gate keeps the level detector limits: nothing at 10 s, max at 60 s', () => {
-	const quiet = createNeuralGate(1000);
-	assert.equal(quiet.tick(1000 + DETECT.nothingMs - 1), null);
-	assert.equal(quiet.tick(1000 + DETECT.nothingMs), 'nothing');
-	assert.equal(quiet.tick(1000 + DETECT.maxMs), null);
-	const long = createNeuralGate(0);
-	long.event('start');
-	assert.equal(long.tick(DETECT.nothingMs + 1), null); // spoke, so never 'nothing'
-	assert.equal(long.tick(DETECT.maxMs), 'max');
-	assert.equal(long.event('end'), null);
 });
 
 const INS = [{ deviceId: 'd1', label: 'Default' }, { deviceId: 'a2', label: 'AirPods Pro' }, { deviceId: 'p3', label: 'Speakerphone' }];

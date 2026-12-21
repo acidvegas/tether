@@ -576,8 +576,8 @@ func TestCrossSiteAPI(t *testing.T) {
 	}
 }
 
-// WebAssembly (car mode's speech detection) may compile, but scripts still can't eval or come from elsewhere.
-func TestCSPAllowsWasmOnly(t *testing.T) {
+// Scripts only come from tether itself, and can't eval.
+func TestCSPScripts(t *testing.T) {
 	s := &server{unix: true}
 	w := httptest.NewRecorder()
 	s.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})).ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
@@ -588,71 +588,11 @@ func TestCSPAllowsWasmOnly(t *testing.T) {
 			script = d
 		}
 	}
-	if script != "script-src 'self' 'wasm-unsafe-eval'" {
+	if script != "script-src 'self'" {
 		t.Errorf("script-src = %q", script)
 	}
-	if strings.Contains(strings.ReplaceAll(csp, "'wasm-unsafe-eval'", ""), "unsafe-eval") || strings.Contains(csp, "http") {
+	if strings.Contains(csp, "unsafe-eval") || strings.Contains(csp, "http") {
 		t.Errorf("CSP allows eval or a remote origin: %s", csp)
-	}
-}
-
-// The speech detector's big files skip slim: sent as they are, not zipped or buffered, and still
-// answered with 304 when the browser has them.
-func TestSlimSkipsVAD(t *testing.T) {
-	static, _ := fs.Sub(webFS, "assets/web")
-	h := slim(http.FileServerFS(static))
-	const p = "/vendor/vad/silero_vad_v5.onnx"
-	r := httptest.NewRequest("GET", p, nil)
-	r.Header.Set("Accept-Encoding", "gzip")
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	want, _ := webFS.ReadFile("assets/web" + p)
-	etag := w.Header().Get("ETag")
-	if w.Code != 200 || w.Header().Get("Content-Encoding") != "" || !bytes.Equal(w.Body.Bytes(), want) || etag == "" {
-		t.Fatalf("code %d, encoding %q, etag %q, %d bytes", w.Code, w.Header().Get("Content-Encoding"), etag, w.Body.Len())
-	}
-	r = httptest.NewRequest("GET", p, nil)
-	r.Header.Set("If-None-Match", etag)
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	if w.Code != http.StatusNotModified || w.Body.Len() != 0 {
-		t.Fatalf("again: code %d, %d bytes", w.Code, w.Body.Len())
-	}
-	if vadETag("/vendor/vad/nope") != "" {
-		t.Error("an ETag for a missing file")
-	}
-}
-
-// The vendored speech detection files are the ones listed, with the sums, in their README.
-func TestVendoredVADChecksums(t *testing.T) {
-	const dir = "assets/web/vendor/vad/"
-	readme, err := webFS.ReadFile(dir + "README")
-	if err != nil {
-		t.Fatal(err)
-	}
-	listed := map[string]bool{}
-	for _, m := range regexp.MustCompile(`(?m)^([0-9a-f]{64})  (\S+)$`).FindAllStringSubmatch(string(readme), -1) {
-		listed[m[2]] = true
-		b, err := webFS.ReadFile(dir + m[2])
-		if err != nil {
-			t.Errorf("%s: %v", m[2], err)
-			continue
-		}
-		if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != m[1] {
-			t.Errorf("%s: sha256 %x, README says %s", m[2], sum, m[1])
-		}
-	}
-	ents, err := webFS.ReadDir(strings.TrimSuffix(dir, "/"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range ents {
-		if e.Name() != "README" && !listed[e.Name()] {
-			t.Errorf("%s is not listed in the README", e.Name())
-		}
-	}
-	if len(listed) == 0 {
-		t.Error("no sums in the README")
 	}
 }
 
