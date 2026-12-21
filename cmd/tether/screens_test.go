@@ -110,3 +110,25 @@ func TestErrorFix(t *testing.T) {
 		}
 	}
 }
+
+// A busy computer draws a closed screen late: a second Esc by then would stop Claude.
+func TestScreenClosesWithOneEsc(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
+	fake := `#!/bin/sh
+cd '` + dir + `'
+case "$*" in
+	*capture-pane*) if [ -e open ]; then echo 'x to stop · esc to close'; else echo '❯ '; fi ;;
+	*send-keys*Enter) touch open ;;
+	*send-keys*Escape) echo esc >> escs; (sleep 0.9; rm -f open) >/dev/null 2>&1 & ;;
+esac
+`
+	os.WriteFile(filepath.Join(dir, "tmux"), []byte(fake), 0o700)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	if err := new(server).withScreen("claude-x-1", "/tasks", "x to stop", func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if escs, _ := os.ReadFile(filepath.Join(dir, "escs")); string(escs) != "esc\n" {
+		t.Fatalf("pressed %q", escs)
+	}
+}

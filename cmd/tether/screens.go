@@ -212,12 +212,16 @@ func (s *server) withScreen(name, command, hint string, use func() error) error 
 		return errors.New("claude code didn't open its " + command + " screen: try it in the terminal")
 	}
 	defer func() { // Esc anywhere else would stop Claude, so only while a screen is up
+		closed := func() bool {
+			l := paneLines(name)
+			return !screenHas(l, "esc to close") && !screenHas(l, "esc to cancel")
+		}
 		for range 3 {
-			if l := paneLines(name); !screenHas(l, "esc to close") && !screenHas(l, "esc to cancel") {
+			if closed() {
 				return
 			}
 			sendKeys(name, []string{"Escape"})
-			time.Sleep(keyGap)
+			waitCleared(2*time.Second, closed) // a busy computer takes a while to draw it
 		}
 	}()
 	return use()
