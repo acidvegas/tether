@@ -27,8 +27,10 @@
 
 <main id="home" class="home">
 	<header class="topbar">
-		<h1 class="title">tether</h1>
-		<span id="version" class="version"></span>
+		<div class="brand">
+			<h1 class="title">tether</h1>
+			<button id="version" class="version" type="button" title="What's new"></button>
+		</div>
 		<button id="update-btn" class="update-btn" type="button" hidden aria-label="Update available" title="Update available">
 			<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/></svg>
 		</button>
@@ -373,9 +375,9 @@
 	<form method="dialog">
 		<p id="update-title" class="dialog-title"></p>
 		<p id="update-sub" class="dialog-sub"></p>
-		<div id="update-notes" class="update-notes"></div>
+		<div id="update-notes" class="update-notes" tabindex="-1" autofocus></div>
 		<div class="dialog-actions">
-			<a id="update-link" class="btn ghost" target="_blank" rel="noopener">View on GitHub</a>
+			<a class="btn ghost" href="https://github.com/acidvegas/tether/releases" target="_blank" rel="noopener">View on GitHub</a>
 			<button class="btn ghost">Close</button>
 			<button type="button" id="update-now" class="btn primary">Update</button>
 		</div>

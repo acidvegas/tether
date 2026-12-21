@@ -286,22 +286,31 @@ function renderVersion(version, updates) {
 	$('update-btn').hidden = !updateList.length;
 }
 
-$('update-btn').onclick = () => {
-	const [latest] = updateList;
-	if (!latest) return;
-	const n = updateList.length;
-	$('update-title').textContent = `${latest.tag} is out`;
-	$('update-sub').textContent = `You are on ${$('version').textContent}${n > 1 ? `, ${n} versions behind` : ''}.`;
-	const notes = $('update-notes');
-	notes.replaceChildren();
-	for (const r of updateList) { // newest first, each release's notes under its tag
-		const body = el('div', 'msg-body');
-		renderMarkdown(body, r.body || '_No release notes._');
-		notes.append(el('h3', 'update-tag', r.name || r.tag), body);
-	}
-	$('update-link').href = latest.url;
+// What each of the last releases changed, from the version or the alert button; the newest is open.
+async function openChangelog() {
+	const at = $('version').textContent, n = updateList.length;
+	let all;
+	try { all = await api('/api/releases'); } catch (x) { toast(x.message); return; }
+	if (!all.length) { toast("GitHub hasn't answered yet, so there's no changelog to show"); return; }
+	const fresh = new Set(updateList.map((r) => r.tag));
+	$('update-title').textContent = n ? `${updateList[0].tag} is out` : "What's new";
+	$('update-sub').textContent = n ? `You are on ${at}${n > 1 ? `, ${n} versions behind` : ''}.` : `You are on ${at}, the newest version.`;
+	$('update-notes').replaceChildren(...all.map((r, i) => {
+		const box = el('details', 'rel'), head = el('summary'), body = el('div', 'msg-body');
+		box.open = !i;
+		head.append(el('span', 'rel-tag', r.name || r.tag));
+		if (fresh.has(r.tag)) head.append(el('span', 'rel-chip new', 'New'));
+		else if (r.tag === at) head.append(el('span', 'rel-chip', 'Installed'));
+		head.append(el('span', 'rel-date', new Date(r.date).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })));
+		renderMarkdown(body, r.body.split(/\n+Requires /)[0] || '_No release notes._'); // the rest is how to install it, the same each time
+		box.append(head, body);
+		return box;
+	}));
+	$('update-now').hidden = !n;
 	$('update-dialog').showModal();
-};
+	$('update-notes').scrollTop = 0;
+}
+$('version').onclick = $('update-btn').onclick = openChangelog;
 
 // The server gets the release, checks it and starts again with it; the sessions keep running.
 $('update-now').onclick = async () => {

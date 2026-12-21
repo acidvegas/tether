@@ -151,8 +151,14 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .limit-pct { color: var(--text); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
 .limit-reset { color: var(--text-3); white-space: nowrap; }
 .title { margin: 0; font: 700 26px/1.2 "Unbounded", var(--ui); letter-spacing: -0.01em; }
-.version { font-size: 12px; line-height: 28px; color: var(--text-3); font-variant-numeric: tabular-nums; margin-left: 2px; }
-@media (max-width: 899px) { .version { display: none; } }
+.brand { display: flex; align-items: center; gap: 6px; }
+.version { min-height: 28px; padding: 0 6px; border: 0; border-radius: 8px; background: none; color: var(--text-3); font: 12px/28px var(--ui); font-variant-numeric: tabular-nums; cursor: pointer; }
+.version:hover { background: var(--surface-2); color: var(--text); }
+@media (max-width: 899px) { /* under the name, with room for a finger */
+	.brand { flex-direction: column; align-items: flex-start; gap: 0; }
+	.update-btn { align-self: flex-start; margin-top: 2px; }
+	.version { min-height: 0; margin: -4px 0 -8px -10px; padding: 4px 14px 10px 10px; line-height: 16px; }
+}
 .update-btn { display: grid; place-items: center; width: 28px; height: 28px; margin-left: -6px; padding: 0; border: none; background: none; color: var(--warn); cursor: pointer; }
 .update-btn[hidden] { display: none; }
 .settings-btn { display: grid; flex: none; place-items: center; width: 36px; height: 36px; margin-right: -8px; padding: 0; border: none; background: none; color: var(--text-2); cursor: pointer; border-radius: 50%; }
@@ -314,14 +320,23 @@ button.set-row { appearance: none; border: 0; background: none; text-align: left
 .shell-more { display: block; width: 100%; min-height: 36px; padding: 0 14px 6px; border: 0; background: none; color: var(--accent-hi); font: 500 13px/1 var(--ui); text-align: left; cursor: pointer; }
 .shell-out { max-height: 40dvh; overflow: auto; border-top: 1px solid var(--line-2); color: var(--text-2); }
 .shell-out:empty::before { content: 'Nothing printed yet'; color: var(--text-3); }
-.update-notes { max-height: 70dvh; overflow-y: auto; font-size: 14px; }
+.update-notes { max-height: 70dvh; overflow-y: auto; outline: 0; font-size: 14px; }
 @media (max-width: 899px) { /* a full-screen sheet on phones */
 	.dialog.update-dialog { width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0; border-radius: 0; padding: calc(20px + env(safe-area-inset-top)) 20px calc(16px + env(safe-area-inset-bottom)); }
 	.update-dialog form { display: flex; flex-direction: column; height: 100%; }
 	.update-notes { flex: 1; max-height: none; }
 }
-.update-tag { margin: 12px 0 4px; font-size: 15px; }
-.update-tag:first-child { margin-top: 0; }
+.rel { border-bottom: 1px solid var(--line-2); }
+.rel:last-child { border-bottom: 0; }
+.rel summary { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; list-style: none; }
+.rel summary::-webkit-details-marker { display: none; }
+.rel summary::before { content: ''; flex: none; width: 7px; height: 7px; margin: 0 4px 0 3px; border: solid var(--text-3); border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform 0.15s; }
+.rel[open] summary::before { transform: rotate(45deg); }
+.rel-tag { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.rel-chip { padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); font-size: 11px; font-weight: 600; }
+.rel-chip.new { background: var(--accent); color: #fff; }
+.rel-date { margin-left: auto; color: var(--text-3); font-size: 12px; }
+.rel .msg-body { padding: 0 0 12px 24px; }
 .update-dialog a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .stats { margin: 0; padding: 0 16px; font-size: 13px; color: var(--text-2); }
 .stats:empty { display: none; }

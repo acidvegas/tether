@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,17 +20,22 @@ const version = "v1.20.0"
 
 const releasesURL = "https://api.github.com/repos/acidvegas/tether/releases?per_page=30"
 
-// Release is a published GitHub release newer than the running version.
+// changelogMax is how many releases the changelog lists.
+const changelogMax = 25
+
+// Release is a published GitHub release.
 type Release struct {
 	Tag  string `json:"tag"`
 	Name string `json:"name"`
 	Body string `json:"body"`
 	URL  string `json:"url"`
+	Date string `json:"date"`
 }
 
 var updates struct {
 	sync.Mutex
-	list []Release
+	list []Release // newer than the running version
+	all  []Release
 }
 
 // semver parses "v1.2.3" into its numbers; ok is false for anything else.
@@ -57,30 +63,38 @@ func newer(a, b [3]int) bool {
 	return false
 }
 
-// newerReleases keeps the published, non-prerelease releases newer than current, newest first
-// (GitHub lists them newest first).
-func newerReleases(data []byte, current string) ([]Release, error) {
+// publishedReleases reads GitHub's list without drafts and prereleases, newest first as GitHub has it.
+func publishedReleases(data []byte) ([]Release, error) {
 	var all []struct {
 		Tag        string `json:"tag_name"`
 		Name       string `json:"name"`
 		Body       string `json:"body"`
 		URL        string `json:"html_url"`
+		Date       string `json:"published_at"`
 		Draft      bool   `json:"draft"`
 		Prerelease bool   `json:"prerelease"`
 	}
 	if err := json.Unmarshal(data, &all); err != nil {
 		return nil, err
 	}
-	cur, _ := semver(current)
-	var out []Release
+	out := []Release{}
 	for _, r := range all {
-		v, ok := semver(r.Tag)
-		if !ok || r.Draft || r.Prerelease || !newer(v, cur) {
+		if _, ok := semver(r.Tag); !ok || r.Draft || r.Prerelease {
 			continue
 		}
-		out = append(out, Release{Tag: r.Tag, Name: r.Name, Body: r.Body, URL: r.URL})
+		out = append(out, Release{Tag: r.Tag, Name: r.Name, Body: r.Body, URL: r.URL, Date: r.Date})
 	}
 	return out, nil
+}
+
+// newerReleases keeps the published releases newer than current, newest first.
+func newerReleases(data []byte, current string) ([]Release, error) {
+	all, err := publishedReleases(data)
+	cur, _ := semver(current)
+	return slices.DeleteFunc(all, func(r Release) bool {
+		v, _ := semver(r.Tag)
+		return !newer(v, cur)
+	}), err
 }
 
 // checkUpdates asks GitHub for newer releases at start and every 6 hours until ctx ends.
@@ -98,6 +112,7 @@ func checkUpdates(ctx context.Context) {
 					if list, err := newerReleases(data, version); err == nil {
 						updates.Lock()
 						updates.list = list
+						updates.all, _ = publishedReleases(data)
 						updates.Unlock()
 					}
 				}
@@ -115,4 +130,11 @@ func availableUpdates() []Release {
 	updates.Lock()
 	defer updates.Unlock()
 	return updates.list
+}
+
+// changelog is the last releases, installed or not. Empty until GitHub has answered once.
+func changelog() []Release {
+	updates.Lock()
+	defer updates.Unlock()
+	return append([]Release{}, updates.all[:min(len(updates.all), changelogMax)]...)
 }

@@ -139,6 +139,7 @@ func serve(listen string, skipPermissions, insecure bool, newRoot string) error 
 	mux.HandleFunc("GET /api/models", s.handleModels)
 	mux.HandleFunc("POST /api/model", s.handleModel)
 	mux.HandleFunc("POST /api/update", s.handleUpdate)
+	mux.HandleFunc("GET /api/releases", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, changelog()) })
 	mux.HandleFunc("GET /api/keys", s.handleKeys)
 	mux.HandleFunc("POST /api/key/challenge", s.handleKeyChallenge)
 	mux.HandleFunc("POST /api/key/login", s.handleKeyLogin)

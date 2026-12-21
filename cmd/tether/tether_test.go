@@ -1102,6 +1102,9 @@ func TestNewerReleases(t *testing.T) {
 	if got, _ := newerReleases(data, "v1.10.0"); len(got) != 0 {
 		t.Fatalf("up to date: got %+v", got)
 	}
+	if got, _ := publishedReleases(data); len(got) != 4 || got[3].Tag != "v1.2.0" { // the changelog has the old ones too
+		t.Fatalf("published: got %+v", got)
+	}
 }
 
 func TestOnce(t *testing.T) {
