@@ -1693,6 +1693,48 @@ func TestGitStatus(t *testing.T) {
 	}
 }
 
+// A repo's config can name the program that checks its commits' signatures: reading the history must
+// not start it.
+func TestGitSignature(t *testing.T) {
+	t.Setenv("GIT_CONFIG_COUNT", "0") // or a gpg.program set there is used in place of the repo's
+	repo, marker := t.TempDir(), filepath.Join(t.TempDir(), "ran")
+	prog := filepath.Join(t.TempDir(), "gpg")
+	os.WriteFile(prog, []byte("#!/bin/sh\ntouch '"+marker+"'\nexit 1\n"), 0o700)
+	git := func(stdin string, args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Stdin = strings.NewReader(stdin)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("", "init", "-q")
+	who := "t <t@example.com> 1700000000 +0000"
+	commit := git("tree "+git("", "write-tree")+"\nauthor "+who+"\ncommitter "+who+"\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\nsigned\n", "hash-object", "-t", "commit", "-w", "--stdin")
+	git("", "update-ref", "HEAD", commit)
+	git("", "config", "log.showSignature", "true")
+	git("", "config", "gpg.program", prog)
+	f, err := openSessionFiles(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if l := f.log(); len(l) != 1 || l[0].Subject != "signed" {
+		t.Fatalf("log: %+v", l)
+	}
+	if c, err := f.commit(commit); err != nil || c.Subject != "signed" {
+		t.Fatalf("commit: %+v %v", c, err)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the repo's gpg.program ran")
+	}
+	git("", "log")
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("it doesn't run in a plain git log, so this tests nothing")
+	}
+}
+
 func TestSayText(t *testing.T) {
 	for in, want := range map[string]string{
 		"Ran it in tmux, e.g. with sudo, etc. Then pushed PR #42.":               "Ran it in tee mux, for example with sue do, et cetera. Then pushed P R number forty-two.",

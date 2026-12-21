@@ -63,11 +63,12 @@ func gitStatus(dir string) *gitInfo {
 
 // gitCmd is a read-only git command in a repo. A repo's own config can name programs for git to run,
 // and tether looks at every repo a session is in, so those are off: the file monitor, the filters
-// files go through, and fetching what a partial clone left out. A status or diff also has to leave
-// submodules alone (--ignore-submodules=dirty), as they have a config of their own.
+// files go through, checking the signatures of commits, and fetching what a partial clone left out. A
+// status or diff also has to leave submodules alone (--ignore-submodules=dirty), as they have a config
+// of their own.
 // --no-optional-locks: a read must never take the index lock from a git command Claude runs.
 func gitCmd(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	base := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-C", dir}
+	base := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-c", "core.quotePath=false", "-C", dir}
 	env := append(os.Environ(), "GIT_NO_LAZY_FETCH=1")
 	out, _ := exec.CommandContext(ctx, "git", append(base, "config", "--includes", "--show-scope", "--name-only", "-z", "--get-regexp", `^filter\..*\.(clean|smudge|process|required)$`)...).Output() // none is an error too
 	set := strings.Split(string(out), "\x00")
