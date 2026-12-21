@@ -169,10 +169,13 @@ function setMode(v, mode) {
 
 function connect(v) {
 	if (v !== view || v.ended || v.mode !== 'term') return;
-	const ws = new WebSocket(wsURL(v.name, v.term.cols, v.term.rows));
+	const waiting = events.ws?.readyState === WebSocket.CONNECTING;
+	const ws = v.ws = new WebSocket(wsURL(v.name, v.term.cols, v.term.rows));
 	ws.binaryType = 'arraybuffer';
-	v.ws = ws;
 	v.heard = Date.now();
+	if (waiting) watchEvents(); // out of the way, and again once this one is open
+	openWithin(ws, 15000);
+	setTimeout(() => { if (v === view && v.ws === ws && ws.readyState === WebSocket.CONNECTING) msg(['Connecting…']); }, 1000);
 	ws.onopen = () => {
 		v.retry = 0;
 		msg(null);

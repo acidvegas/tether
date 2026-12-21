@@ -417,12 +417,14 @@ let lastRefresh = 0;
 const events = { ws: null, ok: false, retry: 0, timer: 0, heard: 0 }; // heard: when the server last said anything
 function watchEvents() {
 	clearTimeout(events.timer);
-	if (events.ws) { events.ws.onclose = null; events.ws.close(1000); }
+	if (events.ws) { events.ws.onclose = null; events.ws.close(1000); events.ws = null; }
+	events.ok = false;
+	if (view?.ws?.readyState === WebSocket.CONNECTING) { events.timer = setTimeout(watchEvents, 1000); return; } // the terminal goes first, see openWithin
 	const name = view ? view.name : '';
 	const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/events?name=${encodeURIComponent(name)}`);
 	events.ws = ws;
-	events.ok = false;
 	events.heard = Date.now();
+	openWithin(ws, 8000);
 	ws.onopen = () => { events.ok = true; events.retry = 0; events.heard = Date.now(); };
 	ws.onmessage = (e) => {
 		events.heard = Date.now();

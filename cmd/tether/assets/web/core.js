@@ -102,6 +102,10 @@ function connection(ok) {
 
 const newID = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
 
+// Firefox opens one socket at a time per site, over all its tabs, so one that hangs while connecting
+// keeps every other from opening. This gives up on it after ms, which its onclose hears.
+const openWithin = (ws, ms) => setTimeout(() => { if (ws.readyState === WebSocket.CONNECTING) ws.close(); }, ms);
+
 // Every request to tether. On a bad connection one can hang forever without an error, so it's given up
 // after wait ms in which nothing came in; a slow one that's still getting somewhere isn't. With an id,
 // the server runs it once however often it arrives. Throws only when there was no answer.
