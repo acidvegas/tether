@@ -214,7 +214,7 @@ for (const type of ['pointerdown', 'keydown', 'wheel', 'touchmove', 'scroll']) d
 
 function startChat(v) {
 	if (!v.chat) {
-		const c = v.chat = { offset: -1, transcript: null, tools: new Map(), asks: new Map(), timer: 0, busy: false, state: '', live: false, group: null, prevTS: 0, pending: [] };
+		const c = v.chat = { offset: -1, transcript: null, tools: new Map(), asks: new Map(), timer: 0, busy: false, state: '', live: false, group: null, prevTS: 0, pending: [], turn: [] };
 		$('chat-log').classList.add('loading'); // a big spinner until the backlog is drawn
 		c.busy = true; // what this device kept of it comes first, then what's new
 		savedChat(v.name).then((kept) => {
@@ -246,11 +246,16 @@ function drawChat(v, data) {
 		c.followed = null;
 		c.pending = [];
 		c.cacheSeen = new Set();
+		c.turn = [];
 		c.transcript = data.transcript;
 		c.live = false;
 		c.start = data.start || 0; // where the loaded history begins; scrolling up loads what's before it
 	}
-	for (const e of data.events) renderEvent(v, e);
+	for (const e of data.events) {
+		renderEvent(v, e);
+		if (e.k === 'user') c.turn = []; // what a turn changed is counted from its message on
+		c.turn.push(e);
+	}
 	showOutbox(v); // messages still waiting to be sent, at the bottom
 }
 
@@ -293,6 +298,7 @@ async function pollChat(v, now) {
 		c.offset = data.offset;
 		more = !!data.more;
 		c.state = data.state;
+		if (!more && turnDone(data.state) && c.turn?.length) showTurnEdits(v.name, c.turn); // the live turn only: older history (loadOlder) never feeds c.turn
 		if (data.state !== 'working' || COMPACTING_RE.test(data.activity || '')) endGroup(v); // turn over, or compacting: fold it
 		else if (c.group && !c.group.opened) c.group.el.open = c.group.opened = true; // running: open once, so you see it work; closing it yourself sticks
 		const empty = log.querySelector(':scope > .chat-empty');
@@ -503,8 +509,9 @@ function editResult(t, e) {
 
 // A diff, from lines prefixed ' ', '-' or '+' (anything else is a gap between parts), or from patch
 // hunks, which number each line. Long diffs show the first lines with a button for the rest. Each
-// line's code is coloured in the file's language, when known.
-function diffView(lines, hunks, lang, all) {
+// line's code is coloured in the file's language, when known. With ask ({name, path}: a session's file),
+// tapping a line offers "Ask about this line".
+function diffView(lines, hunks, lang, all, ask) {
 	const rows = [];
 	if (hunks) {
 		hunks.forEach((h, i) => {
@@ -527,6 +534,7 @@ function diffView(lines, hunks, lang, all) {
 			if (kind !== 'gap' && lang && hljs.getLanguage(lang)) dt.innerHTML = hljs.highlight(text, { language: lang, ignoreIllegals: true }).value;
 			else dt.textContent = text;
 			row.append(el('span', 'dn', String(num)), el('span', 'dm', { del: '-', add: '+' }[kind] || ' '), dt);
+			if (ask && kind !== 'gap') row.addEventListener('click', (e) => askOffer(row, e, ask, num === '' || kind === 'del' ? null : num, text));
 			wrap.insertBefore(row, wrap.querySelector(':scope > .pv-more'));
 		}
 	};
@@ -539,6 +547,27 @@ function diffView(lines, hunks, lang, all) {
 	}
 	return wrap;
 }
+
+// The one open "Ask about this line" button, on a diff line. The code is untrusted file content: only
+// ever text. A deleted line has no number on the new side.
+let askOpen = null;
+function askClose() {
+	askOpen?.remove();
+	askOpen = null;
+}
+function askOffer(row, e, ask, line, text) {
+	if (e.target.closest('.turn-ask') || getSelection()?.toString()) return;
+	const had = askOpen?.previousSibling === row;
+	askClose();
+	if (had) return;
+	const b = el('button', 'turn-ask', 'Ask about this line');
+	b.type = 'button';
+	b.onclick = () => { askClose(); askAboutLine(ask.name, ask.path, line, text); };
+	row.after(b);
+	askOpen = b;
+}
+document.addEventListener('click', (e) => { if (askOpen && !askOpen.previousSibling.contains(e.target) && e.target !== askOpen) askClose(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && askOpen) askClose(); });
 
 // An image from the transcript; tap to open it full size.
 function chatImage(v, ref) {

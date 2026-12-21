@@ -722,6 +722,7 @@ $('new-form').onsubmit = async (e) => {
 		const choice = newChoice(newSel);
 		try { localStorage.setItem(NEW_KEY, JSON.stringify(choice)); } catch { /* private mode */ }
 		const { name } = await api('/api/new', { dir: pick.sel ? `${pick.root}/${pick.sel}` : pick.root, ...choice });
+		startedShared(name);
 		$('new-dialog').close();
 		go(name);
 	} catch (err) {

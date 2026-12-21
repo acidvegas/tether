@@ -138,6 +138,7 @@
 		</div>
 	</section>
 	<p id="pin-note" class="set-foot" hidden>No PIN is set, so anyone who can open this page can type into Claude. Run <code>tether pin</code> on the server to set one.</p>
+	<p id="set-notes" class="set-foot" hidden>A note under Setup is hidden on this device. <button type="button" class="set-foot-link" id="set-notes-show">Show hidden notes</button></p>
 </main>
 
 <section id="view" class="view" data-mode="chat" hidden>
@@ -295,6 +296,19 @@
 	</form>
 </dialog>
 
+<dialog id="share-dialog" class="dialog share-dialog">
+	<p class="dialog-title">Share to a session</p>
+	<p class="dialog-sub">Shared from another app. Check it before you send it.</p>
+	<textarea id="share-preview" class="share-preview" readonly rows="5" aria-label="Shared text"></textarea>
+	<p id="share-cut" class="dialog-sub" hidden>Cut to the first 8000 characters.</p>
+	<div id="share-list" class="share-list"></div>
+	<p id="share-none" class="dialog-sub" hidden>No sessions are running.</p>
+	<div class="dialog-actions">
+		<button type="button" class="btn ghost" id="share-cancel">Cancel</button>
+		<button type="button" class="btn primary" id="share-new">New session</button>
+	</div>
+</dialog>
+
 <dialog id="shells-dialog" class="dialog shells-dialog">
 	<div class="shells-head"><p class="dialog-title">Running in the background</p><button type="button" class="icon-btn" id="shells-close" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 	<div id="shells"></div>
@@ -385,6 +399,8 @@
 <script src="/view.js"></script>
 <script src="/chat.js"></script>
 <script src="/files.js"></script>
+<script src="/turn-core.js"></script>
+<script src="/turn.js"></script>
 <script src="/fixes.js"></script>
 <script src="/alerts.js"></script>
 <script src="/car-core.js"></script>
@@ -396,6 +412,9 @@
 <script src="/model.js"></script>
 <script src="/complete-core.js"></script>
 <script src="/complete.js"></script>
+<script src="/attention.js"></script>
+<script src="/share-core.js"></script>
+<script src="/share.js"></script>
 <script src="/main.js"></script>
 </body>
 </html>

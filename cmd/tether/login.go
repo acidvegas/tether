@@ -115,7 +115,7 @@ func alertLogin() {
 	if data, _ := os.ReadFile(sent); string(data) == id {
 		return
 	}
-	msg := pushMsg(cfg, "", "Claude login expires soon", "It runs out in "+hoursLeft(time.Until(time.UnixMilli(at)))+". Open Tether and tap Sign in to renew it.")
+	msg := pushMsg(cfg, pushLogin, "", "Claude login expires soon", "It runs out in "+hoursLeft(time.Until(time.UnixMilli(at)))+". Open Tether and tap Sign in to renew it.")
 	if err := publish(cfg, msg); err != nil {
 		log.Printf("login expiry alert: %v", err)
 		return // tried again on the next tick

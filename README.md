@@ -48,7 +48,10 @@ Every interactive Claude Code session runs inside its own tmux session, and a sm
 - **Hands-free car mode** on Android Chromium: headset double-press to talk, silence or a second press to send, tone cues.
 - **Model, effort and ultracode per chat**, switched from the chat header with warnings about cost and interruptions first.
 - **Slash command autocomplete** for built-ins, skills, commands and plugins.
-- **Phone alerts** over ntfy when Claude needs you, finishes or stops on an error, with Approve and Deny buttons on the notification.
+- **Phone alerts** over ntfy when Claude needs you, finishes or stops on an error, with Approve and Deny buttons on the notification. Finished turns are quieter than the rest.
+- **App icon shortcuts**: long-press the installed app's icon for a new session or the one waiting on you.
+- **Share into a session** from other apps (Android WebAPK installs): the text lands in the message box, never sent for you.
+- **Turn edits**: a folded card of the files a turn changed, each opening its diff, and "Ask about this line" from a diff.
 - **25 themes**, for the whole app or a different one per session.
 - **Passkeys**: sign in with Face ID, a fingerprint or a YubiKey, or just a PIN.
 - **Private by default**: one self-hosted binary that only your own computer can reach until you say otherwise, nothing from a CDN.

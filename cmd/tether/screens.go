@@ -357,7 +357,11 @@ func (s *server) handleShellStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.stopShell(l.Name, path, req.ID); err != nil {
-		httpError(w, err, http.StatusBadGateway)
+		code := http.StatusBadGateway
+		if errors.Is(err, errSwitchUnderWay) { // a switch got the terminal after the check above
+			code = http.StatusConflict
+		}
+		httpError(w, err, code)
 		return
 	}
 	s.forgetLive()

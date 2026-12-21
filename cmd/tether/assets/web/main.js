@@ -8,13 +8,28 @@ function go(name) {
 	location.hash = name ? `#/s/${encodeURIComponent(name)}` : '';
 }
 
+// The home screen shortcuts, #/new and #/needs: the address is swapped for where it leads, so Back
+// doesn't land on it again. Returns what to do once that page is up.
+function shortcut() {
+	if (location.hash !== '#/new' && location.hash !== '#/needs') return null;
+	const r = routeFor(location.hash, firstWaiting(), $('new-dialog').open);
+	history.replaceState(null, '', r.go === 'session' ? `#/s/${encodeURIComponent(r.name)}` : `${location.pathname}${location.search}`);
+	return r;
+}
+
 function route() {
+	const sc = shortcut();
+	routePage();
+	if (sc?.go === 'new' && !view) $('new-btn').click();
+}
+
+function routePage() {
 	const m = location.hash.match(/^#\/s\/([a-z0-9_-]+)(?:\/files(?:[/?].*)?)?$/);
 	const doc = location.hash.match(/^#\/docs(?:\/([a-z0-9-]+))?$/);
 	if (!doc) $('docs').hidden = true;
 	if (m) {
 		if (!view || view.name !== m[1]) openView(m[1]);
-		else showMode(view);
+		else { showMode(view); selectShared(view.name); } // from the files view, text just put in the message
 		return;
 	}
 	closeView();
@@ -281,4 +296,11 @@ if ('serviceWorker' in navigator) { // keeps the app's files on this device; nee
 	navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) { updated = true; freshen(); } });
 }
 fitViewport();
-Promise.race([savedSessions(), new Promise((done) => setTimeout(done, 400))]).finally(route);
+// A share or #/needs needs the sessions as they are now, not as this device last saw them.
+const fresh = location.pathname === '/share' || location.hash === '#/needs';
+Promise.race([savedSessions(), new Promise((done) => setTimeout(done, 400))])
+	.then(() => fresh && Promise.race([refresh(true), new Promise((done) => setTimeout(done, 3000))]))
+	.finally(() => {
+		route();
+		if (location.pathname === '/share') openShare(new URLSearchParams(location.search));
+	});

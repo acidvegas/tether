@@ -4315,6 +4315,17 @@ func TestScreensRefusedDuringSwitch(t *testing.T) {
 func TestShellStopDuringPendingSwitch(t *testing.T) {
 	f := &fakeSw{st: "idle", bg: "npm run dev", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"}}
 	s, name := switchServer(t, f)
+	// a live chat with a transcript, so the stop gets past the lookup and on to the screen lock
+	t.Setenv("TETHER_PROJECTS_DIR", t.TempDir())
+	path := filepath.Join(projectsDir(), "p", "11111111-1111-4111-8111-111111111111.jsonl")
+	os.MkdirAll(filepath.Dir(path), 0o700)
+	started := `{"type":"user","timestamp":"2026-12-19T10:00:00Z","toolUseResult":{"backgroundTaskId":"b1"},"message":{"role":"user","content":[{"tool_use_id":"tu1","type":"tool_result","content":"Command running in background with ID: b1"}]}}
+`
+	ended := started + `{"type":"queue-operation","content":"<task-id>b1</task-id><status>killed</status>"}
+`
+	os.WriteFile(path, []byte(ended), 0o600)
+	writeState(name, HookState{Transcript: path})
+	s.liveList, s.liveAt = []liveSession{{Name: name, State: "idle"}}, time.Now().Add(time.Hour)
 	if w := postJSON(s.handleSwitch, `{"name":"`+name+`","model":"fable","effort":"high"}`); w.Code != http.StatusAccepted {
 		t.Fatalf("switch: %d %s", w.Code, w.Body)
 	}
@@ -4322,13 +4333,64 @@ func TestShellStopDuringPendingSwitch(t *testing.T) {
 	if st, _ := swStatus(s.sw, name); st != "pending" || !s.switchBusy(name) {
 		t.Fatalf("status %q", st)
 	}
-	if w := postJSON(s.handleShellStop, `{"name":"`+name+`","id":"b1"}`); w.Code == http.StatusConflict || s.switchTyping(name) {
+	if w := postJSON(s.handleShellStop, `{"name":"`+name+`","id":"b1"}`); w.Code != http.StatusOK || s.switchTyping(name) {
 		t.Fatalf("stop refused: %d %s", w.Code, w.Body)
 	}
 	f.set(func() { f.bg = "" }) // stopped
 	s.sw.tick()
 	if got := f.callList(); len(got) < 2 || got[0] != "kill "+name || !strings.HasPrefix(got[1], "start "+name) {
 		t.Fatalf("calls = %q", got)
+	}
+	// restarting, with the command still listed: the screen lock refuses it, as the handler does
+	os.WriteFile(path, []byte(started), 0o600)
+	if !s.switchTyping(name) {
+		t.Fatal("the switch isn't holding the terminal")
+	}
+	if w := postJSON(s.handleShellStop, `{"name":"`+name+`","id":"b1"}`); w.Code != http.StatusConflict {
+		t.Errorf("restarting, stop: %d %s", w.Code, w.Body)
+	}
+	if err := s.stopShell(name, path, "b1"); err != errSwitchUnderWay {
+		t.Errorf("stopShell = %v", err)
+	}
+}
+
+// A switch that gets the terminal after the handler's own check, while the stop waits for the screen
+// lock: the lock's check refuses it, and the handler says so as a conflict, not as Claude Code failing.
+func TestShellStopSwitchAfterCheck(t *testing.T) {
+	f := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"}}
+	s, name := switchServer(t, f)
+	t.Setenv("TETHER_PROJECTS_DIR", t.TempDir())
+	path := filepath.Join(projectsDir(), "p", "22222222-2222-4222-8222-222222222222.jsonl")
+	os.MkdirAll(filepath.Dir(path), 0o700)
+	os.WriteFile(path, []byte(`{"type":"user","timestamp":"2026-12-19T10:00:00Z","toolUseResult":{"backgroundTaskId":"b1"},"message":{"role":"user","content":[{"tool_use_id":"tu1","type":"tool_result","content":"Command running in background with ID: b1"}]}}
+`), 0o600)
+	writeState(name, HookState{Transcript: path})
+	s.liveList, s.liveAt = []liveSession{{Name: name, State: "working"}}, time.Now().Add(time.Hour)
+	if s.switchTyping(name) {
+		t.Fatal("a switch has the terminal already")
+	}
+	unlock := lockScreen(name) // the stop gets past the handler's check, then waits here
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- postJSON(s.handleShellStop, `{"name":"`+name+`","id":"b1"}`) }()
+	// past the check: the session lookup after it marks the session as used from the web
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(webUseDir(), name)); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			unlock()
+			t.Fatal("the stop never got past the check")
+		}
+	}
+	s.sw.mu.Lock()
+	s.sw.pending[name] = &pendingSwitch{Status: "switching"} // the switch restarts the chat
+	s.sw.mu.Unlock()
+	if !s.switchTyping(name) {
+		t.Fatal("the switch isn't holding the terminal")
+	}
+	unlock()
+	if w := <-done; w.Code != http.StatusConflict {
+		t.Errorf("stop: %d %s", w.Code, w.Body)
 	}
 }
 
@@ -4394,5 +4456,210 @@ func TestSwitchYieldsToErrorCardModel(t *testing.T) {
 	sw.yield(name) // nothing pending: nothing happens
 	if st, _ := swStatus(sw, name); st != "failed" {
 		t.Fatalf("status %q", st)
+	}
+}
+
+// startPush runs "tether push --kind <kind> name title body [buttons]" in a child: the child takes the
+// kind off the front and sends that kind's priority and tags. With no kind, the defaults.
+func TestCmdPushKind(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	var got []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m map[string]any
+		json.NewDecoder(r.Body).Decode(&m)
+		got = append(got, m)
+	}))
+	defer srv.Close()
+	cfgDir := filepath.Join(t.TempDir(), "tether")
+	os.MkdirAll(cfgDir, 0o700)
+	os.WriteFile(filepath.Join(cfgDir, "ntfy.env"), []byte("NTFY_URL="+srv.URL+"\nNTFY_TOPIC=T\n"), 0o600)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Dir(cfgDir))
+	for _, c := range []struct {
+		args []string
+		kind string
+		want float64
+	}{
+		{[]string{"--kind", pushNeeds, "claude-x-1", "t", "b", "buttons"}, pushNeeds, 4},
+		{[]string{"--kind", pushError, "claude-x-1", "t", "b"}, pushError, 4},
+		{[]string{"--kind", pushDone, "claude-x-1", "t", "b"}, pushDone, 3},
+		{[]string{"--kind", pushOnline, "", "t", "b"}, pushOnline, 4},
+		{[]string{"claude-x-1", "t", "b"}, "", 4},
+	} {
+		got = nil
+		cmdPush(c.args)
+		if len(got) != 1 {
+			t.Fatalf("%q: %d messages", c.args, len(got))
+		}
+		m := got[0]
+		var tags []string
+		for _, x := range m["tags"].([]any) {
+			tags = append(tags, x.(string))
+		}
+		if m["priority"] != c.want || m["title"] != "t" || m["message"] != "b" || !reflect.DeepEqual(tags, pushTags(c.kind)) {
+			t.Errorf("%q: priority %v title %v message %v tags %v", c.args, m["priority"], m["title"], m["message"], tags)
+		}
+	}
+	if pushPriority("") != 4 || !reflect.DeepEqual(pushTags(""), []string{"robot"}) {
+		t.Errorf("no kind: priority %d, tags %v", pushPriority(""), pushTags(""))
+	}
+}
+
+func TestPushPriority(t *testing.T) {
+	for kind, want := range map[string]int{pushNeeds: 4, pushError: 4, pushDone: 3, pushLogin: 4, pushOnline: 4, pushPIN: 4} {
+		if got := pushPriority(kind); got != want {
+			t.Errorf("pushPriority(%q) = %d, want %d", kind, got, want)
+		}
+	}
+}
+
+func TestPushTags(t *testing.T) {
+	for _, kind := range pushKinds {
+		if tags := pushTags(kind); len(tags) == 0 || tags[0] != "robot" {
+			t.Errorf("pushTags(%q) = %v, want robot first", kind, tags)
+		}
+	}
+	for kind, want := range map[string]string{pushNeeds: "raising_hand", pushError: "warning", pushDone: "white_check_mark"} {
+		if tags := pushTags(kind); len(tags) != 2 || tags[1] != want {
+			t.Errorf("pushTags(%q) = %v, want robot and %s", kind, tags, want)
+		}
+	}
+}
+
+func TestPushMsgKind(t *testing.T) {
+	cfg := map[string]string{}
+	if got := pushMsg(cfg, pushDone, "s", "t", "b")["priority"]; got != 3 {
+		t.Errorf("done priority = %v, want 3", got)
+	}
+	if got := pushMsg(cfg, pushNeeds, "s", "t", "b")["priority"]; got != 4 {
+		t.Errorf("needs priority = %v, want 4", got)
+	}
+}
+
+func TestShareRouteServesApp(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	static, _ := fs.Sub(webFS, "assets/web")
+	h := appPage(static, http.FileServerFS(static))
+	get := func(url string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h(w, httptest.NewRequest("GET", url, nil))
+		return w
+	}
+	home, share := get("/"), get("/share?text=hello&url=https%3A%2F%2Fexample.test")
+	if share.Code != 200 || share.Body.String() != home.Body.String() || share.Header().Get("X-Tether-App") == "" {
+		t.Fatalf("/share: %d, same body as /: %v", share.Code, share.Body.String() == home.Body.String())
+	}
+	if share.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("/share Cache-Control = %q", share.Header().Get("Cache-Control"))
+	}
+	if w := get("/nope"); w.Code != 404 {
+		t.Errorf("unknown page: %d", w.Code)
+	}
+}
+
+func TestShareRouteSignedOut(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	s := &server{}
+	if err := savePIN("123456"); err != nil {
+		t.Fatal(err)
+	}
+	static, _ := fs.Sub(webFS, "assets/web")
+	h := s.auth(appPage(static, http.FileServerFS(static)))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/share?text=x", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "tether is locked") || w.Header().Get("X-Tether-App") != "" {
+		t.Fatalf("signed out /share: %d, %q", w.Code, w.Header().Get("X-Tether-App"))
+	}
+	if strings.Contains(w.Body.String(), "share-dialog") {
+		t.Error("the app came back to a signed-out visitor")
+	}
+	p := s.pin.current()
+	r := httptest.NewRequest("GET", "/share?text=x", nil)
+	r.AddCookie(&http.Cookie{Name: authCookie, Value: cookieValue(p.Key, time.Now())})
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "share-dialog") {
+		t.Errorf("signed in /share: %d", w.Code)
+	}
+}
+
+func TestManifestHasShortcutsAndShareTarget(t *testing.T) {
+	static, _ := fs.Sub(webFS, "assets/web")
+	for _, url := range []string{"/manifest.webmanifest", "/manifest.webmanifest?c=7a4be8"} {
+		w := httptest.NewRecorder()
+		handleAppIcon(http.FileServerFS(static))(w, httptest.NewRequest("GET", url, nil))
+		var m struct {
+			Shortcuts []struct {
+				Name, URL string
+				Icons     []struct{ Src string }
+			}
+			ShareTarget struct {
+				Action, Method string
+				Params         map[string]string
+			} `json:"share_target"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil {
+			t.Fatal(url, err)
+		}
+		if len(m.Shortcuts) != 2 || m.Shortcuts[0].Name != "New session" || m.Shortcuts[0].URL != "/#/new" || m.Shortcuts[1].Name != "Needs you" || m.Shortcuts[1].URL != "/#/needs" {
+			t.Errorf("%s shortcuts: %+v", url, m.Shortcuts)
+		}
+		for _, sc := range m.Shortcuts {
+			if len(sc.Icons) != 1 || !strings.HasPrefix(sc.Icons[0].Src, "/icons/icon-192.png") {
+				t.Errorf("%s shortcut icon: %+v", url, sc)
+			}
+		}
+		st := m.ShareTarget
+		if st.Action != "/share" || st.Method != "GET" || st.Params["title"] != "title" || st.Params["text"] != "text" || st.Params["url"] != "url" {
+			t.Errorf("%s share_target: %+v", url, st)
+		}
+	}
+}
+
+func TestShareGate(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	s := &server{}
+	if err := savePIN("123456"); err != nil {
+		t.Fatal(err)
+	}
+	static, _ := fs.Sub(webFS, "assets/web")
+	app := appPage(static, http.FileServerFS(static))
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /", app)
+	mux.HandleFunc("GET /share", app)
+	h := s.handler(mux) // the chain serve uses: the gate has to come before the sign-in
+	p := s.pin.current()
+	signedIn := &http.Cookie{Name: authCookie, Value: cookieValue(p.Key, time.Now())}
+	for _, c := range []struct {
+		site   string // "-" is no header at all
+		passes bool
+	}{{"none", true}, {"same-origin", true}, {"cross-site", false}, {"same-site", false}, {"-", false}, {"", false}} {
+		for _, in := range []bool{false, true} {
+			r := httptest.NewRequest("GET", "/share?text=x", nil)
+			r.Host = "localhost"
+			if c.site != "-" {
+				r.Header.Set("Sec-Fetch-Site", c.site)
+			}
+			if in {
+				r.AddCookie(signedIn)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if c.passes && w.Code != 200 || !c.passes && (w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/") {
+				t.Errorf("Sec-Fetch-Site %q, signed in %v: %d %q", c.site, in, w.Code, w.Header().Get("Location"))
+			}
+			if !c.passes && strings.Contains(w.Body.String(), "tether is locked") {
+				t.Errorf("Sec-Fetch-Site %q: the sign-in page came back", c.site)
+			}
+		}
+	}
+	r := httptest.NewRequest("GET", "/", nil) // other pages are not gated
+	r.Host = "localhost"
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Errorf("/: %d", w.Code)
 	}
 }
