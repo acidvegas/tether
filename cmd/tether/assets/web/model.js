@@ -1,8 +1,8 @@
 // tether - Developed by acidvegas in JavaScript (https://github.com/acidvegas)
 // cmd/tether/assets/web/model.js
-// The model chip in the chat header and its switch sheet: pick a model, effort and ultracode for
+// The model button in the chat header and its dropdown: pick a model, effort and ultracode for
 // this chat, see what the switch costs, and apply it. Tether restarts Claude Code on the same
-// conversation with the new flags (or types the ultracode toggle); the chip only says "Switched"
+// conversation with the new flags (or types the ultracode toggle); it only says "Switched"
 // once Claude Code's status line reports the new model.
 
 'use strict';
@@ -11,13 +11,12 @@ const LOST_SWITCH = 'A pending switch was dropped when tether restarted.';
 const PARKED = 'Open the model menu when parked.';
 const BAD_MODEL = 'Use lowercase letters, digits, dots, dashes or [ ], up to 64 characters.';
 const CUSTOM_HELP = 'Any alias or full model id. Replaces the choice above.';
-const DONE_MS = 1200; // "Switched to …" stays on the chip this long
 
 // What each chat's chip last showed, for the changes worth a word: a switch that ended, a reply
 // from another model than the one asked for.
-const chipChats = new Map(); // session name: { m, status, state, turn, toastTurn, flaggedTurn, want, doneUntil, timer }
+const chipChats = new Map(); // session name: { m, status, state, turn, toastTurn, flaggedTurn, want }
 const chipChat = (name) => {
-	if (!chipChats.has(name)) chipChats.set(name, { m: null, status: undefined, state: '', turn: 0, toastTurn: -1, flagged: false, flaggedTurn: -1, misses: 0, want: '', wantTurn: 0, doneUntil: 0, timer: 0 });
+	if (!chipChats.has(name)) chipChats.set(name, { m: null, status: undefined, state: '', turn: 0, toastTurn: -1, flagged: false, flaggedTurn: -1, misses: 0, want: '', wantTurn: 0 });
 	return chipChats.get(name);
 };
 
@@ -34,7 +33,7 @@ function sayModel(text) {
 
 // A failure or notice goes inline in the sheet when it's open for this chat, otherwise one toast.
 function modelNotice(name, text) {
-	if (sheet.open && sheet.name === name && sheet.mode && !sheet.classList.contains('closing')) { sheetError(text); return; }
+	if (sheet.open && sheet.name === name && sheet.mode) { sheetError(text); return; }
 	toast(text, 6000);
 }
 
@@ -63,12 +62,10 @@ function renderModelChip(v, m) {
 			if (status === 'switching' && prev === 'pending') sayModel('Switching…');
 		} else if (status === 'done' || status === 'failed') {
 			localStorage.removeItem(pendingKey(v.name));
-			if (status === 'done' && req && familyOf(req.model)) { st.want = req.model; st.wantTurn = st.turn; } // judged on the replies after this
+			if (status === 'done' && !m.error && req && familyOf(req.model)) { st.want = req.model; st.wantTurn = st.turn; } // judged on the replies after this
 			if (watched) {
 				if (status === 'done') {
-					st.doneUntil = Date.now() + DONE_MS;
-					clearTimeout(st.timer);
-					st.timer = setTimeout(() => { if (view && view.name === v.name) renderModelChip(view, st.m); }, DONE_MS + 20);
+					if (!m.error) toast(`Switched to ${modelLabel(m.id ? m : req)}`);
 					sayModel(`Switched to ${modelLabel(m.id ? m : req)}`);
 				}
 				if (m.error) modelNotice(v.name, m.error); // failed, or switched but the default wasn't saved
@@ -90,33 +87,22 @@ function renderModelChip(v, m) {
 		}
 	}
 
-	let text, busy = false, done = false, muted = false;
+	let text, busy = true;
 	if (status === 'pending') {
-		busy = true;
 		const ws = m.warnings || [];
-		text = ws.some((w) => w.kind === 'background') ? 'Switch pending — waiting for background work'
-			: ws.some((w) => w.kind === 'queued') ? 'Switch pending — waiting for queued messages'
+		text = ws.some((w) => w.kind === 'background') ? 'Switch pending: waiting for background work'
+			: ws.some((w) => w.kind === 'queued') ? 'Switch pending: waiting for queued messages'
 			: 'Switch pending'; // "Switching…" is the restart itself
-	} else if (status === 'switching') {
-		busy = true;
-		text = 'Switching…';
-	} else if (Date.now() < st.doneUntil) {
-		done = true;
-		text = `Switched to ${modelLabel(m.id ? m : req)}`;
-	} else {
-		text = modelLabel(m);
-		if (!text) { muted = true; text = modelLabel(req || {}) || 'Model'; } // until the status line first reports
+	} else if (status === 'switching') text = 'Switching…';
+	else {
+		busy = false;
+		text = `Model: ${modelLabel(m) || 'not reported yet'}`; // until the status line first reports
 	}
 	chip.hidden = false;
 	chip.classList.toggle('busy', busy);
-	chip.classList.toggle('done', done);
-	chip.classList.toggle('muted', muted);
 	if (busy) chip.setAttribute('aria-busy', 'true');
 	else chip.removeAttribute('aria-busy');
-	setText(chip.querySelector('.chip-text'), text);
-	const label = !muted ? `Model: ${text}` : text === 'Model' ? 'Model: not reported yet' : `Model: ${text}, not reported yet`;
-	if (chip.getAttribute('aria-label') !== label) chip.setAttribute('aria-label', label);
-	chip.title = label;
+	if (chip.title !== text) { chip.title = text; chip.setAttribute('aria-label', text); }
 
 	renderUnsent(v, m);
 	if (sheet.open && sheet.name === v.name) sheetSync(m);
@@ -207,12 +193,10 @@ $('unsent-restore').onclick = async () => {
 const sheet = $('switch-sheet');
 sheet.name = '';
 sheet.mode = ''; // pick (choose and apply) or pending (a switch is waiting: cancel or go now)
-let sheetPick = null; // the sheet's choices: { cur, model, custom, effort, ultracode, makeDefault, levels and levelsModel (the model they are for), levelsErr, warnings, restart }
+let sheetPick = null; // the sheet's choices: { cur, was (them as they are now), model, custom, effort, ultracode, makeDefault, levels and levelsModel (the model they are for), levelsErr, warnings, restart }
 let dryTimer = 0, drySeq = 0, dryDue = false, applying = false;
 
 const MODEL_LABELS = { fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' };
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const bottomSheet = matchMedia('(max-width: 599px)');
 
 // openSwitchSheet opens the sheet for a chat, prefilled from /model or /effort typed in the compose box.
 function openSwitchSheet(v, prefill) {
@@ -239,6 +223,7 @@ function openSwitchSheet(v, prefill) {
 			warnings: [],
 			restart: false,
 		};
+		sheetPick.was = pickKey({ ...sheetPick, model: fam, custom: fam ? '' : m.id || '', effort: m.effort || '' });
 		$('sheet-custom').value = sheetPick.custom;
 		$('sheet-custom-wrap').hidden = !sheetPick.custom;
 		$('sheet-more').setAttribute('aria-expanded', String(!!sheetPick.custom));
@@ -248,27 +233,20 @@ function openSwitchSheet(v, prefill) {
 	}
 	$('sheet-pick').hidden = sheet.mode !== 'pick';
 	setText($('sheet-title'), sheet.mode === 'pick' ? 'Model and effort' : 'Switch pending');
-	sheet.classList.remove('settling', 'closing');
-	sheet.style.transform = '';
-	sheet.style.opacity = '';
+	const at = $('model-chip').getBoundingClientRect(); // under the button, its right edge on the button's
+	sheet.style.top = `${at.bottom + 6}px`;
+	sheet.style.right = `${Math.max(8, document.documentElement.clientWidth - at.right)}px`;
+	sheet.style.left = 'auto';
+	sheet.style.maxHeight = `calc(100dvh - ${at.bottom + 14}px)`;
 	if (!sheet.open) sheet.showModal();
 	const first = sheet.mode === 'pick' // a choice, not the text field: no keyboard popping up on a phone
 		? $('sheet-models').querySelector('[tabindex="0"]')
-		: [$('sheet-cancel'), $('sheet-now'), $('sheet-close')].find((b) => !b.hidden); // the safe choice first
+		: [$('sheet-cancel'), $('sheet-now')].find((b) => !b.hidden); // the safe choice first
 	if (first) first.focus({ preventScroll: true });
 }
 
-function closeSwitchSheet(animate = true) {
-	if (!sheet.open || sheet.classList.contains('closing')) return;
-	if (!animate) { sheet.close(); return; }
-	sheet.classList.add('settling', 'closing');
-	const slide = bottomSheet.matches && !reducedMotion.matches;
-	if (slide) sheet.style.transform = 'translateY(100%)';
-	else sheet.style.opacity = '0';
-	let finished = false;
-	const finish = () => { if (finished) return; finished = true; if (sheet.open) sheet.close(); };
-	sheet.addEventListener('transitionend', finish, { once: true });
-	setTimeout(finish, 260); // no transition (reduced motion with transitions off): close anyway
+function closeSwitchSheet() {
+	if (sheet.open) sheet.close();
 }
 
 sheet.addEventListener('close', () => {
@@ -276,22 +254,17 @@ sheet.addEventListener('close', () => {
 	drySeq++;
 	dryDue = false;
 	applying = false;
-	sheet.classList.remove('settling', 'closing');
-	sheet.style.transform = '';
-	sheet.style.opacity = '';
 	sheet.mode = '';
 	sheetPick = null;
 	sheetBusy(false);
 	const chip = $('model-chip');
 	if (view && view.name === sheet.name && !chip.hidden) chip.focus({ preventScroll: true });
 });
-sheet.addEventListener('cancel', (e) => { e.preventDefault(); closeSwitchSheet(); }); // Escape, Android back
 // The backdrop (the body fills the dialog, so only the backdrop targets it): pressed and let go
 // there, not a drag that started inside the sheet and ended outside it.
 let downOnBackdrop = false;
 sheet.addEventListener('pointerdown', (e) => { downOnBackdrop = e.target === sheet; });
 sheet.addEventListener('click', (e) => { if (e.target === sheet && downOnBackdrop) closeSwitchSheet(); downOnBackdrop = false; });
-$('sheet-close').onclick = () => closeSwitchSheet();
 $('model-chip').onclick = () => { if (view) openSwitchSheet(view); };
 
 function sheetError(text) {
@@ -308,14 +281,21 @@ function sheetBusy(on) {
 	setText(b.querySelector('.label'), on ? 'Switching…' : applyLabel());
 }
 
-const applyLabel = () => (sheetPick?.warnings || []).some((w) => w.kind === 'busy' || w.kind === 'queued') ? 'Switch when done' : 'Apply';
+const applyLabel = () => (sheetPick?.warnings || []).some((w) => w.kind === 'busy' || w.kind === 'queued') ? 'Switch when done' : 'Switch';
+
+// What's chosen, to tell whether anything changed.
+const pickKey = (p) => [p.custom || p.model, p.effort, p.ultracode, p.makeDefault].join();
 
 // The model the sheet would ask for: the typed one when "More models" has text, else the picked alias.
 const pickModel = () => (sheetPick.custom ? sheetPick.custom : sheetPick.model);
-// The effort levels come from the dry run only: those the server last sent for this model choice,
-// or null until it answers (the effort row stays hidden, and no effort is sent on a guess).
-const pickLevels = () => (sheetPick.levelsModel === pickModel() ? sheetPick.levels : null);
-const levelsFailed = () => sheetPick.levelsErr === pickModel();
+// The effort levels: what the server last sent for this model choice, else this page's own list, or null
+// for a model neither knows yet (the effort row stays hidden, and no effort is sent on a guess).
+function pickLevels() {
+	if (sheetPick.levelsModel === pickModel()) return sheetPick.levels;
+	const known = levelsFor(pickModel());
+	return known.length ? known : null;
+}
+const levelsFailed = () => sheetPick.levelsErr === pickModel() && !pickLevels();
 
 function pickRequest() {
 	const levels = pickLevels() || [];
@@ -388,6 +368,7 @@ function sheetRender() {
 	sheetWarnings(sheetPick.warnings);
 	if (!applying) setText($('sheet-apply').querySelector('.label'), applyLabel());
 	$('sheet-apply').hidden = false;
+	$('sheet-apply').disabled = !applying && pickKey(sheetPick) === sheetPick.was; // nothing to switch
 	$('sheet-now').hidden = true;
 	$('sheet-cancel').hidden = true;
 	$('sheet-pending').hidden = true;
@@ -422,7 +403,7 @@ function sheetDry(ms) {
 	dryTimer = setTimeout(() => runDry(seq), ms);
 }
 
-async function runDry(seq) {
+async function runDry(seq, again = true) {
 	dryDue = false;
 	if (!sheetPick || !sheet.open) return;
 	const m = pickModel();
@@ -440,6 +421,7 @@ async function runDry(seq) {
 		sheetRender();
 	} catch {
 		if (seq !== drySeq || !sheetPick) return;
+		if (again) { dryTimer = setTimeout(() => runDry(seq, false), 1000); return; } // one lost request isn't worth a word
 		if (sheetPick.levelsModel !== m) { sheetPick.levelsErr = m; sheetRender(); } // otherwise keep the last answer
 	}
 }
@@ -496,7 +478,7 @@ $('sheet-apply').onclick = async () => {
 	try {
 		const d = await api('/api/switch', { name, ...req });
 		if (d.status === 'pending') localStorage.setItem(pendingKey(name), JSON.stringify({ ...req, at: Date.now() }));
-		closeSwitchSheet(); // still "Switching…" while it slides away; the chip takes over from the poll
+		closeSwitchSheet(); // the button spins from the next poll on
 		if (view?.name === name && view.mode === 'chat') pollChat(view, true);
 	} catch (err) {
 		applying = false;
@@ -553,36 +535,3 @@ async function pendingAction(path, btn) {
 }
 $('sheet-cancel').onclick = () => pendingAction('/api/switch/cancel', $('sheet-cancel'));
 $('sheet-now').onclick = () => pendingAction('/api/switch/now', $('sheet-now'));
-
-// Swipe down on the handle to close: the sheet follows the finger, and closes when let go past 30%
-// of its height or flicked down faster than 0.5 px/ms; otherwise it springs back.
-{
-	const grab = $('sheet-grab');
-	let drag = null;
-	grab.addEventListener('pointerdown', (e) => {
-		if (e.button || e.target.closest('button') || sheet.classList.contains('closing')) return;
-		drag = { id: e.pointerId, y0: e.clientY, y: e.clientY, t: e.timeStamp, v: 0, h: sheet.getBoundingClientRect().height };
-		grab.setPointerCapture(e.pointerId);
-		sheet.classList.remove('settling');
-	});
-	grab.addEventListener('pointermove', (e) => {
-		if (!drag || e.pointerId !== drag.id) return;
-		const dt = Math.max(1, e.timeStamp - drag.t);
-		drag.v = 0.6 * ((e.clientY - drag.y) / dt) + 0.4 * drag.v;
-		drag.y = e.clientY;
-		drag.t = e.timeStamp;
-		sheet.style.transform = `translateY(${Math.max(0, e.clientY - drag.y0)}px)`;
-	});
-	const release = (e) => {
-		if (!drag || e.pointerId !== drag.id) return;
-		const d = drag;
-		drag = null;
-		const dy = Math.max(0, e.clientY - d.y0);
-		const v = e.timeStamp - d.t > 80 ? 0 : d.v; // the finger stopped before lifting
-		if (e.type === 'pointerup' && (dy > 0.3 * d.h || v > 0.5)) { closeSwitchSheet(); return; }
-		sheet.classList.add('settling');
-		sheet.style.transform = '';
-	};
-	grab.addEventListener('pointerup', release);
-	grab.addEventListener('pointercancel', release);
-}

@@ -2905,6 +2905,25 @@ func TestKeepMode(t *testing.T) {
 	}
 }
 
+// Claude Code runs a Haiku chat on Sonnet while it's in plan mode: that's a switch done, not one failed.
+func TestSwitchHaikuInPlanMode(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const name = "claude-work-1"
+	for footer, want := range map[string]string{"  ⏸ plan mode on": "done", "  ⏸ manual mode on": "switching"} {
+		f := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"}, pane: paneWith(footer)}
+		sw := newFakeSwitcher(f)
+		if _, err := sw.request(name, SwitchReq{Model: "haiku", Effort: "low"}); err != nil {
+			t.Fatal(err)
+		}
+		sw.tick()
+		f.set(func() { f.cur = &SessionModel{"claude-sonnet-5-5", "Sonnet 5.5", "low"} })
+		sw.tick()
+		if st, msg := swStatus(sw, name); st != want || (msg != "") != (want == "done") {
+			t.Errorf("%s: status %s %q, want %s", footer, st, msg, want)
+		}
+	}
+}
+
 // A restart would lose what's typed in Claude's message box, so the switch is refused and nothing is ended.
 func TestSwitchRefusesDraft(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())

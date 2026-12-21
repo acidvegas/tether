@@ -151,10 +151,10 @@
 			<button type="button" id="view-name" class="view-name"></button>
 			<span class="view-sub"><span id="view-proj" class="view-proj"></span><span id="view-git" class="view-git" hidden></span><span id="view-state" class="view-state"></span><button type="button" id="view-shells" class="view-shells" hidden></button></span>
 		</div>
-		<button type="button" id="model-chip" class="model-chip" aria-haspopup="dialog" aria-controls="switch-sheet" hidden><span class="chip-pill"><span class="chip-icon" aria-hidden="true"></span><span class="chip-text"></span></span></button>
 		<span id="model-live" class="sr-only" role="status"></span>
 		<div id="ctx-bar" class="ctx-bar" hidden><span id="limit-warn" class="limit-warn" role="img" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4L2.8 20h18.4zM12 10v4.5M12 17.2v.1"/></svg></span><div class="ctx-track"><div class="ctx-fill"></div><div class="ctx-mark"></div></div><span class="ctx-label"></span></div>
 		<button type="button" id="limit-warn-m" class="icon-btn limit-warn-m" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4L2.8 20h18.4zM12 10v4.5M12 17.2v.1"/></svg></button>
+		<button type="button" id="model-chip" class="icon-btn model-btn" aria-haspopup="dialog" aria-controls="switch-sheet" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5"/><path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3"/></svg><span class="btn-spin" aria-hidden="true"></span></button>
 		<button class="icon-btn" id="menu-btn" title="More" aria-label="More" aria-haspopup="menu">
 			<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>
 		</button>
@@ -326,18 +326,11 @@
 
 <dialog id="switch-sheet" class="dialog sheet" aria-labelledby="sheet-title">
 	<div class="sheet-body">
-		<div class="sheet-grab" id="sheet-grab">
-			<div class="sheet-handle" aria-hidden="true"></div>
-			<div class="sheet-head">
-				<h2 id="sheet-title" class="dialog-title">Model and effort</h2>
-				<button type="button" class="btn ghost" id="sheet-close">Close</button>
-			</div>
-		</div>
+		<h2 id="sheet-title" class="sheet-title">Model and effort</h2>
 		<div id="sheet-pick">
 			<div class="sheet-row">
-				<span class="sheet-label" id="sheet-model-label">Model</span>
-				<div class="seg" id="sheet-models" role="radiogroup" aria-labelledby="sheet-model-label"></div>
-				<button type="button" class="sheet-more" id="sheet-more" aria-expanded="false" aria-controls="sheet-custom-wrap">More models</button>
+				<div class="seg" id="sheet-models" role="radiogroup" aria-label="Model"></div>
+				<button type="button" class="sheet-more" id="sheet-more" aria-expanded="false" aria-controls="sheet-custom-wrap">Other model…</button>
 				<div id="sheet-custom-wrap" class="sheet-custom" hidden>
 					<input id="sheet-custom" type="text" inputmode="text" maxlength="64" placeholder="opusplan, sonnet[1m], claude-opus-4-6" aria-label="Model alias or id" aria-describedby="sheet-custom-help" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" enterkeyhint="done">
 					<p id="sheet-custom-help" class="sheet-help">Any alias or full model id. Replaces the choice above.</p>
@@ -349,15 +342,15 @@
 				<p id="sheet-levels-err" class="sheet-help" hidden>Couldn't check this model's effort levels.</p>
 				<p id="sheet-effort-note" class="sheet-help" hidden>Ultracode runs at xhigh.</p>
 			</div>
-			<button type="button" class="sheet-switch" id="sheet-ultra" role="switch" aria-checked="false" aria-describedby="sheet-ultra-why"><span class="sw-text">Ultracode<small>Uses many agents; runs at xhigh.</small></span><span class="sw-track" aria-hidden="true"></span></button>
+			<button type="button" class="sheet-switch" id="sheet-ultra" role="switch" aria-checked="false" aria-describedby="sheet-ultra-why"><span class="sw-text">Ultracode<small>Many agents at once, at xhigh</small></span><span class="sw-track" aria-hidden="true"></span></button>
 			<p id="sheet-ultra-why" class="sheet-help" hidden>This model can't run ultracode (needs xhigh effort).</p>
-			<button type="button" class="sheet-switch" id="sheet-default" role="switch" aria-checked="false"><span class="sw-text">Make this my default<small>Model and effort only, for new chats too</small></span><span class="sw-track" aria-hidden="true"></span></button>
+			<button type="button" class="sheet-switch" id="sheet-default" role="switch" aria-checked="false"><span class="sw-text">Use for new chats too<small>Becomes your default</small></span><span class="sw-track" aria-hidden="true"></span></button>
 		</div>
 		<p id="sheet-pending" class="sheet-pending" hidden></p>
 		<div class="sheet-warnings" role="status"><ul id="sheet-warnings"></ul></div>
 		<p id="sheet-error" class="sheet-error" role="alert" hidden></p>
 		<div class="sheet-actions">
-			<button type="button" class="btn primary sheet-wide" id="sheet-apply"><span class="btn-spin" aria-hidden="true"></span><span class="label">Apply</span></button>
+			<button type="button" class="btn primary sheet-wide" id="sheet-apply"><span class="btn-spin" aria-hidden="true"></span><span class="label">Switch</span></button>
 			<button type="button" class="btn sheet-wide" id="sheet-cancel" hidden>Cancel switch</button>
 			<button type="button" class="btn sheet-wide" id="sheet-now" hidden>Switch now anyway</button>
 		</div>

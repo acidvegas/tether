@@ -234,7 +234,7 @@ function closeView() {
 	clearTimeout(v.retryTimer);
 	stopChat(v);
 	v.gone.abort();
-	closeSwitchSheet(false);
+	closeSwitchSheet();
 	leaveCommands();
 	renderModelChip(null);
 	renderUnsent(v, null);

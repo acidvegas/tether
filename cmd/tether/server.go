@@ -1335,7 +1335,10 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	chatSig := func() string {
 		st := readStates()[name]
 		sig := fmt.Sprint(st.State, st.Event, st.Updated, st.Transcript)
-		for _, path := range []string{st.Transcript, filepath.Join(contextDir(), name+".json")} {
+		if s.sw != nil {
+			sig += s.sw.mark(name) // a model switch moved along
+		}
+		for _, path := range []string{st.Transcript, filepath.Join(contextDir(), name+".json"), filepath.Join(modelDir(), name+".json")} {
 			if info, err := os.Stat(path); err == nil {
 				sig += fmt.Sprint(info.Size(), info.ModTime().UnixNano())
 			}

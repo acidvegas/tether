@@ -1278,6 +1278,17 @@ func (sw *switcher) view(name string) (switchView, bool) {
 	return v, true
 }
 
+// mark changes whenever what view shows of a chat's switch does, for the events socket.
+func (sw *switcher) mark(name string) string {
+	sw.mu.Lock()
+	defer sw.mu.Unlock()
+	p := sw.pending[name]
+	if p == nil {
+		return ""
+	}
+	return fmt.Sprint(p.Status, p.Err, len(p.Unsent))
+}
+
 // run ticks every second until ctx ends.
 func (sw *switcher) run(ctx context.Context) {
 	t := time.NewTicker(time.Second)
@@ -1605,10 +1616,17 @@ func (sw *switcher) confirm(name string, p *pendingSwitch) {
 		after := h.At >= p.killed.UnixMilli() || (h.At == 0 && h.Updated > p.killed.Unix())
 		ok = h.Event == "SessionStart" && h.Source == "resume" && after
 	}
+	msg := ""
+	if !ok && strings.Contains(p.Req.Model, "haiku") && flagValue(pl.argv, "--permission-mode") == "plan" {
+		plan := p.Req
+		plan.Model = "sonnet"
+		if ok = modelConfirmed(m, plan); ok {
+			msg = "Switched to Haiku. Claude Code uses Sonnet in its place while in plan mode."
+		}
+	}
 	if ok {
-		msg := ""
 		if p.Req.MakeDefault {
-			msg = sw.makeDefault(name, p.Req)
+			msg = cmp.Or(sw.makeDefault(name, p.Req), msg)
 		}
 		sw.finish(name, p, "done", msg, 0)
 		return
