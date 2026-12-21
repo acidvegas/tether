@@ -75,8 +75,9 @@ type server struct {
 	pin         pinLock                            // the optional PIN lock, see auth.go
 	stopReplies atomic.Pointer[context.CancelFunc] // drops the ntfy reply stream, so it reconnects with new settings
 
-	car sync.Map  // session name: when a page in car mode last fetched its chat
-	sw  *switcher // per-chat model, effort and ultracode switches, see switch.go
+	car  sync.Map  // session name: when a page in car mode last fetched its chat
+	left sync.Map  // session name: when a page last stopped looking at it
+	sw   *switcher // per-chat model, effort and ultracode switches, see switch.go
 
 	startFn func(dir string, argv []string) (string, error) // starts a session; nil means newSession, tests swap it
 	choices sync.WaitGroup                                  // new chats' choices waiting to be saved (saveChoiceWhenKnown); they end with root
@@ -768,6 +769,7 @@ func (s *server) liveSessionNamed(name string) (liveSession, bool) {
 // tail when offset is missing). The transcript id lets the client notice /clear or a resume
 // switching the session to a new transcript.
 func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
+	began := time.Now()
 	l, ok := s.liveSessionNamed(r.URL.Query().Get("name"))
 	if !ok {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
@@ -783,6 +785,9 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Query().Get("focus") == "1" { // you're looking at it: no phone alerts for it meanwhile
 		markWatching(l.Name, true)
+		if at, ok := s.left.Load(l.Name); ok && began.Before(at.(time.Time)) { // but the page left while this was on its way
+			markWatching(l.Name, false)
+		}
 	}
 	path, ok := sessionTranscript(l.Name)
 	if !ok {
@@ -925,6 +930,7 @@ func (s *server) handleUnwatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if validName(req.Name) {
+		s.left.Store(req.Name, time.Now())
 		markWatching(req.Name, false)
 	}
 	writeJSON(w, map[string]bool{"ok": true})

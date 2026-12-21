@@ -1241,6 +1241,31 @@ func TestPushDeleteAndWatch(t *testing.T) {
 	}
 }
 
+// A chat fetch that's still on its way when the page leaves the session must not hold its alerts back.
+func TestUnwatchDuringFetch(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := &server{liveList: []liveSession{{Name: "claude-x-1", State: "working"}}, liveAt: time.Now().Add(time.Hour)}
+	fetch := func() {
+		s.handleChat(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/chat?name=claude-x-1&focus=1", nil))
+	}
+	leave := func() {
+		s.handleUnwatch(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/unwatch", strings.NewReader(`{"name":"claude-x-1"}`)))
+	}
+	done := make(chan struct{})
+	s.liveMu.Lock() // the fetch waits here, looking the session up
+	go func() { fetch(); close(done) }()
+	time.Sleep(50 * time.Millisecond)
+	leave()
+	s.liveMu.Unlock()
+	<-done
+	if watched("claude-x-1") {
+		t.Fatal("still watched after leaving")
+	}
+	if fetch(); !watched("claude-x-1") {
+		t.Fatal("not watched after coming back")
+	}
+}
+
 func pngBytes(t *testing.T, w, h int) []byte {
 	var b bytes.Buffer
 	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, w, h))); err != nil {
