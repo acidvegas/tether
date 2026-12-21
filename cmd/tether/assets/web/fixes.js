@@ -108,25 +108,40 @@ async function drawShells() {
 	shells.timer = setTimeout(drawShells, 2000);
 }
 
+const STOP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>';
+
 function shellRow(v, s) {
 	const row = { el: el('div', 'shell'), since: el('small'), out: el('pre', 'shell-out') };
-	const head = el('div', 'shell-head'), name = el('span', 'shell-name', s.about || s.command.split('\n')[0]);
-	const stop = el('button', 'btn ghost', 'Stop');
+	const head = el('div', 'shell-head'), name = el('div', 'shell-name', s.about || s.command.split('\n')[0]);
+	const stop = el('button', 'icon-btn shell-stop');
 	stop.type = 'button';
+	stop.innerHTML = `${STOP_ICON}<span class="btn-spin" aria-hidden="true"></span>`;
+	const label = (text) => { stop.title = text; stop.setAttribute('aria-label', text); };
+	label('Stop this command');
 	stop.onclick = async () => {
 		stop.disabled = true;
-		stop.textContent = 'Stopping…';
+		stop.classList.add('busy');
+		label('Stopping…');
 		try { await api('/api/shells/stop', { name: v.name, id: s.id }); } catch (x) {
 			toast(x.message, 6000);
 			stop.disabled = false;
-			stop.textContent = 'Stop';
+			stop.classList.remove('busy');
+			label('Stop this command');
 		}
 		drawShells();
 	};
 	name.append(row.since);
-	head.append(name, stop);
-	row.el.append(head, ...(s.about ? [el('div', 'shell-cmd', s.command)] : []), row.out);
+	head.append(el('span', 'shell-dot'), name, stop);
+	const cmd = el('pre', 'shell-cmd');
+	cmd.innerHTML = hljs.highlight(s.command, { language: 'bash', ignoreIllegals: true }).value;
+	row.el.append(head, cmd, row.out);
 	$('shells').append(row.el);
+	if (cmd.scrollHeight > cmd.clientHeight + 4) { // a long one is cut, with a button for the rest
+		const more = el('button', 'shell-more', 'Show the whole command');
+		more.type = 'button';
+		more.onclick = () => { more.textContent = cmd.classList.toggle('all') ? 'Show less' : 'Show the whole command'; };
+		cmd.after(more);
+	}
 	shells.rows.set(s.id, row);
 	return row;
 }
