@@ -1584,8 +1584,6 @@ func clamp(v, lo, hi, def int) int {
 	return min(max(v, lo), hi)
 }
 
-// handleUpload saves a file sent from the page (a photo, a log) for a session and returns its path,
-// which the page puts into the message so Claude can read the file.
 // handleUploadImage serves an image uploaded to a session. A message sent while Claude works
 // reaches the transcript as text with the upload's path rather than as an image, so the chat shows
 // the image from here.
@@ -1607,6 +1605,8 @@ func (s *server) handleUploadImage(w http.ResponseWriter, r *http.Request) {
 	w.Write(data)
 }
 
+// handleUpload saves a file sent from the page (a photo, a log) for a session and returns its path,
+// which the page puts into the message so Claude can read the file.
 func (s *server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	name := r.URL.Query().Get("name")
 	if _, ok := s.liveSessionNamed(name); !ok {
