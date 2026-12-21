@@ -327,6 +327,8 @@ func choiceFlags(c ChatChoice) []string {
 const (
 	refuseArgv      = "Couldn't switch: this chat's command line couldn't be read safely. Start it again from tether."
 	refuseNoChat    = "Couldn't switch: this chat has no conversation yet. Send a message first."
+	refuseMode      = "Couldn't switch: this chat's permission mode isn't on its screen right now. Try again in a moment."
+	refuseDraft     = "Couldn't switch: there's unsent text in Claude's message box, which a restart would lose. Open the terminal and send or clear it first."
 	switchPending   = "A switch is already pending for this chat."
 	ultraNeedsXhigh = "This model can't run ultracode (needs xhigh effort)."
 	confirmWait     = 20 * time.Second // for the status line to report the new model
@@ -420,6 +422,7 @@ type switcher struct {
 	argv     func(name string) ([]string, error)
 	info     func(name string) (dir, transcriptID string, ok bool) // id as soon as Claude Code starts; ok once it has a transcript
 	pane     func(name string) string
+	draft    func(name string) bool // text left in Claude's message box
 	alive    func(name string) bool
 	forget   func(name string)           // drop the model last reported, so only the restarted process can confirm
 	queued   func(name string) int       // messages waiting in Claude Code's own input queue
@@ -455,6 +458,7 @@ func newSwitcher(s *server) *switcher {
 		argv:     sessionArgv,
 		info:     s.switchInfo,
 		pane:     paneText,
+		draft:    hasDraft,
 		alive:    sessionExists,
 		forget:   func(name string) { os.Remove(filepath.Join(modelDir(), name+".json")) },
 		queued:   s.switchQueued,
@@ -664,11 +668,20 @@ func modelConfirmed(m *SessionModel, req SwitchReq) bool {
 	return req.Effort == "" || m.Effort == req.Effort
 }
 
-// footerPermissionMode returns "plan" when Claude Code's footer says plan mode is on, so a restart
-// keeps it. Only plan, which restricts, is carried over: a mode read off the screen never makes a
-// restarted chat more permissive (accept-edits chats restart in the default mode and ask again).
-// The footer is the first line under the input box's bottom rule (agent rows may follow it), so
-// text Claude printed above the box can't pass for it.
+// footerModes is how Claude Code's footer names each permission mode, and the --permission-mode for it.
+var footerModes = []struct{ text, mode string }{
+	{"⏸ plan mode on", "plan"},
+	{"⏸ manual mode on", "manual"},
+	{"⏵⏵ accept edits on", "acceptEdits"},
+	{"⏵⏵ auto mode on", "auto"},
+	{"⏵⏵ bypass permissions on", bypassMode},
+}
+
+const bypassMode = "bypassPermissions"
+
+// footerPermissionMode returns the permission mode Claude Code's footer shows, or "" when it shows none.
+// The footer is under the input box's bottom rule, after your own status line if there is one, so text
+// Claude printed above the box can't pass for it.
 func footerPermissionMode(screen string) string {
 	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
 	rule := -1
@@ -682,11 +695,10 @@ func footerPermissionMode(screen string) string {
 		return ""
 	}
 	for _, l := range lines[rule+1:] {
-		if t := strings.TrimSpace(l); t != "" {
-			if strings.HasPrefix(t, "⏸ plan mode on") {
-				return "plan"
+		for _, f := range footerModes {
+			if strings.HasPrefix(strings.TrimSpace(l), f.text) {
+				return f.mode
 			}
-			return ""
 		}
 	}
 	return ""
@@ -838,9 +850,26 @@ func (sw *switcher) noteSent(name, text string) {
 	sw.setUltra(name, "", on)
 }
 
-// setPlanMode makes a validated argv run in plan mode, replacing any other --permission-mode.
-func setPlanMode(base []string) []string {
-	out := []string{base[0], "--permission-mode", "plan"}
+const (
+	skipFlag  = "--dangerously-skip-permissions"
+	allowSkip = "--allow-dangerously-skip-permissions"
+)
+
+// keepMode makes a validated argv start in the permission mode the chat is in now, so a restart never
+// asks less than it did: Claude Code would go back to the mode it was launched in. skipFlag wins over
+// --permission-mode, so it becomes allowSkip, which only leaves that mode there to go back to.
+func keepMode(base []string, mode string) ([]string, error) {
+	skips := hasFlag(base, skipFlag) || flagValue(base, "--permission-mode") == bypassMode
+	switch {
+	case mode == "" && skips:
+		return nil, errors.New(refuseMode)
+	case mode == "" || mode == bypassMode && !hasFlag(base, allowSkip): // as launched, never looser
+		return base, nil
+	}
+	out := []string{base[0], "--permission-mode", mode}
+	if skips && !hasFlag(base, allowSkip) {
+		out = append(out, allowSkip)
+	}
 	for i := 1; i < len(base); i++ {
 		a := base[i]
 		if a == "--" {
@@ -851,12 +880,12 @@ func setPlanMode(base []string) []string {
 			i++
 			continue
 		}
-		if strings.HasPrefix(a, "--permission-mode=") {
+		if a == skipFlag || strings.HasPrefix(a, "--permission-mode=") {
 			continue
 		}
 		out = append(out, a)
 	}
-	return out
+	return out, nil
 }
 
 // plan works out how a switch would happen, refusing one that can't be done safely.
@@ -879,10 +908,11 @@ func (sw *switcher) plan(name string, req SwitchReq) (switchPlan, error) {
 	if _, err := switchArgv(base, tid, "", ""); err != nil { // the chat's own command must read cleanly first
 		return p, errors.New(refuseArgv)
 	}
-	base = slices.Clone(base)
-	// a restart loses plan mode set with shift+tab: it always carries over, over any other mode
-	if footerPermissionMode(sw.pane(name)) == "plan" {
-		base = setPlanMode(base)
+	if sw.draft != nil && sw.draft(name) {
+		return p, errors.New(refuseDraft)
+	}
+	if base, err = keepMode(base, footerPermissionMode(sw.pane(name))); err != nil {
+		return p, err
 	}
 	p.model, p.effort = req.Model, req.Effort
 	if req.Model == "" || (p.cur != nil && resolved.Model == p.cur.ID) { // keep the model it runs

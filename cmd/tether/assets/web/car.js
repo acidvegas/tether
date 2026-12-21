@@ -342,6 +342,8 @@ function renderVoices(tries = 0) {
 	$('wheel-on').checked = localStorage.getItem('tether.car.wheel') === '1';
 	$('wheel-row').hidden = !('mediaSession' in navigator);
 	$('detector-row').hidden = !(HANDSFREE && serverSTT); // only hands-free listening has a detector
+	$('tapsend-row').hidden = $('detector-row').hidden;
+	$('tapsend-on').checked = tapSends();
 	for (const r of document.querySelectorAll('input[name=detector]')) r.checked = r.value === detectorMode();
 	rateSlider.value = voiceRate();
 	rateValue.textContent = `${voiceRate().toFixed(2)}×`;
@@ -360,6 +362,7 @@ $('wheel-on').onchange = (e) => {
 	wheelHold(); // this change event is a tap, so the silent loop may start now
 };
 for (const r of document.querySelectorAll('input[name=detector]')) r.onchange = () => localStorage.setItem('tether.car.detector', r.value);
+$('tapsend-on').onchange = (e) => (e.target.checked ? localStorage.removeItem('tether.car.tapsend') : localStorage.setItem('tether.car.tapsend', '0'));
 $('narrate-on').onchange = (e) => (e.target.checked ? localStorage.setItem('tether.car.narrate', '1') : localStorage.removeItem('tether.car.narrate'));
 const testVoice = () => { stopSpeaking(); unlockSpeech(); speak('Claude finished. I fixed the bug and the tests pass. The diff is on the screen if you want a look.'); };
 
@@ -863,6 +866,9 @@ function levelDetector(ctx, node, onEvent) {
 // being slow doesn't count: that listen uses A, and the next one tries B again.
 let neuralFailed = false;
 
+// Whether what you say after a tap on the mic is sent when you stop talking. A headset or steering wheel press always sends.
+const tapSends = () => localStorage.getItem('tether.car.tapsend') !== '0';
+
 // Hands-free words on their way to the server, with cancel() for Clear, which throws them away.
 let transcribing = null;
 
@@ -894,6 +900,7 @@ function listenHandsfree(source) {
 		endedAt = performance.now();
 		clog('end', reason);
 		release();
+		if (source === 'tap' && !sendAfter && !tapSends()) send = false; // sendAfter: Send or a press ended it
 		const { transcribe, cue } = listenEnd(reason);
 		if (transcribe && rec?.state === 'recording') { rec.onstop = () => words(send); rec.stop(); return; }
 		drop(transcribe ? 'nothing' : cue); // pressed before the mic was even open: there's nothing to send

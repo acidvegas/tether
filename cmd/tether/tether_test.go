@@ -2816,7 +2816,7 @@ func TestSwitchKeepsPermissionModeAndMakesDefault(t *testing.T) {
 	// plan mode on screen wins over whatever mode the command names: a restart never relaxes it
 	for _, argv := range [][]string{
 		{"claude", "--permission-mode", "acceptEdits", "--add-dir", "a"},
-		{"claude", "--add-dir", "a", "--permission-mode=bypassPermissions"},
+		{"claude", "--add-dir", "a", "--permission-mode=plan"},
 	} {
 		f2 := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: argv,
 			pane: paneWith("  ⏸ plan mode on (shift+tab to cycle)")}
@@ -2853,12 +2853,13 @@ func TestFooterPermissionMode(t *testing.T) {
 	cases := map[string]string{
 		paneWith("  ⏸ plan mode on (shift+tab to cycle)"):                                                 "plan",
 		paneWith("  ⏸ plan mode on (shift+tab to cycle) · 1 shell", "  ● main", "  ◯ general-purpose  x"): "plan",
-		// accept edits is never carried over: it would make the restarted chat more permissive
-		paneWith("  ⏵⏵ accept edits on (shift+tab to cycle)"): "",
+		paneWith("  ⏵⏵ accept edits on (shift+tab to cycle)"):                                             "acceptEdits",
+		paneWith("  ⏸ manual mode on · ← for agents"):                                                     "manual",
+		paneWith("  my status line", "  ⏸ plan mode on · 1 shell"):                                        "plan", // your own status line comes first
 		// the same words printed by Claude above the input box don't count
 		"  ⏵⏵ accept edits on (shift+tab to cycle)\n" + paneWith("  ? for shortcuts"):                                     "",
 		"  ⏸ plan mode on (shift+tab to cycle)\n" + paneWith("  ? for shortcuts"):                                         "",
-		"tool output:\n  ⏸ plan mode on (shift+tab to cycle)\n" + rule + "\n❯ \n" + rule + "\n  ⏵⏵ bypass permissions on": "",
+		"tool output:\n  ⏸ plan mode on (shift+tab to cycle)\n" + rule + "\n❯ \n" + rule + "\n  ⏵⏵ bypass permissions on": "bypassPermissions",
 		// no input box: no footer
 		"  ⏸ plan mode on (shift+tab to cycle)\n": "",
 		"": "",
@@ -2868,15 +2869,60 @@ func TestFooterPermissionMode(t *testing.T) {
 			t.Errorf("%q = %q, want %q", screen, got, want)
 		}
 	}
-	// end to end: accept-edits text above the footer adds no mode to the restart
+	// end to end: the footer's mode is kept, not what Claude printed above it
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	f := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"},
-		pane: "  ⏵⏵ accept edits on (shift+tab to cycle)\n" + paneWith("  ⏵⏵ accept edits on (shift+tab to cycle)")}
+		pane: "  ⏵⏵ bypass permissions on (shift+tab to cycle)\n" + paneWith("  ⏸ manual mode on")}
 	sw := newFakeSwitcher(f)
 	sw.request("claude-work-1", SwitchReq{Model: "fable", Effort: "high"})
 	sw.tick()
-	if want := []string{"claude", "--resume", swTID, "--model", "fable", "--effort", "high"}; len(f.starts) != 1 || !reflect.DeepEqual(f.starts[0], want) {
+	if want := []string{"claude", "--permission-mode", "manual", "--resume", swTID, "--model", "fable", "--effort", "high"}; len(f.starts) != 1 || !reflect.DeepEqual(f.starts[0], want) {
 		t.Fatalf("starts = %q", f.starts)
+	}
+}
+
+// A chat launched with permissions skipped, then set to ask again, still asks after a switch.
+func TestKeepMode(t *testing.T) {
+	skip, allow := "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions"
+	cases := []struct {
+		mode       string
+		base, want []string
+	}{
+		{"bypassPermissions", []string{"claude", skip}, []string{"claude", skip}},
+		{"manual", []string{"claude", skip, "--add-dir", "a"}, []string{"claude", "--permission-mode", "manual", allow, "--add-dir", "a"}},
+		{"plan", []string{"claude", "--permission-mode=bypassPermissions"}, []string{"claude", "--permission-mode", "plan", allow}},
+		{"acceptEdits", []string{"claude"}, []string{"claude", "--permission-mode", "acceptEdits"}},
+		{"bypassPermissions", []string{"claude", "--permission-mode", "manual", allow}, []string{"claude", "--permission-mode", "bypassPermissions", allow}}, // switched before, then set back
+		{"bypassPermissions", []string{"claude", "--permission-mode", "plan"}, []string{"claude", "--permission-mode", "plan"}},                              // never looser than launched
+		{"", []string{"claude", "--permission-mode", "plan"}, []string{"claude", "--permission-mode", "plan"}},
+		{"", []string{"claude", skip}, nil}, // can't tell: refused
+	}
+	for _, c := range cases {
+		got, err := keepMode(c.base, c.mode)
+		if !reflect.DeepEqual(got, c.want) || (err != nil) != (c.want == nil) {
+			t.Errorf("keepMode(%q, %q) = %q %v, want %q", c.base, c.mode, got, err, c.want)
+		}
+	}
+}
+
+// A restart would lose what's typed in Claude's message box, so the switch is refused and nothing is ended.
+func TestSwitchRefusesDraft(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	f := &fakeSw{st: "idle", cur: &SessionModel{"claude-opus-5-5", "Opus 5.5", "high"}, argv: []string{"claude"}}
+	sw := newFakeSwitcher(f)
+	draft := true
+	sw.draft = func(string) bool { return draft }
+	if _, err := sw.request("claude-work-1", SwitchReq{Model: "fable"}); err == nil || err.Error() != refuseDraft {
+		t.Fatalf("err = %v", err)
+	}
+	draft = false
+	if _, err := sw.request("claude-work-1", SwitchReq{Model: "fable"}); err != nil {
+		t.Fatal(err)
+	}
+	draft = true // typed while the switch waited
+	sw.tick()
+	if st, msg := swStatus(sw, "claude-work-1"); st != "failed" || msg != refuseDraft || len(f.callList()) != 0 {
+		t.Fatalf("status %s %q, calls %q", st, msg, f.callList())
 	}
 }
 

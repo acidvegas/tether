@@ -1634,8 +1634,6 @@ type buffered struct {
 func (b *buffered) WriteHeader(status int)      { b.status = status }
 func (b *buffered) Write(p []byte) (int, error) { return b.body.Write(p) }
 
-// slim saves phones data: text is gzipped, and a browser that already has the current copy of
-// something gets an empty 304. Images are left alone: they don't compress, and have a max-age.
 var vadTags sync.Map // path: ETag
 
 // vadETag is a speech detector file's ETag, worked out the first time it's asked for: the embedded
@@ -1653,6 +1651,8 @@ func vadETag(p string) string {
 	return t
 }
 
+// slim saves phones data: text is gzipped, and a browser that already has the current copy of
+// something gets an empty 304. Images are left alone: they don't compress, and have a max-age.
 func slim(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
