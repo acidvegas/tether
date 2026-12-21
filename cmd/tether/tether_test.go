@@ -861,6 +861,32 @@ func TestReadChatLongLine(t *testing.T) {
 	}
 }
 
+// A backlog past chatMaxBytes comes in parts: every part but the last says there's more to ask for.
+func TestReadChatMore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	line := `{"type":"user","message":{"content":"` + strings.Repeat("x", 1<<20) + `"}}` + "\n"
+	if err := os.WriteFile(path, []byte(strings.Repeat(line, 20)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var offset int64
+	var got []int
+	for more := true; more && len(got) < 10; {
+		events, next, err := readChat(path, offset)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, len(events))
+		more = moreChat(path, offset, next)
+		offset = next
+	}
+	if fmt.Sprint(got) != "[7 7 6]" || offset != int64(20*len(line)) {
+		t.Fatalf("parts = %v, ended at %d of %d", got, offset, 20*len(line))
+	}
+	if moreChat(path, -1, offset) || moreChat(path, 0, 0) {
+		t.Fatal("more after a first load, or a read that got nowhere")
+	}
+}
+
 func TestToolCode(t *testing.T) {
 	cases := []struct{ name, input, code, lang string }{
 		{"Bash", `{"command":"ls -la"}`, "ls -la", "bash"},
@@ -1066,6 +1092,18 @@ func TestParseTrust(t *testing.T) {
 	}
 	if k := strings.Join(p.Options[0].keys, " "); k != "Enter" {
 		t.Errorf("exit keys = %q", k)
+	}
+	pane = []string{ // newer Claude Code's wording
+		"────────────────────────────────────────",
+		" Trust this folder?",
+		" /home/user/dev/project",
+		" Files here can run code without asking. Learn more",
+		" ❯ No, exit",
+		"   Yes, I trust this folder",
+		" enter to confirm · esc to cancel",
+	}
+	if p, ok := parseTrust(pane); !ok || len(p.Options) != 2 {
+		t.Errorf("parseTrust (new wording) = %+v %v", p, ok)
 	}
 	lower := append(append([]string{}, pane[:len(pane)-1]...), " enter to confirm · esc to cancel") // newer Claude Code
 	if _, ok := parseTrust(lower); !ok {
@@ -1733,6 +1771,7 @@ func TestSayText(t *testing.T) {
 		"1/2, 3/4, 8/8 and 5/12, on 12/19 and 1/2/2027, at 16:9":                 "one half, three quarters, eight out of eight and five out of twelve, on December nineteenth and January second, twenty twenty seven, at sixteen by nine",
 		"a != b && c == d || e, @alice or bob@example.com ✅":                     "a not equal to b and c equals d or e, at alice or bob at example dot com",
 		"localhost:3000, 192.0.2.1:8080/x, C#, C++, H.264 at 4K with 2FA, TL;DR": "localhost port three thousand, one hundred ninety-two dot zero dot two dot one port eighty eighty, C sharp, C plus plus, H two sixty-four at four K with two F A, T L D R",
+		"In geoip, the geo data":                                                 "In jee oh I P, the jee oh data",
 	} {
 		if got := sayText(in); got != want {
 			t.Errorf("%q:\n got %q\nwant %q", in, got, want)

@@ -828,7 +828,7 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	if events == nil {
 		events = []ChatEvent{}
 	}
-	resp := map[string]any{"events": events, "start": start, "offset": next, "transcript": l.SessionID, "state": l.State, "title": l.Title, "model": s.modelInfo(l.Name)}
+	resp := map[string]any{"events": events, "start": start, "offset": next, "more": moreChat(path, offset, next), "transcript": l.SessionID, "state": l.State, "title": l.Title, "model": s.modelInfo(l.Name)}
 	if c := sessionContext(l.Name); c != nil {
 		resp["context"] = c
 	}
@@ -843,6 +843,12 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	switch l.State {
 	case "idle", "background": // a menu that comes up between turns, like the offer to install a language plugin
 		if p, ok := panePrompt(l.Name); ok && p.cancel {
+			// Claude Code's idle_prompt notification also fires while a question waits unanswered, so the
+			// menu on screen may be that question, which already has its own card
+			if _, asking := pendingAsk(path); asking {
+				resp["state"] = "waiting"
+				break
+			}
 			resp["state"], resp["prompt"] = "waiting", p
 		}
 	case "working":
