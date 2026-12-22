@@ -307,6 +307,22 @@ async def check_question(bench: Bench):
 	await bench.until(lambda: bench.page.evaluate("[...document.querySelectorAll('#chat-log .ask.done')].pop().innerText"), lambda text: 'Green' in text and 'Huge' in text, 20, 'both typed answers')
 
 
+async def check_queue(bench: Bench):
+	'''The last queued message has a button that sends all of them now, not once Claude's command is done.'''
+
+	bench.api.set(tool=('Bash', {'command': 'sleep 300', 'description': 'Wait'}))
+	await bench.send('run something long')
+	await bench.until(bench.screen, lambda found: '$ sleep 300' in found.partition('run something long')[2], 20, 'the command to run')
+	bench.api.set()
+	for text in ('queued first', 'queued second'):
+		await bench.send(text)
+		await bench.page.locator('.msg-user-wrap.queued', has_text=text).locator('.send-now').wait_for(timeout=10_000)
+	assert await bench.page.locator('.send-now').count() == 1, 'more than one button'
+	await bench.page.locator('.send-now').click()
+	await bench.until(lambda: bench.page.locator('.msg-user-wrap.queued, .send-now').count(), lambda left: left == 0, 15, 'both messages to go in')
+	await bench.last('Done.')
+
+
 async def check_retry(bench: Bench):
 	'''The status line says Claude Code is trying again, and a short message says when it gives up.'''
 
@@ -451,7 +467,7 @@ async def main(only: list) -> int:
 	:param only: Names of the checks to run; none runs them all.
 	'''
 
-	checks = {'trust': check_trust, 'permission': check_permission, 'question': check_question, 'activity': check_activity, 'connection': check_connection, 'retry': check_retry, 'errors': check_errors, 'stop': check_stop, 'fixes': check_fixes, 'shells': check_shells, 'plugin': check_plugin, 'login': check_login, 'alerts': check_alerts, 'background': check_background, 'running': check_running}
+	checks = {'trust': check_trust, 'permission': check_permission, 'question': check_question, 'activity': check_activity, 'connection': check_connection, 'retry': check_retry, 'errors': check_errors, 'stop': check_stop, 'fixes': check_fixes, 'shells': check_shells, 'plugin': check_plugin, 'login': check_login, 'alerts': check_alerts, 'background': check_background, 'running': check_running, 'queue': check_queue}
 	if unknown := set(only) - set(checks):
 		sys.exit(f'no such check: {", ".join(sorted(unknown))}. There is {", ".join(checks)}.')
 	api    = FakeAPI()

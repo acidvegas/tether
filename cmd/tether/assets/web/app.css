@@ -655,6 +655,7 @@ a.file-row:active { background: var(--surface-2); }
 	.msg-row-hover .msg-copy, .msg-copy:focus-visible { opacity: 1; }
 }
 .msg-user-wrap.queued .msg-user { opacity: 0.6; }
+.msg-user-wrap.queued .msg-user:has(.send-now) { opacity: 1; background: color-mix(in srgb, var(--bubble-out) 60%, var(--bg)); } /* as dim, but its button doesn't look disabled */
 .msg-user-wrap.unsent .msg-user { opacity: 1; background: color-mix(in srgb, var(--danger) 55%, var(--bg)); }
 .unsent-btn { margin-left: 8px; padding: 4px 10px; border: 0; border-radius: 999px; background: rgb(255 255 255 / 0.18); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
 

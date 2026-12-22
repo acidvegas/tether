@@ -257,7 +257,26 @@ function drawChat(v, data) {
 		if (e.k === 'user') c.turn = []; // what a turn changed is counted from its message on
 		c.turn.push(e);
 	}
+	showSendNow(v);
 	showOutbox(v); // messages still waiting to be sent, at the bottom
+}
+
+// The last queued message has a button that sends everything queued now, like holding the send button
+// does: Claude Code's send-now key takes the whole queue, also with nothing typed.
+function showSendNow(v) {
+	const last = v.chat.pending.findLast((p) => !p.sent); // sent: not in Claude's queue yet
+	const old = $('chat-log').querySelector('.send-now');
+	if (last && old && last.wrap.contains(old)) return;
+	old?.remove();
+	if (!last) return;
+	const b = el('button', 'unsent-btn send-now', 'Send now');
+	b.type = 'button';
+	b.onclick = async () => {
+		b.disabled = true;
+		try { await api('/api/send', { name: v.name, text: '', now: true }); } catch (x) { toast(x.message); }
+		b.disabled = false;
+	};
+	last.wrap.querySelector('.msg-time').append(b);
 }
 
 function stopChat(v) {
