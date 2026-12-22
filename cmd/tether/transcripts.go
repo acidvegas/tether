@@ -344,6 +344,8 @@ var scans = struct {
 type transcriptScan struct {
 	offset  int64
 	replies []int64 // unix ms of each text reply from Claude, the last maxReplies
+	stopped int64   // unix ms of the last time you stopped Claude mid-turn
+	resumed bool    // something came after that
 }
 
 // maxReplies is one more than the unread count shown, so the page can tell "99" from "99+".
@@ -377,9 +379,30 @@ func followTranscript(path string) []int64 {
 	return slices.Clone(a.replies)
 }
 
+// lastInterrupt returns when Claude was last stopped mid-turn (unix ms), and whether nothing came
+// after that in the transcript.
+func lastInterrupt(path string) (at int64, last bool) {
+	followTranscript(path)
+	scans.Lock()
+	defer scans.Unlock()
+	a := scans.m[path]
+	return a.stopped, a.stopped > 0 && !a.resumed
+}
+
 // scanLine records the reply times in one transcript line: each non-empty text block from Claude
-// is one bubble in the chat view.
+// is one bubble in the chat view. It also notes when Claude was stopped.
 func scanLine(a *transcriptScan, line []byte) {
+	if bytes.Contains(line, []byte("[Request interrupted")) {
+		for _, e := range lineEvents(line, 0) {
+			if t, err := time.Parse(time.RFC3339, e.TS); e.K == "interrupt" && err == nil {
+				a.stopped, a.resumed = t.UnixMilli(), false
+				return
+			}
+		}
+	}
+	if bytes.Contains(line, []byte(`"type":"user"`)) || bytes.Contains(line, []byte(`"type":"assistant"`)) {
+		a.resumed = true
+	}
 	if !bytes.Contains(line, []byte(`"type":"assistant"`)) || !bytes.Contains(line, []byte(`"type":"text"`)) {
 		return
 	}

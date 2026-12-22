@@ -448,6 +448,11 @@ func scanLive(keep func(string) bool) ([]liveSession, map[string]bool, error) {
 		if t, ok := transcripts.byPath(st.Transcript); ok {
 			ls.Title, ls.Prompt, ls.Updated = t.Title, t.Prompt, t.Modified
 			ls.Replies = followTranscript(st.Transcript)
+			// stopped from the terminal: no hook says so, only the transcript
+			if at, last := lastInterrupt(st.Transcript); last && at > st.At && (ls.State == "working" || ls.State == "waiting") {
+				markInterrupted(l.Name)
+				st.State, ls.State = "idle", "idle"
+			}
 		}
 		if ls.State == "idle" {
 			if b := paneBackground(l.Name); b != "" {
@@ -1304,7 +1309,13 @@ func (s *server) handleKey(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("nothing is running"), http.StatusConflict)
 		return
 	}
-	if err := sendKeys(req.Name, []string{key}); err != nil {
+	var err error
+	if path, ok := sessionTranscript(req.Name); ok && key == "Escape" && l.State == "working" {
+		err = stopClaude(req.Name, path)
+	} else {
+		err = sendKeys(req.Name, []string{key})
+	}
+	if err != nil {
 		httpError(w, err, http.StatusInternalServerError)
 		return
 	}

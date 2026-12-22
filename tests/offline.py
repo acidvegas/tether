@@ -393,6 +393,45 @@ async def check_shells(bench: Bench):
 	await run('tmux', '-L', SOCKET, 'send-keys', '-t', f'={bench.name}:', 'C-u')
 
 
+async def check_stop(bench: Bench):
+	'''The X stops Claude, also with its terminal left scrolled up, and Esc in the terminal ends the spinner in the chat.'''
+
+	async def work(text: str):
+		'''
+		Send a message and wait for Claude to run a command.
+
+		:param text: The message.
+		'''
+
+		bench.api.set(tool=('Bash', {'command': 'sleep 300', 'description': 'Wait'}))
+		await bench.send(text)
+		await bench.until(bench.screen, lambda found: text in found and '$ sleep 300' in found.rpartition(text)[2] and 'esc to interrupt' in found, 20, 'the command to run')
+		await bench.page.locator('.status-stop').wait_for()
+
+	async def stopped(count: int):
+		'''
+		Wait for the chat to say Claude was stopped, without the spinner.
+
+		:param count: How many times it has been by now.
+		'''
+
+		await bench.until(lambda: bench.page.locator('.interrupted').count(), lambda found: found == count, 5, 'the interrupt in the chat')
+		await bench.idle(5)
+		bench.api.set()
+		await bench.send('carry on') # or the fake API takes the next message for the command's result
+		await bench.last('Done.')
+		await bench.idle()
+
+	before = await bench.page.locator('.interrupted').count()
+	await work('stop me while scrolled up')
+	await run('tmux', '-L', SOCKET, 'copy-mode', '-t', f'={bench.name}:')
+	await bench.page.locator('.status-stop').click()
+	await stopped(before + 1)
+	await work('stop me from the terminal')
+	await run('tmux', '-L', SOCKET, 'send-keys', '-t', f'={bench.name}:', 'Escape')
+	await stopped(before + 2)
+
+
 async def check_trust(bench: Bench):
 	'''A folder Claude Code hasn't opened yet asks to be trusted, as a card.'''
 
@@ -412,7 +451,7 @@ async def main(only: list) -> int:
 	:param only: Names of the checks to run; none runs them all.
 	'''
 
-	checks = {'trust': check_trust, 'permission': check_permission, 'question': check_question, 'activity': check_activity, 'connection': check_connection, 'retry': check_retry, 'errors': check_errors, 'fixes': check_fixes, 'shells': check_shells, 'plugin': check_plugin, 'login': check_login, 'alerts': check_alerts, 'background': check_background, 'running': check_running}
+	checks = {'trust': check_trust, 'permission': check_permission, 'question': check_question, 'activity': check_activity, 'connection': check_connection, 'retry': check_retry, 'errors': check_errors, 'stop': check_stop, 'fixes': check_fixes, 'shells': check_shells, 'plugin': check_plugin, 'login': check_login, 'alerts': check_alerts, 'background': check_background, 'running': check_running}
 	if unknown := set(only) - set(checks):
 		sys.exit(f'no such check: {", ".join(sorted(unknown))}. There is {", ".join(checks)}.')
 	api    = FakeAPI()

@@ -404,6 +404,27 @@ func TestBackgroundText(t *testing.T) {
 	}
 }
 
+func TestLastInterrupt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	for _, c := range []struct {
+		line string
+		at   int64
+		last bool
+	}{
+		{`{"type":"user","timestamp":"2026-12-05T00:00:01Z","message":{"role":"user","content":"what does [Request interrupted by user] mean"}}`, 0, false},
+		{`{"type":"user","timestamp":"2026-12-05T00:00:03Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}`, 1796428803000, true},
+		{`{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-05T00:00:04Z","content":"next"}`, 1796428803000, true},
+		{`{"type":"user","timestamp":"2026-12-05T00:00:05Z","message":{"role":"user","content":"next"}}`, 1796428803000, false},
+	} {
+		f, _ := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		f.WriteString(c.line + "\n")
+		f.Close()
+		if at, last := lastInterrupt(path); at != c.at || last != c.last {
+			t.Errorf("after %s: %d %v, want %d %v", c.line, at, last, c.at, c.last)
+		}
+	}
+}
+
 func TestMarkInterrupted(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	writeState("claude-a-1", HookState{State: "waiting", SessionID: "x", Transcript: "/t.jsonl"})

@@ -1027,11 +1027,40 @@ func sessionLock(name string) *sync.Mutex {
 	return m.(*sync.Mutex)
 }
 
+// leaveScroll takes the session's terminal out of tmux's scroll mode, where someone who scrolled up
+// left it: tmux keeps the keys pressed there for itself, so Claude would never see them.
+func leaveScroll(name string) error {
+	_, err := tmux("copy-mode", "-q", "-t", "="+name+":")
+	return err
+}
+
+// stopClaude presses Esc until Claude stops: something open in its terminal can take the first one. It
+// looks for the interrupt in the transcript too, since a queued message starts the next turn at once,
+// and another Esc would stop that one.
+func stopClaude(name, path string) error {
+	since := time.Now().UnixMilli()
+	for range 3 {
+		if err := sendKeys(name, []string{"Escape"}); err != nil {
+			return err
+		}
+		if waitCleared(1500*time.Millisecond, func() bool {
+			at, _ := lastInterrupt(path)
+			return at >= since || paneActivity(name) == ""
+		}) {
+			return nil
+		}
+	}
+	return errors.New("Claude didn't stop: try Esc in the terminal")
+}
+
 // sendKeys types keys into the session one at a time, pausing so each is handled before the next.
 func sendKeys(name string, keys []string) error {
 	mu := sessionLock(name)
 	mu.Lock()
 	defer mu.Unlock()
+	if err := leaveScroll(name); err != nil {
+		return err
+	}
 	target := "=" + name + ":"
 	for i, k := range keys {
 		if i > 0 {
@@ -1084,6 +1113,9 @@ func sendText(name, text string, now bool) error {
 	mu := sessionLock(name)
 	mu.Lock()
 	defer mu.Unlock()
+	if err := leaveScroll(name); err != nil {
+		return err
+	}
 	target := "=" + name + ":"
 	if text != "" {
 		if err := pasteText(name, text, "-p"); err != nil {
