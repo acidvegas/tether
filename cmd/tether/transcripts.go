@@ -272,6 +272,9 @@ func parseTranscript(path string) Transcript {
 	return t
 }
 
+// pasteTagRe matches the tags Claude Code wraps pasted text in.
+var pasteTagRe = regexp.MustCompile(`</?pasted_content(?: id="[^"]*")?>`)
+
 // linePrompt returns the text of a real user prompt line, or "".
 func linePrompt(line []byte) string {
 	if !bytes.Contains(line, []byte(`"type":"user"`)) {
@@ -307,7 +310,7 @@ func linePrompt(line []byte) string {
 	if isNoise(text) {
 		return ""
 	}
-	text = strings.Join(strings.Fields(text), " ")
+	text = strings.Join(strings.Fields(pasteTagRe.ReplaceAllString(text, " ")), " ")
 	if r := []rune(text); len(r) > 160 {
 		text = string(r[:160]) + "…"
 	}

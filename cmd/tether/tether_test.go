@@ -227,6 +227,13 @@ func TestPastedMessage(t *testing.T) {
 		if ev := lineEvents([]byte(l), 0); len(ev) != 1 || ev[0].K != "user" || ev[0].Text != want {
 			t.Fatalf("pasted message %s gave %+v", l, ev)
 		}
+		if got := linePrompt([]byte(l)); got != "hello" {
+			t.Fatalf("title from pasted message %s = %q", l, got)
+		}
+	}
+	closed := `{"type":"user","message":{"role":"user","content":"<pasted_content id=\"a4d8\">\nfix this\n</pasted_content id=\"a4d8\">\nplease"}}`
+	if got := linePrompt([]byte(closed)); got != "fix this please" {
+		t.Fatalf("title from paste and text = %q", got)
 	}
 	task := `{"type":"user","message":{"role":"user","content":"<task-notification>x</task-notification>"}}`
 	if ev := lineEvents([]byte(task), 0); len(ev) != 0 {
