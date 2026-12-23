@@ -742,9 +742,9 @@ func TestTmuxLifecycle(t *testing.T) {
 	if err := killSession(a); err != nil {
 		t.Fatal(err)
 	}
-	c, _ := newSession(dir, []string{"sh", "-c", "exit 0"}) // reuses the lowest free number
-	if c != a {
-		t.Fatalf("expected %s to be reused, got %s", a, c)
+	c, _ := newSession(dir, []string{"sh", "-c", "exit 0"}) // an ended session's name isn't used again
+	if c != "claude-"+base+"-3" {
+		t.Fatalf("expected a new name, got %s", c)
 	}
 	// The pane process exiting ends the session: no ghost sessions.
 	deadline := time.Now().Add(3 * time.Second)
@@ -757,6 +757,14 @@ func TestTmuxLifecycle(t *testing.T) {
 	live, _ := listSessions()
 	if len(live) != 1 || live[0].Name != b || live[0].Cwd != dir {
 		t.Fatalf("live = %+v", live)
+	}
+	// also not once every session has ended and their state files are gone
+	if err := killSession(b); err != nil {
+		t.Fatal(err)
+	}
+	reapStates(nil, nil)
+	if d, err := newSession(dir, []string{"sleep", "60"}); err != nil || d != "claude-"+base+"-4" {
+		t.Fatalf("expected a new name, got %s, %v", d, err)
 	}
 }
 

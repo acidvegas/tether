@@ -478,10 +478,12 @@ $('compose').onsubmit = (e) => {
 // carries an ID, so the server types it into Claude once even when its answer got lost. One that
 // tether refuses stays, marked as not sent, until you try it again or delete it.
 const UNSENT_DAYS = 7;
+const SESSION_ENDED = 'the session has ended';
 const outbox = () => { try { return JSON.parse(localStorage.getItem('tether.outbox')) || []; } catch { return []; } };
 const saveOutbox = (q) => localStorage.setItem('tether.outbox', JSON.stringify(q));
 const outboxShown = new Map(); // id: its bubble
-saveOutbox(outbox().filter((i) => !i.failed || Date.now() - i.at < UNSENT_DAYS * 864e5));
+// A session that ended never comes back under its name, so what it didn't get isn't kept.
+saveOutbox(outbox().filter((i) => !i.failed || i.failed !== SESSION_ENDED && Date.now() - i.at < UNSENT_DAYS * 864e5));
 
 // Sent while the chat's model switch is pending: tether types it in once the switch is done. Until
 // then an "enqueue" without text (see renderEvent) isn't this one.
@@ -542,7 +544,7 @@ async function flushOutbox() {
 				return;
 			} finally { clearTimeout(slow); sending = null; }
 			if (!r.ok) {
-				item.failed = r.status === 404 ? 'the session has ended' : r.data.error || `HTTP ${r.status}`;
+				item.failed = r.status === 404 ? SESSION_ENDED : r.data.error || `HTTP ${r.status}`;
 				saveOutbox(outbox().map((i) => (i.id === item.id ? item : i)));
 				if (view?.name === item.name && view.mode === 'chat' && !outboxShown.get(item.id)?.wrap.isConnected) showOutbox(view); // a command has no bubble until now
 				markUnsent(item);

@@ -240,6 +240,38 @@ async def check_connection(bench: Bench):
 	assert text.index('written first') < text.index('written second'), 'out of order'
 
 
+async def check_ended(bench: Bench):
+	'''A new session in the same folder doesn't get the unsent message or draft of one that ended.'''
+
+	folder = os.path.join(bench.root, 'work')
+	first  = bench.name
+	try:
+		bench.name = ended = (await bench.page.evaluate('dir => api("/api/new", { dir })', folder))['name']
+		await bench.open()
+		await bench.until(bench.screen, lambda screen: '❯' in screen, 20, "Claude Code's message box")
+		await bench.page.evaluate('name => api("/api/kill", { name })', ended)
+		await bench.page.evaluate("""name => {
+			saveOutbox([...outbox(), { id: newID(), name, text: 'meant for the old session', at: Date.now() }]);
+			localStorage.setItem(draftKey(name), 'an old draft');
+			flushOutbox();
+		}""", ended)
+		await bench.until(lambda: bench.page.evaluate("outbox().map((i) => i.failed || '').join()"), lambda failed: failed == 'the session has ended', 10, 'the message to be refused')
+		bench.name = (await bench.page.evaluate('dir => api("/api/new", { dir })', folder))['name']
+		await bench.open()
+		await bench.until(bench.screen, lambda screen: '❯' in screen, 20, "Claude Code's message box")
+		await bench.send('hello')
+		await bench.last('Done.')
+		text = await bench.page.inner_text('#chat-log')
+		assert 'meant for the old session' not in text, f'the old message is in the new session: {text!r}'
+		assert bench.name != ended, f'{ended} was used again'
+		assert not await bench.page.evaluate('name => localStorage.getItem(draftKey(name))', bench.name), 'the old draft is in the new session'
+		await bench.page.reload()
+		await bench.until(lambda: bench.page.evaluate('outbox().length'), lambda left: left == 0, 10, 'the old message to be dropped')
+		await bench.page.evaluate('name => api("/api/kill", { name })', bench.name)
+	finally:
+		bench.name = first
+
+
 async def check_errors(bench: Bench):
 	'''Errors that stop Claude show as one short red message.'''
 
@@ -467,7 +499,7 @@ async def main(only: list) -> int:
 	:param only: Names of the checks to run; none runs them all.
 	'''
 
-	checks = {'trust': check_trust, 'permission': check_permission, 'question': check_question, 'activity': check_activity, 'connection': check_connection, 'retry': check_retry, 'errors': check_errors, 'stop': check_stop, 'fixes': check_fixes, 'shells': check_shells, 'plugin': check_plugin, 'login': check_login, 'alerts': check_alerts, 'background': check_background, 'running': check_running, 'queue': check_queue}
+	checks = {'trust': check_trust, 'permission': check_permission, 'question': check_question, 'activity': check_activity, 'connection': check_connection, 'ended': check_ended, 'retry': check_retry, 'errors': check_errors, 'stop': check_stop, 'fixes': check_fixes, 'shells': check_shells, 'plugin': check_plugin, 'login': check_login, 'alerts': check_alerts, 'background': check_background, 'running': check_running, 'queue': check_queue}
 	if unknown := set(only) - set(checks):
 		sys.exit(f'no such check: {", ".join(sorted(unknown))}. There is {", ".join(checks)}.')
 	api    = FakeAPI()

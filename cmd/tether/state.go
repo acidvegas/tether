@@ -58,6 +58,10 @@ func modelDir() string { return filepath.Join(stateDir(), "model") }
 // argvDir holds one file per session with the argv it was launched with, as a JSON string array.
 func argvDir() string { return filepath.Join(stateDir(), "argv") }
 
+// numbersDir holds one file per folder name with the last session number used for it. They stay when
+// sessions end, so a name is never used again.
+func numbersDir() string { return filepath.Join(stateDir(), "numbers") }
+
 // heldDir holds one file per session with a model switch under way and the messages held for it.
 func heldDir() string { return filepath.Join(stateDir(), "held") }
 

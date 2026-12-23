@@ -21,7 +21,7 @@ import (
 var tmuxConf []byte
 
 var (
-	nameRe   = regexp.MustCompile(`^claude-[a-z0-9_-]{1,32}-[0-9]{1,4}$`)
+	nameRe   = regexp.MustCompile(`^claude-[a-z0-9_-]{1,32}-[0-9]{1,9}$`)
 	slugBad  = regexp.MustCompile(`[^a-z0-9_-]+`)
 	errNoRun = errors.New("no server running")
 )
@@ -128,24 +128,34 @@ func sessionExists(name string) bool {
 	return err == nil
 }
 
-// newSession starts argv in a detached session named claude-<dir>-<n>, using the lowest free n.
+// newSession starts argv in a detached session named claude-<dir>-<n>. A name is never used
+// twice: pages keep unsent messages and drafts by session name, and a new chat must not get an old one's.
 // tmux runs argv as the pane's only process, so the session ends when claude exits.
 func newSession(dir string, argv []string) (string, error) {
 	live, err := listSessions()
 	if err != nil {
 		return "", err
 	}
-	used := map[string]bool{}
-	for _, s := range live {
-		used[s.Name] = true
-	}
-
 	base := slug(dir)
-	for n := 1; n < 10000; n++ {
-		name := fmt.Sprintf("claude-%s-%d", base, n)
-		if used[name] {
-			continue
+	last := filepath.Join(numbersDir(), base) // the last number given out
+	data, err := os.ReadFile(last)
+	if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	n, _ := strconv.Atoi(string(data))
+	for _, s := range live {
+		if num, ok := strings.CutPrefix(s.Name, "claude-"+base+"-"); ok {
+			if i, err := strconv.Atoi(num); err == nil {
+				n = max(n, i)
+			}
 		}
+	}
+	for range 100 {
+		n++
+		if err := writeAtomic(last, []byte(strconv.Itoa(n))); err != nil {
+			return "", err
+		}
+		name := fmt.Sprintf("claude-%s-%d", base, n)
 		err := newSessionNamed(name, dir, argv)
 		if err == nil {
 			return name, nil
