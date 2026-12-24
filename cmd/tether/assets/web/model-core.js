@@ -6,14 +6,20 @@
 'use strict';
 
 const MODEL_ALIASES = ['fable', 'opus', 'sonnet', 'haiku'];
+// The model buttons. Claude Code refuses its mythos alias even for an account that runs Mythos
+// (2.1.358), so tether asks for the model by id: modelArg turns a button or a typed name into what goes
+// to --model.
+const MODEL_PICKS = ['fable', 'mythos', 'opus', 'sonnet', 'haiku'];
+const PICK_IDS = { mythos: 'claude-mythos-5-2' };
+const modelArg = (m) => PICK_IDS[m] || m;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // Any alias or full id Claude Code's --model takes; the server checks the same pattern.
 const MODEL_RE = /^[a-z0-9][a-z0-9.\-[\]]{0,63}$/;
 const validModel = (m) => typeof m === 'string' && MODEL_RE.test(m);
 
 // The model an alias runs today, for its effort levels (the server's aliasLevels).
-const ALIAS_LEVELS = { fable: 'claude-fable', opus: 'claude-opus-5', opusplan: 'claude-opus-5', sonnet: 'claude-sonnet-5', haiku: 'claude-haiku-5-5' };
-const EFFORT_FULL_RE = /^claude-(fable|opus-5|sonnet-5|haiku-5-5|opus-4-8|opus-4-7)/;
+const ALIAS_LEVELS = { fable: 'claude-fable', mythos: 'claude-mythos', opus: 'claude-opus-5', opusplan: 'claude-opus-5', sonnet: 'claude-sonnet-5', haiku: 'claude-haiku-5-5' };
+const EFFORT_FULL_RE = /^claude-(fable|mythos|opus-5|sonnet-5|haiku-5-5|opus-4-8|opus-4-7)/;
 const EFFORT_SHORT_RE = /^claude-(opus|sonnet)-4-6/;
 const strip1m = (m) => String(m || '').replace(/\[1m\]$/, '');
 
@@ -26,11 +32,11 @@ function levelsFor(model) {
 	return [];
 }
 
-// fable, opus, sonnet or haiku for an alias or a claude-<family>- id; '' for anything else.
+// fable, mythos, opus, sonnet or haiku for a model button or a claude-<family>- id; '' for anything else.
 function familyOf(model) {
 	const id = strip1m(model);
-	if (MODEL_ALIASES.includes(id)) return id;
-	return /^claude-(fable|opus|sonnet|haiku)-/.exec(id)?.[1] || '';
+	if (MODEL_PICKS.includes(id)) return id;
+	return /^claude-(fable|mythos|opus|sonnet|haiku)-/.exec(id)?.[1] || '';
 }
 
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -127,4 +133,4 @@ function newChoice(sel) {
 	return { model, effort, ultracode: ultra };
 }
 
-if (typeof module === 'object') module.exports = { newChoice, MODEL_ALIASES, EFFORTS, MODEL_RE, validModel, levelsFor, familyOf, shortName, modelLabel, modelMatches, lostSwitch, fallbackText, onlyUltracode, interceptSlash };
+if (typeof module === 'object') module.exports = { newChoice, MODEL_ALIASES, MODEL_PICKS, modelArg, EFFORTS, MODEL_RE, validModel, levelsFor, familyOf, shortName, modelLabel, modelMatches, lostSwitch, fallbackText, onlyUltracode, interceptSlash };

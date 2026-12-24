@@ -604,7 +604,7 @@ function newSeg(host, items, current, pick) {
 function renderNewOpts() {
 	newSel = newChoice(newSel);
 	const levels = newSel.model ? levelsFor(newSel.model) : EFFORTS;
-	newSeg($('new-models'), [['', 'Default'], ...MODEL_ALIASES.map((m) => [m, m[0].toUpperCase() + m.slice(1)])], newSel.model, (m) => { newSel.model = m; renderNewOpts(); });
+	newSeg($('new-models'), [['', 'Default'], ...MODEL_PICKS.map((m) => [m, m[0].toUpperCase() + m.slice(1)])], newSel.model, (m) => { newSel.model = m; renderNewOpts(); });
 	$('new-effort-row').hidden = !levels.length;
 	newSeg($('new-efforts'), [['', 'Default'], ...levels.map((l) => [l, l])], newSel.ultracode ? '' : newSel.effort, (e) => { newSel.effort = e; newSel.ultracode = false; renderNewOpts(); });
 	$('new-efforts').classList.toggle('dim', newSel.ultracode);
@@ -732,7 +732,7 @@ $('new-form').onsubmit = async (e) => {
 	try {
 		const choice = newChoice(newSel);
 		try { localStorage.setItem(NEW_KEY, JSON.stringify(choice)); } catch { /* private mode */ }
-		const { name } = await api('/api/new', { dir: pick.sel ? `${pick.root}/${pick.sel}` : pick.root, ...choice });
+		const { name } = await api('/api/new', { dir: pick.sel ? `${pick.root}/${pick.sel}` : pick.root, ...choice, model: modelArg(choice.model) });
 		startedShared(name);
 		$('new-dialog').close();
 		go(name);
