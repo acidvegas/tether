@@ -49,13 +49,13 @@ type SwitchInput struct {
 var (
 	effortFull   = []string{"low", "medium", "high", "xhigh", "max"}
 	effortShort  = []string{"low", "medium", "high", "max"}
-	effortFullRe = regexp.MustCompile(`^claude-(fable|opus-5|sonnet-5|haiku-5-5|opus-4-8|opus-4-7)`)
+	effortFullRe = regexp.MustCompile(`^claude-(fable|mythos|opus-5|sonnet-5|haiku-5-5|opus-4-8|opus-4-7)`)
 	// oldModelRe: models with a 200K window and no xhigh effort (haiku 4.x has a 200K window too,
 	// but no effort levels, so only the window check below uses it).
 	oldModelRe  = regexp.MustCompile(`^claude-(opus|sonnet)-4-6`)
 	smallWindow = regexp.MustCompile(`^claude-((opus|sonnet)-4-6|haiku-4)`)
 	// cacheSafe are the models whose cache survives an effort change.
-	cacheSafe = []string{"claude-fable-5-1", "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"}
+	cacheSafe = []string{"claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-1", "claude-mythos-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"}
 )
 
 // effortLevels lists the effort levels a model accepts; empty means it has none.

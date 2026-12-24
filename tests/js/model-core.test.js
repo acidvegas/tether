@@ -7,7 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const {
-	newChoice,
+	newChoice, MODEL_PICKS, modelArg,
 	interceptSlash, validModel, levelsFor, familyOf, shortName, modelLabel, modelMatches, lostSwitch, fallbackText, onlyUltracode,
 } = require('../../cmd/tether/assets/web/model-core.js');
 
@@ -69,6 +69,23 @@ test('family of a model id', () => {
 	assert.strictEqual(familyOf('opusplan'), '');
 	assert.strictEqual(familyOf('claude-3-haiku'), '');
 	assert.strictEqual(familyOf(''), '');
+});
+
+// Claude Code refuses the mythos alias, so the button asks by id; every other button is Claude Code's alias.
+test('Mythos goes to --model by id', () => {
+	assert.ok(MODEL_PICKS.includes('mythos'));
+	assert.strictEqual(modelArg('mythos'), 'claude-mythos-5-2');
+	for (const a of ['fable', 'opus', 'sonnet', 'haiku', 'claude-opus-4-6', '']) assert.strictEqual(modelArg(a), a);
+	assert.strictEqual(familyOf('mythos'), 'mythos');
+	assert.strictEqual(familyOf('claude-mythos-5-2'), 'mythos');
+	assert.strictEqual(familyOf('claude-mythos-5-1[1m]'), 'mythos');
+	const full = ['low', 'medium', 'high', 'xhigh', 'max'];
+	assert.deepStrictEqual(levelsFor('mythos'), full);
+	assert.deepStrictEqual(levelsFor(modelArg('mythos')), full);
+	assert.deepStrictEqual(newChoice({ model: 'mythos', effort: 'xhigh', ultracode: false }), { model: 'mythos', effort: 'xhigh', ultracode: false });
+	assert.ok(modelMatches({ id: 'claude-mythos-5-2', effort: 'high' }, { model: modelArg('mythos'), effort: 'high' }));
+	assert.ok(!modelMatches({ id: 'claude-fable-5-2', effort: 'high' }, { model: modelArg('mythos'), effort: 'high' }));
+	assert.ok(onlyUltracode({ id: 'claude-mythos-5-2', effort: 'high', ultracode: false }, { model: modelArg('mythos'), effort: 'high', ultracode: true }));
 });
 
 test('chip label', () => {

@@ -209,7 +209,7 @@ sheet.mode = ''; // pick (choose and apply) or pending (a switch is waiting: can
 let sheetPick = null; // the sheet's choices: { cur, was (them as they are now), model, custom, effort, ultracode, makeDefault, levels and levelsModel (the model they are for), levelsErr, warnings, restart }
 let dryTimer = 0, drySeq = 0, dryDue = false, applying = false;
 
-const MODEL_LABELS = { fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' };
+const MODEL_LABELS = { fable: 'Fable', mythos: 'Mythos', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' };
 
 // openSwitchSheet opens the sheet for a chat, prefilled from /model or /effort typed in the compose box.
 // part shows only the 'model' or the 'effort' choices, under the one that was tapped.
@@ -229,8 +229,8 @@ function openSwitchSheet(v, prefill, part = '') {
 		const want = prefill?.model ?? (fam || m.id || '');
 		sheetPick = {
 			cur: m,
-			model: MODEL_ALIASES.includes(want) ? want : '',
-			custom: MODEL_ALIASES.includes(want) ? '' : want,
+			model: MODEL_PICKS.includes(want) ? want : '',
+			custom: MODEL_PICKS.includes(want) ? '' : want,
 			effort: prefill?.effort ?? m.effort ?? '',
 			ultracode: !!m.ultracode,
 			makeDefault: false,
@@ -308,8 +308,8 @@ const applyLabel = () => (sheetPick?.warnings || []).some((w) => w.kind === 'bus
 // What's chosen, to tell whether anything changed.
 const pickKey = (p) => [p.custom || p.model, p.effort, p.ultracode, p.makeDefault].join();
 
-// The model the sheet would ask for: the typed one when "More models" has text, else the picked alias.
-const pickModel = () => (sheetPick.custom ? sheetPick.custom : sheetPick.model);
+// The model the sheet would ask for: the typed one when "More models" has text, else the picked button.
+const pickModel = () => modelArg(sheetPick.custom || sheetPick.model);
 // The effort levels: what the server last sent for this model choice, else this page's own list, or null
 // for a model neither knows yet (the effort row stays hidden, and no effort is sent on a guess).
 function pickLevels() {
@@ -366,7 +366,7 @@ for (const id of ['sheet-models', 'sheet-efforts']) {
 
 function sheetRender() {
 	if (!sheetPick) return;
-	segmented($('sheet-models'), MODEL_ALIASES.map((a) => ({ value: a, label: MODEL_LABELS[a] })), sheetPick.custom ? '' : sheetPick.model, (a) => {
+	segmented($('sheet-models'), MODEL_PICKS.map((a) => ({ value: a, label: MODEL_LABELS[a] })), sheetPick.custom ? '' : sheetPick.model, (a) => {
 		sheetPick.model = a;
 		sheetPick.custom = '';
 		$('sheet-custom').value = '';

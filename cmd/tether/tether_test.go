@@ -2746,6 +2746,18 @@ func TestEffortLevels(t *testing.T) {
 	if got := effortLevels("claude-fable-5-1"); len(got) != 5 {
 		t.Fatal(got)
 	}
+	if got := effortLevels("claude-mythos-5-2"); len(got) != 5 {
+		t.Fatal(got)
+	}
+	// Mythos 5.1 and 5.2 change effort without a cache reset, as Fable 5.1 and 5.2 do
+	for _, id := range []string{"claude-mythos-5-2", "claude-mythos-5-1[1m]"} {
+		if cacheResets(id) {
+			t.Errorf("%s: cache resets", id)
+		}
+	}
+	if !cacheResets("claude-mythos-5") {
+		t.Error("claude-mythos-5: cache kept")
+	}
 }
 
 func TestSwitchArgvAllowlist(t *testing.T) {
