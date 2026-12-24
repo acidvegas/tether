@@ -1105,6 +1105,29 @@ func pasteText(name, text, how string) error {
 	return err
 }
 
+var (
+	picturePathRe = regexp.MustCompile(`(?i)^/.+\.(png|jpe?g|gif|webp)$`)
+	imageTagRe    = regexp.MustCompile(`\[Image\s+#\d+\]`)
+)
+
+// pictureCount returns how many pictures a message of only picture paths has, or 0 for any other.
+// Claude Code reads those files when they're pasted, and ignores Enter until it has.
+func pictureCount(text string) int {
+	paths := strings.Fields(text)
+	for _, p := range paths {
+		if !picturePathRe.MatchString(p) {
+			return 0
+		}
+	}
+	return len(paths)
+}
+
+// boxImages counts the "[Image #1]" tags in Claude's message box: one for each picture it has read.
+func boxImages(name string) int {
+	out, _ := tmux("capture-pane", "-p", "-t", "="+name+":")
+	return len(imageTagRe.FindAllString(out[max(0, strings.LastIndex(out, "\n❯")):], -1))
+}
+
 // sendText pastes text into the session as one bracketed paste (so "?" or "/" at the start are not
 // read as shortcuts and newlines stay inside the message), then presses Enter. With now, it presses
 // Claude Code's send-now key (Ctrl+X Ctrl+S) instead, so a message typed while Claude works goes
@@ -1118,10 +1141,17 @@ func sendText(name, text string, now bool) error {
 	}
 	target := "=" + name + ":"
 	if text != "" {
+		pics, before := pictureCount(text), 0
+		if pics > 0 {
+			before = boxImages(name)
+		}
 		if err := pasteText(name, text, "-p"); err != nil {
 			return err
 		}
 		time.Sleep(120 * time.Millisecond)
+		if pics > 0 {
+			waitCleared(10*time.Second, func() bool { return boxImages(name) >= before+pics })
+		}
 	}
 	if now {
 		_, err := tmux("send-keys", "-t", target, "C-x", "C-s")

@@ -1285,6 +1285,33 @@ func TestTextNotInArguments(t *testing.T) {
 	}
 }
 
+// Claude Code ignores Enter while it reads pasted pictures, so Enter waits for their tags in the box.
+func TestSendPicturesWaits(t *testing.T) {
+	dir := t.TempDir()
+	fake := "#!/bin/sh\ncd '" + dir + "'\ncase \"$*\" in\n" +
+		"*load-buffer*) cat > /dev/null;;\n" +
+		"*paste-buffer*) echo paste >> log;;\n" +
+		"*Enter*) echo enter >> log;;\n" +
+		"*capture-pane*) echo look >> log; printf '❯ [Image #1] [Image #2]\\n  done\\n❯ '; [ $(grep -c look log) -gt 2 ] && echo '[Image #3] [Image #4]';;\n" +
+		"esac\nexit 0\n"
+	os.WriteFile(filepath.Join(dir, "tmux"), []byte(fake), 0o700)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	for text, want := range map[string]string{
+		"/up/a.jpg /up/b.PNG":       "look paste look look enter",
+		"what is this /up/a.jpg":    "paste enter",
+		"/up/a.jpg /up/invoice.pdf": "paste enter",
+	} {
+		os.Remove(filepath.Join(dir, "log"))
+		if err := sendText("claude-x-1", text, false); err != nil {
+			t.Fatal(err)
+		}
+		log, _ := os.ReadFile(filepath.Join(dir, "log"))
+		if got := strings.Join(strings.Fields(string(log)), " "); got != want {
+			t.Errorf("%q: %s, want %s", text, got, want)
+		}
+	}
+}
+
 func TestPushWithoutSession(t *testing.T) {
 	var title, body, click string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
