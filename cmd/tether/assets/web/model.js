@@ -284,7 +284,8 @@ sheet.addEventListener('close', () => {
 let downOnBackdrop = false;
 sheet.addEventListener('pointerdown', (e) => { downOnBackdrop = e.target === sheet; });
 sheet.addEventListener('click', (e) => { if (e.target === sheet && downOnBackdrop) closeSwitchSheet(); downOnBackdrop = false; });
-$('model-chip').onclick = () => { if (view) openSwitchSheet(view, null, 'model'); };
+// on a phone the effort has no button of its own, so the model's opens both
+$('model-chip').onclick = () => { if (view) openSwitchSheet(view, null, $('effort-chip').offsetParent ? 'model' : ''); };
 $('model-item').onclick = () => { if (view) openSwitchSheet(view); };
 $('effort-chip').onclick = () => { if (view) openSwitchSheet(view, null, 'effort'); };
 
