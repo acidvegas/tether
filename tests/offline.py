@@ -420,6 +420,21 @@ async def check_question(bench: Bench):
 		await card.locator('.ask-other').press('Enter')
 	await card.locator('button', has_text='Submit').click()
 	await bench.until(lambda: bench.page.evaluate("[...document.querySelectorAll('#chat-log .ask.done')].pop().innerText"), lambda text: 'Green' in text and 'Huge' in text, 20, 'both typed answers')
+	for pick, typed in (('Red', ''), ('', 'Neither')): # a lone question with several picks: no key may be left over in Claude's message box
+		await bench.idle()
+		bench.api.set(tool=('AskUserQuestion', {'questions': [question | {'multiSelect': True}]}))
+		await bench.send(f'ask me for several {pick or typed}')
+		if pick:
+			await card.locator('.ask-opt', has_text=pick).click(timeout=15_000)
+		else:
+			await card.locator('.ask-other').fill(typed, timeout=15_000)
+		await card.locator('button', has_text='Next').click()
+		await card.locator('button', has_text='Submit').click()
+		await bench.until(lambda: bench.page.evaluate("[...document.querySelectorAll('#chat-log .ask.done')].pop().innerText"), lambda text: (pick or typed) in text, 20, 'the answer')
+		await bench.idle()
+		await bench.send(f'after {pick or typed}')
+		screen = await bench.until(bench.screen, lambda found: f'after {pick or typed}' in found, 10, 'the next message')
+		assert f'1after {pick or typed}' not in screen, 'a key of the answer was left in the message box'
 
 
 async def check_queue(bench: Bench):

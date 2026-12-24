@@ -1006,11 +1006,12 @@ func TestAnswerKeys(t *testing.T) {
 		ans  []Answer
 		want string
 	}{
-		{[]Question{q(false, 2)}, []Answer{{Choices: []int{2}}}, "2"},                                                       // lone single: no review
-		{[]Question{q(false, 2)}, []Answer{{Text: "Zed the cat"}}, "3 lit:Zed the cat Enter"},                               // free text
-		{[]Question{q(true, 3)}, []Answer{{Choices: []int{1, 3}}}, "1 3 Tab 1"},                                             // lone multi: review
-		{[]Question{q(false, 3), q(true, 3)}, []Answer{{Choices: []int{2}}, {Choices: []int{1, 3}}}, "2 1 3 Tab 1"},         // measured sequence
-		{[]Question{q(true, 2)}, []Answer{{Choices: []int{1}, Text: "Pineapple"}}, "1 Down Down lit:Pineapple Tab Enter 1"}, // measured: multi + free text
+		{[]Question{q(false, 2)}, []Answer{{Choices: []int{2}}}, "2"},                                                                      // lone single: no review
+		{[]Question{q(false, 2)}, []Answer{{Text: "Zed the cat"}}, "3 lit:Zed the cat Enter"},                                              // free text
+		{[]Question{q(true, 3)}, []Answer{{Choices: []int{1, 3}}}, "1 3 Tab Enter"},                                                        // lone multi: no review
+		{[]Question{q(false, 3), q(true, 3)}, []Answer{{Choices: []int{2}}, {Choices: []int{1, 3}}}, "2 1 3 Tab 1"},                        // measured sequence
+		{[]Question{q(true, 2)}, []Answer{{Choices: []int{1}, Text: "Pineapple"}}, "1 Down Down lit:Pineapple Tab Enter"},                  // measured: multi + free text
+		{[]Question{q(true, 2), q(false, 2)}, []Answer{{Text: "Pineapple"}, {Choices: []int{2}}}, "Down Down lit:Pineapple Tab Enter 2 1"}, // the same, with a review
 	}
 	for _, c := range cases {
 		keys, err := answerKeys(c.qs, c.ans)

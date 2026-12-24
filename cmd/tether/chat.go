@@ -986,9 +986,10 @@ type Answer struct {
 // Claude Code 2.1.336): a single-select option is its number, which also moves to the next
 // question; free text is the "Type something" number, the text, then Enter; multi-select options
 // toggle with their numbers and Tab moves on; free text on a multi-select question means moving
-// the cursor down to the "Type something" row, typing, then Tab and Enter. A review screen follows, where 1 submits, unless the
-// whole thing was one single-select question, which submits straight away. Each item is a tmux
-// key name, or text to type when prefixed with "lit:".
+// the cursor down to the "Type something" row, typing, then Tab and Enter. With several questions a
+// review screen follows, where 1 submits. A lone question has none (measured on 2.1.358): a
+// multi-select one submits with Tab and Enter, and any key after that would land in Claude's message
+// box. Each item is a tmux key name, or text to type when prefixed with "lit:".
 func answerKeys(qs []Question, answers []Answer) ([]string, error) {
 	if len(qs) == 0 || len(answers) != len(qs) {
 		return nil, errors.New("answer every question")
@@ -1017,6 +1018,9 @@ func answerKeys(qs []Question, answers []Answer) ([]string, error) {
 			}
 			if text == "" {
 				keys = append(keys, "Tab")
+				if len(qs) == 1 {
+					keys = append(keys, "Enter")
+				}
 				break
 			}
 			for range n {
@@ -1031,7 +1035,7 @@ func answerKeys(qs []Question, answers []Answer) ([]string, error) {
 			return nil, fmt.Errorf("question %d: pick one option or type an answer", i+1)
 		}
 	}
-	if len(qs) > 1 || qs[0].MultiSelect {
+	if len(qs) > 1 {
 		keys = append(keys, "1")
 	}
 	return keys, nil
