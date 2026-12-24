@@ -49,6 +49,7 @@
 	</div>
 
 	<div id="home-login" class="cache-hint login-hint" hidden></div>
+	<div id="home-setup" class="set-card" role="alert" hidden></div>
 
 	<section id="unsent-panel" class="unsent-panel" aria-label="Unsent messages" hidden></section>
 
@@ -94,10 +95,6 @@
 		<button type="button" class="icon-btn" id="settings-back" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
 		<h1 class="set-title">Settings</h1>
 	</header>
-	<section class="set-sec" id="set-setup" hidden>
-		<h2 class="set-label">Setup</h2>
-		<div class="set-card" id="setup-card"></div>
-	</section>
 	<section class="set-sec">
 		<h2 class="set-label">Notifications</h2>
 		<div id="srv-ntfy"></div>
@@ -140,7 +137,6 @@
 		</div>
 	</section>
 	<p id="pin-note" class="set-foot" hidden>No PIN is set, so anyone who can open this page can type into Claude. Run <code>tether pin</code> on the server to set one.</p>
-	<p id="set-notes" class="set-foot" hidden>A note under Setup is hidden on this device. <button type="button" class="set-foot-link" id="set-notes-show">Show hidden notes</button></p>
 </main>
 
 <section id="view" class="view" data-mode="chat" hidden>

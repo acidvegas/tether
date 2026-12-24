@@ -128,14 +128,13 @@ systemd=true</code></pre>
 		<p>Detach in a terminal with <code>Ctrl-b d</code>; Claude keeps running. Claude Code uses <code>Ctrl-b</code> too, so press it twice to send it through.</p>
 
 		<h2 id="hooks">Hooks</h2>
-		<p><code>tether install</code> adds these. If any go missing, <b>Add hooks</b> under Setup in Settings shows what it adds to Claude Code's settings and puts it in. To do it by hand, add this entry to the <code>SessionStart</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>, <code>Notification</code>, <code>PreCompact</code>, <code>Stop</code> and <code>StopFailure</code> hook lists in <code>~/.claude/settings.json</code>:</p>
+		<p><code>tether install</code> adds these. If any go missing, the home screen says so when you open Tether, and <b>Add hooks</b> there shows what it adds to Claude Code's settings and puts it in. To do it by hand, add this entry to the <code>SessionStart</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>, <code>Notification</code>, <code>PreCompact</code>, <code>Stop</code> and <code>StopFailure</code> hook lists in <code>~/.claude/settings.json</code>:</p>
 <pre><code>{ "hooks": [{ "type": "command", "command": "/home/you/.local/bin/tether hook", "timeout": 5 }] }</code></pre>
 		<p>The hook exits at once outside Tether sessions, so it costs nothing elsewhere.</p>
 		<h3>Usage bars, model and effort (optional)</h3>
 		<p>Claude Code only gives plan and context usage, and each chat's model and effort, to the status line, so pass it on from your status line script:</p>
 <pre><code>input=$(cat)
 command -v tether &gt;/dev/null &amp;&amp; tether limits &lt;&lt;&lt;"$input"</code></pre>
-		<p>Settings → Setup can hide the optional status-line note on this device. While it is hidden, a Show hidden notes link at the foot of Settings brings it back.</p>
 		<p>If you have no status line, <code>tether install</code> sets <code>"statusLine": {"type": "command", "command": "tether limits"}</code>, and <code>tether uninstall</code> takes it out again. It prints nothing. A status line of your own is left alone.</p>
 
 		<h2 id="service">Web UI service</h2>
@@ -244,7 +243,6 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 		<h2 id="settings">Settings</h2>
 		<p>The gear at the top right opens the settings page:</p>
 		<ul>
-			<li><b>Setup:</b> checks tmux, Claude Code's sign-in and the hooks, and adds missing hooks. It only shows while something needs a fix, or with the optional status-line note until you hide it.</li>
 			<li><b>Theme:</b> 25 dark themes, per device, with the browser tab's icon to match, and the home screen icon if you add the app after picking it (it stays blue with a theme per session), and a switch that gives each session a different one so you can tell them apart.</li>
 			<li><b>Servers:</b> <a href="#ntfy">phone alerts</a>, the <a href="#voice">server voice</a> and <a href="#stt">speech to text</a>. <b>Test</b> tries the values before you save them.</li>
 			<li><b>The rest:</b> car mode voice and speed, browser notifications, and on desktop the session hints and a wide mode for the chat and message box.</li>
@@ -344,7 +342,7 @@ NTFY_REPLY_TOKEN=tk_...</code></pre>
 		</ul>
 
 		<h2 id="trouble">Troubleshooting</h2>
-		<p><b>No sessions show, or a chat stays empty.</b> Only sessions started through Tether show: use the + button, <code>tether run</code>, or <code>claude</code> if you let the installer set that up. If a chat never updates, open Settings: under Setup, the Claude Code hooks need a check mark, and <b>Add hooks</b> fixes it. Sessions that were open before need a restart.</p>
+		<p><b>No sessions show, or a chat stays empty.</b> Only sessions started through Tether show: use the + button, <code>tether run</code>, or <code>claude</code> if you let the installer set that up. If a chat never updates, reload Tether: if the Claude Code hooks are missing, the home screen says so and <b>Add hooks</b> fixes it. It also says when tmux or Claude Code's sign-in needs a fix. Sessions that were open before need a restart.</p>
 		<p><b>The page doesn't open on the computer.</b> See if it's running with <code>systemctl --user status tether</code>, and why not with <code>journalctl --user -u tether</code>. On macOS, look in <code>~/Library/Logs/tether.log</code>. If port 3000 is taken, install with another: <code>-listen 127.0.0.1:3001</code>.</p>
 		<p><b>It stops when I log out.</b> Run <code>sudo loginctl enable-linger $USER</code> once.</p>
 		<p><b>The phone can't connect.</b> Check that Tailscale is on, on both devices, and that the computer is awake. <code>tailscale serve status</code> on the computer shows the address and that it points to port 3000.</p>

@@ -189,12 +189,6 @@ func TestStatusLine(t *testing.T) {
 			t.Errorf("%q: removed %v (%v)", cmd, gone, err)
 		}
 	}
-	// Settings → Setup's optional note: a line that passes the JSON on to tether, or not
-	for cmd, passes := range map[string]bool{"tether limits": true, statusLineCommand("/home/u/a b/tether"): true, `input=$(cat); tether limits <<<"$input"`: true, "~/bin/line.sh": false, "": false, "tether limitsx": false} {
-		if statusLineRe.MatchString(cmd) != passes {
-			t.Errorf("statusLineRe(%q) = %v", cmd, !passes)
-		}
-	}
 	if _, err := missingStatusLine([]byte("[]")); err == nil {
 		t.Error("an array is not settings")
 	}

@@ -1,6 +1,6 @@
 // tether - Developed by acidvegas in JavaScript (https://github.com/acidvegas)
 // cmd/tether/assets/web/settings.js
-// The settings page: setup checks, and the servers for car mode's voice, transcription and phone
+// The settings page, with the servers for car mode's voice, transcription and phone
 // alerts. The switches and pickers on it belong to home.js, alerts.js, car.js and main.js.
 
 'use strict';
@@ -534,40 +534,22 @@ async function renderKeys(data) {
 }
 
 // What tether needs on the server, with the missing hooks added in one tap once you've seen them.
-async function renderSetup() {
-	const box = $('setup-card');
+// Whatever tether needs on this machine and doesn't have, on the home screen when the page opens.
+async function checkSetup() {
+	const box = $('home-setup');
 	let data;
 	try { data = await api('/api/setup'); } catch { return; } // can't tell: nothing to show
-	const row = (label, text, ok) => {
+	const row = (label, text) => {
 		const r = el('div', 'set-row');
 		const name = el('span', 'set-name', label);
 		name.append(el('small', null, text));
-		r.append(name, el('span', `set-state ${ok ? 'on' : 'bad'}`, ok ? 'OK' : 'Needs a fix'));
+		r.append(name, el('span', 'set-state bad', 'Needs a fix'));
 		return r;
 	};
 	const h = data.hooks;
-	const hooks = row('Claude Code hooks', h.error || (h.ok ? 'Claude Code tells tether what each session is doing' : 'Without them tether can\'t show chats or what each session is doing'), h.ok);
-	box.replaceChildren(row('tmux', data.tmux.text, data.tmux.ok), row('Claude Code', data.claude.text, data.claude.ok), hooks);
-	// Optional: chats show their model and effort, and the usage bars fill, with the status line. A
-	// status line of your own may pass the JSON on from a script tether can't see into, so the note
-	// can be hidden for good on this device.
-	const LINE_KEY = 'tether.setup.statusline';
-	const noLine = h.statusLine === false, muted = noLine && localStorage.getItem(LINE_KEY) === 'hidden';
-	const line = noLine && !muted;
-	if (line) {
-		const r = row('Status line', "Optional: model and effort in chats need the status line to pass its JSON to tether limits. Run tether install, or see Hooks in the docs if you have a status line of your own.", true);
-		const hide = el('button', 'btn ghost', 'Hide');
-		hide.type = 'button';
-		hide.setAttribute('aria-label', 'Hide the status line note');
-		hide.onclick = () => { localStorage.setItem(LINE_KEY, 'hidden'); renderSetup(); };
-		r.lastChild.replaceWith(hide);
-		box.append(r);
-	}
-	// The way back is a link at the foot of Settings, there only while the note is hidden, so Setup
-	// itself still goes once nothing needs a fix.
-	$('set-notes').hidden = !muted;
-	$('set-notes-show').onclick = () => { localStorage.removeItem(LINE_KEY); renderSetup(); };
-	$('set-setup').hidden = data.tmux.ok && data.claude.ok && h.ok && !line; // only there while something needs a fix, or with the status line note until it's hidden
+	const hooks = row('Claude Code hooks', h.error || 'Without them tether can\'t show chats or what each session is doing');
+	box.replaceChildren(...[!data.tmux.ok && row('tmux', data.tmux.text), !data.claude.ok && row('Claude Code', data.claude.text), !h.ok && hooks].filter(Boolean));
+	box.hidden = !box.children.length;
 	if (h.ok || h.error) return;
 	const add = el('button', 'btn primary', 'Add hooks');
 	hooks.lastChild.replaceWith(add);
@@ -581,7 +563,7 @@ async function renderSetup() {
 				await api('/api/setup/hooks', { sum: h.sum });
 				toast('Hooks added. Sessions started from now on use them.');
 			} catch (e) { toast(e.message); }
-			renderSetup();
+			checkSetup();
 		};
 		add.remove();
 		hooks.after(more);
@@ -593,7 +575,6 @@ function openSettings() {
 	scrollTo(0, 0);
 	renderThemes(); // the page is showing, so the theme row can be measured
 	renderServers();
-	renderSetup();
 }
 function closeSettings() {
 	if ($('settings').hidden) return;
@@ -602,5 +583,6 @@ function closeSettings() {
 	settingsPIN = '';
 	$('settings').querySelectorAll('.srv').forEach((d) => { d.classList.remove('open'); d.firstChild.setAttribute('aria-expanded', 'false'); });
 }
+checkSetup();
 $('settings-btn').onclick = () => { location.hash = '#/settings'; };
 $('settings-back').onclick = () => go('');

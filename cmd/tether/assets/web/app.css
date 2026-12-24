@@ -204,11 +204,9 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .set-title { margin: 0; font-size: 22px; font-weight: 700; }
 .set-foot { margin: 18px 20px 0; font-size: 13px; color: var(--text-2); }
 .set-foot code { font-family: var(--mono); color: var(--text); }
-.set-foot-link { padding: 0; border: 0; background: none; font: inherit; color: var(--accent-hi); text-decoration: underline; cursor: pointer; }
 .set-sec > * + .set-card, .set-sec > .set-card + div { margin-top: 12px; }
 .set-label + .set-card { margin-top: 0; }
 .set-state { flex: none; font-size: 14px; font-weight: 600; color: var(--accent-hi); }
-.set-state.on { color: var(--ok); }
 .set-state.bad { color: var(--warn); }
 .srv-head { border: none; background: none; text-align: left; cursor: pointer; touch-action: manipulation; transition: background 0.15s; }
 .srv-head .set-chev { margin-left: -4px; transform: rotate(-90deg); transition: transform 0.25s ease; }
@@ -895,6 +893,7 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .cache-hint-x { padding: 4px 6px; border: 0; font-size: 14px; color: var(--text-3); background: none; cursor: pointer; }
 .login-hint { background: color-mix(in srgb, var(--warn) 22%, var(--bg)); border-top-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 #home-login { margin: 8px 16px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); border-radius: 14px; }
+#home-setup { flex: none; margin: 8px 16px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); }
 .cache-miss { margin: 6px auto; font-size: 12px; color: var(--text-3); text-align: center; }
 .interrupted { margin: 6px auto; font-size: 12px; color: var(--danger); text-align: center; }
 .view:is([data-mode="term"], [data-mode="files"], .car, .cmd-open) .todos { display: none; }
