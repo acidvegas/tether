@@ -186,6 +186,7 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 		<p>The chat view is read from the session's transcript, so opening it never resizes the session in your terminal. The header shows the project and, in a git repo, its branch like a shell prompt: <code>main ✱ ↑2</code> means uncommitted changes and 2 commits to push. The browser tab is titled <code>project: session title</code>.</p>
 		<ul>
 			<li>Replies render as markdown with highlighted code. Scroll up for older history.</li>
+			<li>Claude can put pictures from your machine in a reply, like a screenshot or a chart. Tap one to see it full size.</li>
 			<li>Once the session is idle after a turn that edited files (not while Claude waits on a permission prompt mid-turn), a folded card says how many files changed, with total +/&minus; counts. Open it for the list, where each file opens its diff in the file browser. The counts are the file's uncommitted changes against HEAD, not only that turn's. A file with no exact match, or outside a git repo, shows without counts. At most 6 files are listed, then "and N more".</li>
 			<li>Thinking and tool calls fold under one line like Claude Code's own, such as "Thought for 20s, ran 2 shell commands". File edits show as diff cards.</li>
 			<li>Messages sent while Claude works show as <b>Queued</b>. Hold the send button to send now instead of after the turn.</li>

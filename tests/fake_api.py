@@ -25,6 +25,8 @@ class FakeAPI:
 		self.delay  = 0  # seconds before each answer
 		self.mode   = 'reply' # reply, refusal, or a key of ERRORS
 		self.model  = ''      # the model last asked
+		self.asked  = ''      # the last request in the chat, as JSON
+		self.text   = 'Done.' # what a reply says
 		self.tool   = None # (name, input) of a tool to call before replying
 
 
@@ -37,6 +39,8 @@ class FakeAPI:
 
 		self.calls += 1
 		self.model  = request['model']
+		if request.get('tools'): # not the one for the session's title
+			self.asked = json.dumps(request)
 		content = request['messages'][-1]['content']
 		after   = isinstance(content, list) and any(block.get('type') == 'tool_result' for block in content)
 		tools   = [tool['name'] for tool in request.get('tools', [])]
@@ -48,7 +52,7 @@ class FakeAPI:
 			stop   = 'tool_use'
 			blocks = [({'type': 'tool_use', 'id': f'toolu_{self.calls}', 'name': self.tool[0], 'input': {}}, {'type': 'input_json_delta', 'partial_json': json.dumps(self.tool[1])})]
 		else:
-			blocks = [({'type': 'text', 'text': ''}, {'type': 'text_delta', 'text': 'Done.'})]
+			blocks = [({'type': 'text', 'text': ''}, {'type': 'text_delta', 'text': self.text})]
 		events = [{'type': 'message_start', 'message': {'id': f'msg_{self.calls}', 'type': 'message', 'role': 'assistant', 'model': request['model'], 'content': [], 'stop_reason': None, 'stop_sequence': None, 'usage': {'input_tokens': 10, 'output_tokens': 1}}}]
 		for index, (block, delta) in enumerate(blocks):
 			events.append({'type': 'content_block_start', 'index': index, 'content_block': block})
@@ -102,13 +106,14 @@ class FakeAPI:
 		return 200, 'text/event-stream', ''.join(f'event: {event["type"]}\ndata: {json.dumps(event)}\n\n' for event in events).encode()
 
 
-	def set(self, mode: str = 'reply', tool: tuple = None, delay: int = 0):
+	def set(self, mode: str = 'reply', tool: tuple = None, delay: int = 0, text: str = 'Done.'):
 		'''
 		Choose how the next messages are answered.
 
 		:param mode: reply, refusal, or a key of ERRORS.
 		:param tool: The name and input of a tool to call before replying.
 		:param delay: Seconds before each answer.
+		:param text: What a reply says.
 		'''
 
-		self.mode, self.tool, self.delay = mode, tool, delay
+		self.mode, self.tool, self.delay, self.text = mode, tool, delay, text

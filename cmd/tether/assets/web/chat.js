@@ -594,7 +594,19 @@ function chatImage(v, ref) {
 	return imageLink(`/api/image?${new URLSearchParams({ name: v.name, transcript: v.chat.transcript, ref })}`);
 }
 
-function imageLink(src) {
+// Pictures in Claude's reply are files on the server, by path.
+function replyImages(v, body) {
+	for (const img of body.querySelectorAll('img')) {
+		let path = img.getAttribute('src') || '';
+		if (!path || /^([a-z][a-z0-9+.-]*:|\/\/|#)/i.test(path)) continue;
+		try { path = decodeURIComponent(path); } catch { /* a plain % in the name */ }
+		const a = imageLink(`/api/image/file?${new URLSearchParams({ name: v.name, path })}`, 'picture not found');
+		if (img.alt) a.firstChild.alt = img.alt;
+		img.replaceWith(a);
+	}
+}
+
+function imageLink(src, gone = src.startsWith('/api/upload') && 'expired') { // uploads are removed after 7 days
 	const a = el('a', 'chat-img');
 	a.href = src;
 	a.target = '_blank';
@@ -607,10 +619,10 @@ function imageLink(src) {
 		const box = $('chat');
 		if (view?.chat && view.chat.stuck !== false && box.contains(img)) box.scrollTop = box.scrollHeight;
 	}, { once: true });
-	if (src.startsWith('/api/upload')) img.addEventListener('error', () => { // uploads are removed after 7 days
+	if (gone) img.addEventListener('error', () => {
 		const tile = el('div', 'chat-img-expired');
 		tile.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 16l5-5 4 4M14 13l2-2 5 5M4 4l16 16"/></svg>';
-		tile.append(el('span', null, 'expired'));
+		tile.append(el('span', null, gone));
 		a.replaceWith(tile);
 	}, { once: true });
 	a.append(img);
@@ -862,6 +874,7 @@ function renderEvent(v, e) {
 		d.append(body, stamp(e.ts), msgCopyButton(e.text));
 		log.append(d);
 		renderMarkdown(body, e.text);
+		replyImages(v, body);
 		italicAsides(body);
 		if (e.error && e.name) body.after(errorButtons(v, e.name));
 		break;

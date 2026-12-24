@@ -41,7 +41,7 @@ Every interactive Claude Code session runs inside its own tmux session, and a sm
 
 - **Live session list** sorted by what needs you, with your plan usage.
 - **Tap-to-answer cards** for permission prompts, plan approvals and Claude's questions.
-- **Chat view** built from the transcript, with markdown, diffs and folded tool calls.
+- **Chat view** built from the transcript, with markdown, diffs, folded tool calls and the pictures Claude puts in its replies.
 - **Full terminal** in the browser when you need it.
 - **File browser** with highlighted code, pictures, and diffs of what isn't committed yet.
 - **Car mode** reads replies and prompts out loud and takes spoken answers.

@@ -304,6 +304,28 @@ async def check_permission(bench: Bench):
 	assert os.path.exists(os.path.join(bench.root, 'work', 'allowed')), "the command didn't run"
 
 
+async def check_pictures(bench: Bench):
+	'''A picture in a reply is drawn from its file, and one that isn't there says so.'''
+
+	folder = os.path.join(bench.root, 'some pictures') # outside the session's folder
+	os.makedirs(folder)
+	shutil.copy(os.path.join(REPO, 'docs', 'img', 'themes.webp'), folder)
+	bench.api.set(text=f'Here it is:\n\n![the themes](<{folder}/themes.webp>)\n\n![gone](/nowhere/gone.png)')
+	await bench.send('show me a picture')
+	picture = bench.page.locator('.msg-ai .chat-img img[alt="the themes"]')
+	await picture.wait_for(timeout=20_000)
+	await bench.page.wait_for_function('document.querySelector(\'.msg-ai img[alt="the themes"]\').naturalWidth > 0', timeout=10_000)
+	await bench.page.locator('.msg-ai .chat-img-expired', has_text='picture not found').wait_for(timeout=10_000)
+	await bench.idle()
+	assert 'a chat page that draws pictures' in bench.api.asked, "Claude wasn't told it can send pictures"
+	for path, status in {f'{folder}/themes.webp': 200, '/etc/passwd': 404, folder: 404}.items():
+		found = await bench.page.evaluate('async ([name, path]) => (await fetch(`/api/image/file?${new URLSearchParams({ name, path })}`)).status', [bench.name, path])
+		assert found == status, f'{path}: {found}'
+	await picture.click()
+	await bench.page.wait_for_function("!$('viewer').hidden && $('viewer-img').naturalWidth > 0", timeout=10_000)
+	await bench.page.keyboard.press('Escape')
+
+
 async def check_plugin(bench: Bench):
 	'''The offer to install a language plugin shows as a card, and a message sent over it isn't lost.'''
 
@@ -499,7 +521,7 @@ async def main(only: list) -> int:
 	:param only: Names of the checks to run; none runs them all.
 	'''
 
-	checks = {'trust': check_trust, 'permission': check_permission, 'question': check_question, 'activity': check_activity, 'connection': check_connection, 'ended': check_ended, 'retry': check_retry, 'errors': check_errors, 'stop': check_stop, 'fixes': check_fixes, 'shells': check_shells, 'plugin': check_plugin, 'login': check_login, 'alerts': check_alerts, 'background': check_background, 'running': check_running, 'queue': check_queue}
+	checks = {'trust': check_trust, 'permission': check_permission, 'question': check_question, 'activity': check_activity, 'connection': check_connection, 'ended': check_ended, 'retry': check_retry, 'errors': check_errors, 'stop': check_stop, 'fixes': check_fixes, 'shells': check_shells, 'pictures': check_pictures, 'plugin': check_plugin, 'login': check_login, 'alerts': check_alerts, 'background': check_background, 'running': check_running, 'queue': check_queue}
 	if unknown := set(only) - set(checks):
 		sys.exit(f'no such check: {", ".join(sorted(unknown))}. There is {", ".join(checks)}.')
 	api    = FakeAPI()

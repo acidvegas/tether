@@ -26,6 +26,7 @@ function speakable(text) {
 	return text
 		.replace(/```[\s\S]*?(```|$)/g, ' Look at the code block on the screen. ')
 		.replace(/(^[ \t]*\|.*(\n|$))+/gm, ' There\'s a table on the screen. ')
+		.replace(/!\[[^\]\n]*\]\((<[^>\n]*>|[^)\n]*)\)/g, ' There\'s a picture on the screen. ')
 		.replace(/\[([^\]\n]+)\]\([^)\s]*\)/g, '$1') // a markdown link by its text
 		.replace(/\s+(as|is|in|at)\s+`(?=[0-9a-f]*\d)[0-9a-f]{7,40}`/gi, '') // "committed as `abc1234`" is "committed"
 		.replace(/`([^`\n]+)`/g, (m, c) => sayCode(c))

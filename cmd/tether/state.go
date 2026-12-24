@@ -199,8 +199,11 @@ func usedFromWeb(name string) bool {
 	return err == nil && time.Since(info.ModTime()) < pushWindow
 }
 
-// cmdHook is run by Claude Code for every configured hook event. It never prints and never
-// fails, so it cannot block or alter Claude; outside a tether session it does nothing.
+// picturesHint is printed when a session starts, which Claude Code passes on to Claude.
+const picturesHint = "This session is shown in tether, a chat page that draws pictures in your replies. When a picture helps (a screenshot, a chart, a photo), put it in the reply as markdown with its absolute path: ![what it shows](</absolute/path.png>). PNG, JPEG, GIF, WebP and SVG files on this machine work, web addresses don't. Leave the file in place: it is read again each time the chat is opened."
+
+// cmdHook is run by Claude Code for every configured hook event. It only prints picturesHint and never
+// fails, so it cannot block Claude; outside a tether session it does nothing.
 func cmdHook() {
 	name := os.Getenv("TETHER_SESSION")
 	if !validName(name) {
@@ -224,6 +227,9 @@ func cmdHook() {
 	data, _ := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
 	if json.Unmarshal(data, &in) != nil {
 		return
+	}
+	if in.Event == "SessionStart" {
+		fmt.Println(picturesHint)
 	}
 	last := readStates()[name]
 	prev := last.State

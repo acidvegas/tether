@@ -197,6 +197,7 @@ func serve(listen string, skipPermissions, insecure bool, newRoot string) error 
 	mux.HandleFunc("POST /api/unwatch", s.handleUnwatch)
 	mux.HandleFunc("POST /api/carlog", s.handleCarLog)
 	mux.HandleFunc("GET /api/image", s.handleImage)
+	mux.HandleFunc("GET /api/image/file", s.handleImageFile)
 	mux.HandleFunc("POST /api/upload", s.handleUpload)
 	mux.HandleFunc("GET /api/upload", s.handleUploadImage)
 
@@ -1286,6 +1287,38 @@ func (s *server) handleImage(w http.ResponseWriter, r *http.Request) {
 	w.Write(data)
 }
 
+// handleImageFile serves a picture Claude put in a reply by its path. That can be anywhere, as
+// screenshots are often in a temporary folder, but only pictures are sent.
+func (s *server) handleImageFile(w http.ResponseWriter, r *http.Request) {
+	l, ok := s.liveSessionNamed(r.URL.Query().Get("name"))
+	path := r.URL.Query().Get("path")
+	mediaType := imageFiles[strings.ToLower(filepath.Ext(path))]
+	if !ok || mediaType == "" {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(l.Cwd, path)
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() { // a pipe could block
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	defer file.Close()
+	h := w.Header()
+	h.Set("Content-Type", mediaType)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox") // an SVG can carry scripts
+	h.Set("Cache-Control", "private, no-cache")                                                // the file can change
+	http.ServeContent(w, r, "", info.ModTime(), file)
+}
+
 // handleKey sends one of a few named keys: Esc interrupts Claude, Shift-Tab cycles its mode.
 func (s *server) handleKey(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -1687,7 +1720,7 @@ func (b *buffered) Write(p []byte) (int, error) { return b.body.Write(p) }
 func slim(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if r.Method != http.MethodGet || r.Header.Get("Range") != "" || p == "/ws" || p == "/api/events" || p == "/api/image" || p == "/api/file/raw" || p == "/api/upload" {
+		if r.Method != http.MethodGet || r.Header.Get("Range") != "" || p == "/ws" || p == "/api/events" || p == "/api/image" || p == "/api/image/file" || p == "/api/file/raw" || p == "/api/upload" {
 			next.ServeHTTP(w, r)
 			return
 		}
