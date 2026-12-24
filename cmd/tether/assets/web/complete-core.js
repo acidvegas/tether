@@ -1,7 +1,7 @@
 // tether - Developed by acidvegas in JavaScript (https://github.com/acidvegas)
 // cmd/tether/assets/web/complete-core.js
-// Slash command autocomplete's pure helpers: when the list opens, how commands rank and the recent
-// list. No DOM here, so node can test it (tests/js/complete-core.test.js).
+// The pure helpers of the message box's autocomplete, for slash commands and @files: when the list
+// opens, how commands rank, the recent list and how a file is written. No DOM here, so node can test it (tests/js/complete-core.test.js).
 
 'use strict';
 
@@ -64,4 +64,20 @@ function pushRecent(recent, name) {
 	return [name, ...list].slice(0, RECENT_MAX);
 }
 
-if (typeof module === 'object') module.exports = { rankCommands, slashQuery, pushRecent };
+// The "@word" the cursor is at the end of, as {from, q}: where its @ is and what follows it. Else null.
+function fileQuery(text, caret) {
+	const m = /(?:^|\s)@([^\s@"]*)$/.exec(String(text ?? '').slice(0, caret));
+	return m && !/^\S/.test(text.slice(caret)) ? { from: caret - m[1].length - 1, q: m[1] } : null;
+}
+
+// How Claude Code wants a file mentioned: from the session's folder. path is from the root of the
+// repo, and start is the session's folder in it ("." when that's the same).
+function fileMention(path, start) {
+	const to = path.split('/'), from = start && start !== '.' ? start.split('/') : [];
+	let same = 0;
+	while (same < from.length && same < to.length - 1 && from[same] === to[same]) same++;
+	const rel = [...from.slice(same).map(() => '..'), ...to.slice(same)].join('/');
+	return /\s/.test(rel) ? `@"${rel}"` : `@${rel}`;
+}
+
+if (typeof module === 'object') module.exports = { fileQuery, fileMention, rankCommands, slashQuery, pushRecent };

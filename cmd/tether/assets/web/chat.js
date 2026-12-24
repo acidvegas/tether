@@ -214,7 +214,7 @@ for (const type of ['pointerdown', 'keydown', 'wheel', 'touchmove', 'scroll']) d
 
 function startChat(v) {
 	if (!v.chat) {
-		const c = v.chat = { offset: -1, transcript: null, tools: new Map(), asks: new Map(), timer: 0, busy: false, state: '', live: false, group: null, prevTS: 0, pending: [], said: [], turn: [] }; // said: your messages in the transcript that had no bubble yet
+		const c = v.chat = { offset: -1, transcript: null, tools: new Map(), asks: new Map(), timer: 0, busy: false, state: '', live: false, group: null, prevTS: 0, pending: [], said: [], turn: [], folds: [] }; // said: your messages in the transcript that had no bubble yet
 		$('chat-log').classList.add('loading'); // a big spinner until the backlog is drawn
 		c.busy = true; // what this device kept of it comes first, then what's new
 		savedChat(v.name).then((kept) => {
@@ -248,6 +248,8 @@ function drawChat(v, data) {
 		c.said = [];
 		c.cacheSeen = new Set();
 		c.turn = [];
+		c.folds = [];
+		c.rewound = '';
 		c.transcript = data.transcript;
 		c.live = false;
 		c.start = data.start || 0; // where the loaded history begins; scrolling up loads what's before it
@@ -257,6 +259,7 @@ function drawChat(v, data) {
 		if (e.k === 'user') c.turn = []; // what a turn changed is counted from its message on
 		c.turn.push(e);
 	}
+	if (!data.more) showRewound(v, data);
 	showSendNow(v);
 	showOutbox(v); // messages still waiting to be sent, at the bottom
 }
@@ -318,6 +321,7 @@ async function pollChat(v, now) {
 		c.offset = data.offset;
 		more = !!data.more;
 		c.state = data.state;
+		if (turnDone(data.state)) log.querySelectorAll('.agent-card.running').forEach((x) => x.classList.remove('running')); // nothing is: it ended with an earlier Claude Code
 		if (!more && turnDone(data.state) && c.turn?.length) showTurnEdits(v.name, c.turn); // the live turn only: older history (loadOlder) never feeds c.turn
 		if (data.state !== 'working' || COMPACTING_RE.test(data.activity || '')) endGroup(v); // turn over, or compacting: fold it
 		else if (c.group && !c.group.opened) c.group.el.open = c.group.opened = true; // running: open once, so you see it work; closing it yourself sticks
@@ -334,6 +338,8 @@ async function pollChat(v, now) {
 		renderModelChip(v, data.model);
 		contextBar(data.context, data.usage);
 		cacheHint(v, data);
+		todoList(v, data);
+		permMode(v, data.mode);
 		loginHints();
 		gitLine(data.git);
 		if (nearBottom) box.scrollTop = box.scrollHeight;
@@ -355,7 +361,7 @@ async function pollChat(v, now) {
 const TOOL_VERBS = {
 	Bash: ['ran', 'shell command'], Read: ['read', 'file'], Write: ['wrote', 'file'], Edit: ['edited', 'file'],
 	MultiEdit: ['edited', 'file'], NotebookEdit: ['edited', 'notebook'], Grep: ['searched', 'time'], Glob: ['searched', 'time'],
-	WebFetch: ['fetched', 'page'], WebSearch: ['searched the web', 'time'], Agent: ['ran', 'agent'], Task: ['ran', 'agent'],
+	WebFetch: ['fetched', 'page'], WebSearch: ['searched the web', 'time'],
 	Skill: ['used', 'skill'], TodoWrite: ['updated', 'todo list'],
 };
 
@@ -425,9 +431,10 @@ async function loadOlder(v) {
 		if (v !== view || q.get('transcript') !== c.transcript) return;
 		const log = $('chat-log');
 		const older = el('div', 'chat-log');
-		const saved = { group: c.group, followed: c.followed, prevTS: c.prevTS, live: c.live, pending: c.pending };
-		Object.assign(c, { group: null, followed: null, prevTS: 0, live: false, pending: [] });
+		const saved = { group: c.group, followed: c.followed, prevTS: c.prevTS, live: c.live, pending: c.pending, folds: c.folds };
+		Object.assign(c, { group: null, followed: null, prevTS: 0, live: false, pending: [], folds: [] });
 		older.hidden = true;
+		let folds = [];
 		log.before(older); // in the page while it renders, so $('chat-log') finds it
 		log.id = '';
 		older.id = 'chat-log';
@@ -437,10 +444,12 @@ async function loadOlder(v) {
 		} finally {
 			older.id = '';
 			log.id = 'chat-log';
+			folds = c.folds;
 			Object.assign(c, saved);
 			older.remove(); // keeps its children, which move above the log next
 		}
 		older.querySelectorAll('.running').forEach((x) => x.classList.remove('running')); // their results are in the newer part
+		c.folds = [...folds, ...fillFolds(c.folds, older)];
 		c.start = data.start;
 		moved = true;
 		const box = $('chat');
@@ -846,6 +855,7 @@ function renderEvent(v, e) {
 			}
 			p.wrap.querySelector('.msg-time').replaceWith(stamp(e.ts || p.ts));
 			log.append(p.wrap, ...c.pending.map((q) => q.wrap)); // the ones still waiting stay under it
+			markPrompt(v, p.wrap, e.id);
 			break;
 		}
 		if (e.text) c.said.push(e.text.trim());
@@ -858,8 +868,15 @@ function renderEvent(v, e) {
 		if (up.text) bubble.append(msgCopyButton(unwrapPastes(up.text)));
 		wrap.append(bubble);
 		log.append(wrap);
+		markPrompt(v, wrap, e.id);
 		break;
 	}
+	case 'rewind': // you went back: the message with this id and what followed it is undone
+		foldUndone(v, e.id);
+		break;
+	case 'ended': // something in the background; only agents show it
+		if (c.tools.get(e.id)?.agent) agentEnded(c.tools.get(e.id).agent, e.text === 'failed');
+		break;
 	case 'text': {
 		endGroup(v); // what came before folds above this reply
 		if (e.error) { // the turn is over: only this notice stays of those since your last message
@@ -920,6 +937,7 @@ function renderEvent(v, e) {
 	}
 	case 'tool': {
 		if (EDIT_TOOLS.has(e.name)) { editCard(v, e); break; }
+		if (AGENT_TOOLS.has(e.name)) { agentCard(v, e); break; }
 		const g = currentGroup(v);
 		const item = el('details', 'tool-item running'); // collapsed: tap the line for the command and output
 		const head = el('summary', 'tool-head');
@@ -942,6 +960,7 @@ function renderEvent(v, e) {
 		const t = c.tools.get(e.id);
 		if (!t) break;
 		if (t.card) { editResult(t, e); break; }
+		if (t.agent) { agentResult(t.agent, e); break; }
 		t.item.classList.remove('running');
 		t.g.running = Math.max(0, t.g.running - 1);
 		if (e.text || e.img) {

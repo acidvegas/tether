@@ -191,6 +191,12 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 			<li>Thinking and tool calls fold under one line like Claude Code's own, such as "Thought for 20s, ran 2 shell commands". File edits show as diff cards.</li>
 			<li>Messages sent while Claude works show as <b>Queued</b>. Hold the send button to send now instead of after the turn.</li>
 			<li>While a command runs it's open in the chat, with a <b>Run in background</b> button that lets Claude go on without waiting for it. Tap <b>1 shell</b> in the header to see what such commands print and to stop them; Claude is told you did.</li>
+			<li>The arrow beside one of your messages goes back to before it, through Claude Code's own <code>/rewind</code>: undo the messages, Claude's file changes, or both. What was undone stays in the chat, folded, and the message goes back in the box. Claude Code can't undo what a shell command changed.</li>
+			<li>Claude's to-do list sits above the message box while there's something left on it: tap it to open. Claude Code leaves its to-do tools out for newer models, so Tether turns them on for the sessions it starts. Set <code>CLAUDE_CODE_ENABLE_TODO_TOOLS=0</code> for the service to leave them off.</li>
+			<li>Each subagent has its own card. Tap it to see what it was asked, what it's doing and what it said.</li>
+			<li><b>Permissions</b> in the menu switches between manual, accept edits, plan, auto and bypass while Claude is idle. A label in the header shows plan and accept edits.</li>
+			<li><b>Side question</b> in the menu, or <code>/btw</code> and a question, asks Claude something without interrupting it or adding to the chat.</li>
+			<li>Type <code>@</code> in the message box to pick one of the project's files.</li>
 			<li>An error that stops Claude has buttons for what helps: try again, edit the message, or switch this session's model.</li>
 			<li>Photos are made smaller before they're uploaded, to 2576 pixels, so they go through on a slow connection. An upload that fails is tried again once there's a connection, or when you tap it.</li>
 			<li>Attach photos or files from the ⋮ menu (or the paperclip on desktop). They're kept for 7 days.</li>

@@ -18,9 +18,10 @@ import (
 	"time"
 )
 
-// Two of Claude Code's own screens, worked from the chat: /tasks to stop a command that runs in the
-// background, and /model to switch this session's model. Claude is told about both the way it would
-// be from the terminal. Reading what's running needs no screen: it's in the transcript.
+// Claude Code's own screens, worked from the chat: /tasks to stop a command that runs in the background,
+// /model to switch this session's model, /btw for a side question, and /rewind (rewind.go). Claude is
+// told about them the way it would be from the terminal. Reading what's running needs no screen: it's in
+// the transcript.
 
 // shellTask is a command running in the background.
 type shellTask struct {
@@ -159,12 +160,7 @@ func paneLines(name string) []string {
 
 // screenHas reports whether one of Claude Code's screens is open, by the key hints on its last line.
 func screenHas(lines []string, hint string) bool {
-	for i := len(lines) - 1; i >= 0 && i >= len(lines)-3; i-- {
-		if strings.Contains(lines[i], hint) {
-			return true
-		}
-	}
-	return false
+	return strings.Contains(strings.Join(strings.Fields(strings.Join(lines[max(0, len(lines)-3):], " ")), " "), hint) // it can wrap
 }
 
 // hintRe is dim text, which Claude Code's message box uses for its own hints.
@@ -188,10 +184,7 @@ func boxDraft(screen string) bool {
 // withScreen opens a screen with a slash command, hands it over once hint shows, and closes it again.
 // A draft in the message box is set aside meanwhile and put back after.
 func (s *server) withScreen(name, command, hint string, use func() error) error {
-	m, _ := screenLocks.LoadOrStore(name, &sync.Mutex{})
-	mu := m.(*sync.Mutex)
-	mu.Lock()
-	defer mu.Unlock()
+	defer lockScreen(name)()
 	if s.switchTyping(name) { // a switch got the terminal first: it restarted the chat or types into it (switch.go)
 		return errSwitchUnderWay
 	}
@@ -205,16 +198,26 @@ func (s *server) withScreen(name, command, hint string, use func() error) error 
 		}
 		defer sendKeys(name, []string{"C-s"}) // the same key gives it back
 	}
-	if err := sendText(name, command, false); err != nil {
+	typed := command
+	if slash, text, ok := strings.Cut(command, " "); ok { // on its own, or Claude Code folds a long paste and doesn't see the command
+		if err := leaveScroll(name); err != nil {
+			return err
+		}
+		if err := pasteText(name, slash+" ", "-p"); err != nil {
+			return err
+		}
+		typed = text
+	}
+	if err := sendText(name, typed, false); err != nil {
 		return err
 	}
 	if !waitCleared(5*time.Second, func() bool { return screenHas(paneLines(name), hint) }) {
-		return errors.New("claude code didn't open its " + command + " screen: try it in the terminal")
+		return errors.New("claude code didn't open its " + strings.Fields(command)[0] + " screen: try it in the terminal")
 	}
 	defer func() { // Esc anywhere else would stop Claude, so only while a screen is up
 		closed := func() bool {
 			l := paneLines(name)
-			return !screenHas(l, "esc to close") && !screenHas(l, "esc to cancel")
+			return !screenHas(l, "esc to close") && !screenHas(l, "esc to cancel") && !screenHas(l, "esc to go back")
 		}
 		for range 3 {
 			if closed() {
@@ -335,11 +338,12 @@ func (s *server) handleShells(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
 		return
 	}
-	shells := []shellTask{}
+	shells, agents := []shellTask{}, []agentInfo{}
 	if path, ok := sessionTranscript(l.Name); ok && (l.State != "idle" || l.Background != "") { // idle: Claude Code's footer says nothing runs
 		shells = append(shells, runningShells(path)...)
+		agents = append(agents, runningAgents(path, l.Created)...)
 	}
-	writeJSON(w, map[string]any{"shells": shells, "background": l.Background})
+	writeJSON(w, map[string]any{"shells": shells, "agents": agents, "background": l.Background})
 }
 
 func (s *server) handleShellStop(w http.ResponseWriter, r *http.Request) {
@@ -510,4 +514,129 @@ func (s *server) handleModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]bool{"ok": true})
+}
+
+const sideWait = 60 * time.Second // for the answer to a side question
+
+// sideQuestion asks Claude something with /btw, which stays out of the conversation and doesn't
+// interrupt it. The answer is only on that screen; its "c to copy" gives it whole, as a tmux buffer.
+func (s *server) sideQuestion(name, text string) (answer string, err error) {
+	err = s.withScreen(name, "/btw "+strings.Join(strings.Fields(text), " "), "esc to close", func() error {
+		if !waitCleared(sideWait, func() bool { return screenHas(paneLines(name), "c to copy") }) {
+			return errors.New("no answer yet: try again, or type /btw in the terminal")
+		}
+		buffers := func() string { out, _ := tmux("list-buffers", "-F", "#{buffer_name}"); return out }
+		before := strings.Fields(buffers())
+		if err := sendKeys(name, []string{"c"}); err != nil {
+			return err
+		}
+		waitCleared(3*time.Second, func() bool {
+			for _, b := range strings.Fields(buffers()) {
+				if !slices.Contains(before, b) && !strings.HasPrefix(b, "tether-") { // not a message on its way into a session
+					answer, _ = tmux("show-buffer", "-b", b)
+					tmux("delete-buffer", "-b", b)
+					return true
+				}
+			}
+			return false
+		})
+		if strings.TrimSpace(answer) == "" {
+			return errors.New("the answer can't be read: type /btw in the terminal to see it")
+		}
+		return nil
+	})
+	return answer, err
+}
+
+func (s *server) handleSide(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+		Text string `json:"text"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Text) == "" {
+		httpError(w, errors.New("type a question"), http.StatusBadRequest)
+		return
+	}
+	if _, ok := s.liveSessionNamed(req.Name); !ok {
+		httpError(w, errors.New("unknown session"), http.StatusNotFound)
+		return
+	}
+	if s.switchBusy(req.Name) {
+		httpError(w, errSwitchUnderWay, http.StatusConflict)
+		return
+	}
+	answer, err := s.sideQuestion(req.Name, req.Text)
+	if err != nil {
+		httpError(w, err, http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, map[string]string{"answer": answer})
+}
+
+// permModes are Claude Code's permission modes by what its footer says; Shift+Tab goes through those the
+// session has.
+var permModes = map[string]string{"manual mode on": "manual", "accept edits on": "accept", "plan mode on": "plan", "auto mode on": "auto", "bypass permissions on": "bypass"}
+
+// screenMode reads the permission mode off Claude Code's footer, or "" while something covers it.
+func screenMode(lines []string) string {
+	for i := len(lines) - 1; i >= 0 && !promptRuleRe.MatchString(lines[i]); i-- { // the footer is what's under the message box
+		for says, mode := range permModes {
+			if t := strings.TrimSpace(lines[i]); (strings.HasPrefix(t, "⏸") || strings.HasPrefix(t, "⏵⏵")) && strings.Contains(t, says) {
+				return mode
+			}
+		}
+	}
+	return ""
+}
+
+// handleMode switches the permission mode. Only while Claude isn't working: on the way there Shift+Tab
+// passes other modes, and one of them could let something through.
+func (s *server) handleMode(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+		Mode string `json:"mode"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	l, ok := s.liveSessionNamed(req.Name)
+	if !ok {
+		httpError(w, errors.New("unknown session"), http.StatusNotFound)
+		return
+	}
+	agents := false
+	if path, ok := sessionTranscript(l.Name); ok && l.State == "background" {
+		agents = len(runningAgents(path, l.Created)) > 0
+	}
+	if l.State != "idle" && l.State != "background" || agents {
+		httpError(w, errors.New("wait until Claude and its agents are done"), http.StatusConflict)
+		return
+	}
+	defer lockScreen(l.Name)()
+	if s.switchTyping(l.Name) {
+		httpError(w, errSwitchUnderWay, http.StatusConflict)
+		return
+	}
+	mode := func() string { return screenMode(paneLines(l.Name)) }
+	first := mode()
+	if _, asks := panePrompt(l.Name); asks || first == "" {
+		httpError(w, errors.New("claude code's mode can't be read right now: look at the terminal"), http.StatusConflict)
+		return
+	}
+	for now := first; now != req.Mode; {
+		if err := sendKeys(l.Name, []string{"BTab"}); err != nil {
+			httpError(w, err, http.StatusInternalServerError)
+			return
+		}
+		was := now
+		waitCleared(2*time.Second, func() bool { now = mode(); return now != was && now != "" })
+		if now == was || now == "" || now == first {
+			httpError(w, errors.New("this session doesn't have that mode"), http.StatusConflict)
+			return
+		}
+	}
+	writeJSON(w, map[string]string{"mode": req.Mode})
 }

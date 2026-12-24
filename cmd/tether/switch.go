@@ -1321,7 +1321,7 @@ func (sw *switcher) tick() {
 	slices.Sort(names)
 	for _, n := range names {
 		// a screen tether is driving in chat n (withScreen: the error card's model picker, /tasks)
-		// makes this wait until it's closed, bounded by that screen's own timeouts, about 15 s at
+		// makes this wait until it's closed, bounded by that screen's own timeouts, about a minute at
 		// most; meanwhile a kill (drop takes tickMu) and the chats after n wait too
 		unlock := lockScreen(n)
 		sw.step(n)
@@ -1727,6 +1727,9 @@ func (s *server) handleSwitch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		warnings = append(warnings, Warning{Kind: "unavailable", Text: ultraNeedsXhigh, Blocks: true})
+	}
+	if path, _ := sessionTranscript(req.Name); s.rewoundTo(req.Name, path) != "" {
+		warnings = append(warnings, Warning{Kind: "unavailable", Text: "send a message first: a switch now would bring back what you undid", Blocks: true})
 	}
 	resolved := req.SwitchReq
 	resolved.Model = in.TargetID

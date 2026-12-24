@@ -4,7 +4,7 @@
 // chat's commands (built-ins, your skills, plugin and project commands) just above the box, inside the
 // area kept clear of the phone keyboard. The list comes from GET /api/commands once per chat open and
 // again when the page comes back; ranking is in complete-core.js. Picking /model or /effort opens the
-// model sheet instead (model.js), as sending them would.
+// model sheet instead (model.js), as sending them would. An "@word" lists the project's files the same way.
 
 'use strict';
 
@@ -13,7 +13,7 @@ const ac = { // the autocomplete list's state
 	list: [],       // its commands: {name, desc, source}
 	loading: null,  // the request in flight
 	open: false,
-	shown: [],      // the ranked commands on screen
+	shown: [],      // the ranked commands on screen, or files: {file, start}
 	active: -1,     // the highlighted row
 	dismissed: null, // the text Escape closed the list on: it stays closed until that changes
 	at: 0,          // when the list last arrived
@@ -44,6 +44,8 @@ function loadCommands(name) {
 function updateCommands(keep = false) {
 	const input = $('compose-input');
 	const q = view && input.offsetParent && document.activeElement === input ? slashQuery(input.value) : null;
+	const file = q === null && view && input.offsetParent && document.activeElement === input ? fileQuery(input.value, input.selectionStart) : null;
+	if (file) { updateFiles(file, keep); return; }
 	if (q === null) ac.dismissed = null;
 	if (q === null || input.value === ac.dismissed) { closeCommands(); return; }
 	ac.dismissed = null;
@@ -51,6 +53,11 @@ function updateCommands(keep = false) {
 	const ranked = rankCommands(q, ac.list, recentCmds(), RANK_MAX + 1); // one more, to tell "50+"
 	const shown = ranked.slice(0, RANK_MAX);
 	if (!shown.length) { closeCommands(); return; }
+	showCommands(shown, keep, ranked.length > RANK_MAX ? `${RANK_MAX}+ commands` : `${shown.length} command${shown.length === 1 ? '' : 's'}`);
+}
+
+function showCommands(shown, keep, count) {
+	const input = $('compose-input');
 	const list = $('cmd-list');
 	const was = keep && ac.open ? { name: ac.shown[ac.active]?.name, top: list.scrollTop } : null;
 	ac.shown = shown;
@@ -73,12 +80,31 @@ function updateCommands(keep = false) {
 	sizeCommands();
 	list.scrollTop = was ? was.top : 0;
 	markCommand();
-	const count = ranked.length > RANK_MAX ? `${RANK_MAX}+ commands` : `${shown.length} command${shown.length === 1 ? '' : 's'}`;
 	clearTimeout(ac.sayTimer);
 	ac.sayTimer = setTimeout(() => { $('cmd-status').textContent = count; }, 500);
 }
 
+// Lists the files for an "@word", once the typing pauses; the ones on screen stay until then.
+function updateFiles({ q }, keep) {
+	const input = $('compose-input'), name = view.name, text = input.value;
+	clearTimeout(ac.fileTimer);
+	if (text === ac.dismissed) { closeCommands(); return; }
+	ac.dismissed = null;
+	if (ac.open && !ac.shown[0]?.file) closeCommands();
+	ac.fileTimer = setTimeout(async () => {
+		const data = await api(`/api/files/find?${new URLSearchParams({ name, q })}`).catch(() => null); // none this time
+		if (view?.name !== name || input.value !== text || text === ac.dismissed || document.activeElement !== input || fileQuery(text, input.selectionStart)?.q !== q) return;
+		const shown = (data?.files || []).slice(0, RANK_MAX).map((path) => {
+			const cut = path.lastIndexOf('/') + 1;
+			return { file: path, start: data.start, name: path.slice(cut), desc: path.slice(0, cut) };
+		});
+		if (!shown.length) { closeCommands(); return; }
+		showCommands(shown, keep, `${shown.length} file${shown.length === 1 ? '' : 's'}`);
+	}, 120);
+}
+
 function closeCommands() {
+	clearTimeout(ac.fileTimer);
 	if (!ac.open) return;
 	ac.open = false;
 	ac.shown = [];
@@ -128,6 +154,7 @@ function markCommand() {
 // stays up. /model and /effort open the model sheet instead, as they do when sent.
 function pickCommand(c) {
 	if (!c || !view) return;
+	if (c.file) { pickFile(c); return; }
 	try { localStorage.setItem(CMD_RECENT, JSON.stringify(pushRecent(recentCmds(), c.name))); } catch { /* full or blocked: just not remembered */ }
 	closeCommands();
 	const input = $('compose-input');
@@ -143,6 +170,19 @@ function pickCommand(c) {
 	input.value = `${c.name} `;
 	input.focus();
 	input.setSelectionRange(input.value.length, input.value.length);
+	saveDraft();
+	growCompose();
+}
+
+// Puts the file where its "@word" is.
+function pickFile(c) {
+	const input = $('compose-input'), at = fileQuery(input.value, input.selectionStart);
+	closeCommands();
+	if (!at) return;
+	const end = at.from + 1 + at.q.length, put = `${fileMention(c.file, c.start)} `;
+	input.value = input.value.slice(0, at.from) + put + input.value.slice(end).replace(/^ /, '');
+	input.focus();
+	input.setSelectionRange(at.from + put.length, at.from + put.length);
 	saveDraft();
 	growCompose();
 }
@@ -171,7 +211,7 @@ function finishPick() {
 	const c = ac.pending;
 	ac.pending = null;
 	// still just the /word (and maybe the line break that couldn't be held back): else it was edited meanwhile
-	if (c && view && /^\/\S*\s?$/.test($('compose-input').value)) pickCommand(c);
+	if (c && view && (c.file || /^\/\S*\s?$/.test($('compose-input').value))) pickCommand(c);
 }
 
 {

@@ -43,6 +43,8 @@ async function openView(name) {
 	loadCommands(name); // for the / autocomplete
 	renderAttached();
 	contextBar(null); // until this session's first poll
+	permMode(null);
+	if ($('todos')) $('todos').hidden = true;
 	renderModelChip(null);
 	growCompose();
 	$('jump').hidden = true;
@@ -457,6 +459,14 @@ $('compose').onsubmit = (e) => {
 		}
 		if (window.matchMedia('(pointer: coarse)').matches) input.blur();
 		openSwitchSheet(v, prefill);
+		return;
+	}
+	const side = !files.length && !carOn(v.name) && /^\/btw(?:\s+([\s\S]*))?$/.exec(typed.trim());
+	if (side) { // its answer isn't part of the chat
+		input.value = '';
+		saveDraft();
+		growCompose();
+		openSide(side[1] || '');
 		return;
 	}
 	const text = files.length ? `${typed.trimEnd()} ${files.map((i) => i.path).join(' ')}`.trim() : typed;

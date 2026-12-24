@@ -6,7 +6,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { rankCommands, slashQuery, pushRecent } = require('../../cmd/tether/assets/web/complete-core.js');
+const { fileQuery, fileMention, rankCommands, slashQuery, pushRecent } = require('../../cmd/tether/assets/web/complete-core.js');
 
 const CMDS = [
 	{ name: '/zap', desc: 'Review the last diff for typos', source: 'your skill' },
@@ -91,4 +91,20 @@ test('pushRecent: most recent first, no repeats, last 20', () => {
 	assert.strictEqual(r.length, 20);
 	assert.strictEqual(r[0], '/new');
 	assert.strictEqual(r[19], '/c18');
+});
+
+test('fileQuery: an @word that ends at the cursor', () => {
+	assert.deepEqual(fileQuery('look at @no', 11), { from: 8, q: 'no' });
+	assert.deepEqual(fileQuery('@', 1), { from: 0, q: '' });
+	assert.deepEqual(fileQuery('see @src/a and more', 10), { from: 4, q: 'src/a' });
+	for (const [text, caret] of [['me@example.com', 14], ['@done then', 10], ['@half', 3], ['@"a b"', 6], ['', 0]]) assert.equal(fileQuery(text, caret), null, text);
+});
+
+test('fileMention: from the session\'s folder, quoted when it has a space', () => {
+	assert.equal(fileMention('a.go', '.'), '@a.go');
+	assert.equal(fileMention('cmd/x/a.go', 'cmd/x'), '@a.go');
+	assert.equal(fileMention('cmd/y/a.go', 'cmd/x'), '@../y/a.go');
+	assert.equal(fileMention('README.md', 'cmd/x'), '@../../README.md');
+	assert.equal(fileMention('my notes.txt', '.'), '@"my notes.txt"');
+	assert.equal(fileMention('cmd', 'cmd'), '@../cmd');
 });

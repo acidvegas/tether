@@ -37,7 +37,7 @@ const (
 
 // ChatEvent is one item of the chat view, built from a session transcript.
 type ChatEvent struct {
-	K         string     `json:"k"` // user, queued, unqueued, text, thinking, tool, result, ask, compact, summary, cache, flagged, interrupt
+	K         string     `json:"k"` // user, queued, unqueued, text, thinking, tool, result, ask, compact, summary, cache, flagged, interrupt, ended, rewind
 	ID        string     `json:"id,omitempty"`
 	Text      string     `json:"text,omitempty"`
 	Name      string     `json:"name,omitempty"`
@@ -120,12 +120,26 @@ func readChatFrom(path string, offset, before, window int64) ([]ChatEvent, int64
 	}
 	first := pos
 	var events []ChatEvent
+	last := "" // the line the next one normally follows
 	for {
 		line, err := r.ReadBytes('\n')
 		if err != nil {
 			break // EOF or a partial last line: leave it for next time
 		}
-		events = append(events, lineEvents(line, pos)...)
+		var l chainLine
+		if bytes.Contains(line, []byte(`"uuid":"`)) {
+			json.Unmarshal(line, &l)
+		}
+		evs := lineEvents(line, pos)
+		if l.Parent != last && slices.ContainsFunc(evs, func(e ChatEvent) bool { return e.K == "user" && e.ID != "" }) {
+			if id := undoneBy(f, pos, l.Parent); id != "" {
+				events = append(events, ChatEvent{K: "rewind", ID: id})
+			}
+		}
+		if l.UUID != "" && !l.Sidechain {
+			last = l.UUID
+		}
+		events = append(events, evs...)
 		pos += int64(len(line))
 	}
 	return events, first, pos, nil
@@ -250,6 +264,7 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 		Refused   string          `json:"originalModel"` // a model_refusal_fallback: the model that stopped, and the one that took over
 		Fallback  string          `json:"fallbackModel"`
 		Timestamp string          `json:"timestamp"`
+		UUID      string          `json:"uuid"`
 		ThinkMS   int64           `json:"thinkingDurationMs"`
 		Result    json.RawMessage `json:"toolUseResult"` // an object, or a string for an error
 		Message   struct {
@@ -291,6 +306,8 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 		switch {
 		case q.Op == "enqueue" && (text == "" || !isNoise(text)):
 			return []ChatEvent{{K: "queued", Text: text, TS: l.Timestamp}}
+		case q.Op == "enqueue":
+			return agentNotice(text, l.Timestamp)
 		case q.Op == "popAll":
 			return []ChatEvent{{K: "unqueued"}}
 		}
@@ -360,7 +377,7 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 			return []ChatEvent{{K: "interrupt", TS: l.Timestamp}}
 		}
 		if l.Type == "user" && !isNoise(text) {
-			return []ChatEvent{{K: "user", Text: strings.TrimSpace(text), TS: l.Timestamp}}
+			return []ChatEvent{{K: "user", ID: l.UUID, Text: strings.TrimSpace(text), TS: l.Timestamp}}
 		}
 		return nil
 	}
@@ -389,9 +406,9 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 		case b.Type == "text" && l.Type == "user" && isInterrupt(b.Text):
 			events = append(events, ChatEvent{K: "interrupt"})
 		case b.Type == "text" && l.Type == "user" && !isNoise(b.Text):
-			events = append(events, ChatEvent{K: "user", Text: strings.TrimSpace(b.Text)})
+			events = append(events, ChatEvent{K: "user", ID: l.UUID, Text: strings.TrimSpace(b.Text)})
 		case b.Type == "image" && l.Type == "user":
-			events = appendUser(events, ChatEvent{K: "user", Img: fmt.Sprintf("%d:%d", at, bi)})
+			events = appendUser(events, ChatEvent{K: "user", ID: l.UUID, Img: fmt.Sprintf("%d:%d", at, bi)})
 		case b.Type == "text" && l.Type == "assistant" && strings.TrimSpace(b.Text) != "":
 			if l.APIError {
 				text := errorText(l.Err, b.Text)

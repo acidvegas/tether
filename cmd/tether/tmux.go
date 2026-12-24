@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -174,7 +175,7 @@ func newSessionNamed(name, dir string, argv []string) error {
 	if len(argv) == 1 {
 		argv = []string{"exec " + shQuote(argv[0])}
 	}
-	args := append([]string{"new-session", "-d", "-s", name, "-c", dir, "-e", "TETHER_SESSION=" + name, "-e", "COLORTERM=truecolor", "--"}, argv...)
+	args := append([]string{"new-session", "-d", "-s", name, "-c", dir, "-e", "TETHER_SESSION=" + name, "-e", "COLORTERM=truecolor", "-e", todoTools + "=" + cmp.Or(os.Getenv(todoTools), "1"), "--"}, argv...)
 	if _, err := tmux(args...); err != nil {
 		return err
 	}

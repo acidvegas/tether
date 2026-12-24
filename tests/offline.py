@@ -162,6 +162,25 @@ async def check_activity(bench: Bench):
 	await bench.idle()
 
 
+async def check_agent(bench: Bench):
+	'''A subagent has its own card in the chat, which opens to what it's doing.'''
+
+	bench.api.set(tool=('Agent', {'description': 'Count the files', 'prompt': 'count them all', 'subagent_type': 'general-purpose'}), delay=3)
+	await bench.send('use an agent')
+	card = bench.page.locator('#chat-log > .agent-card')
+	await card.wait_for(timeout=15_000)
+	bench.api.set(delay=3, text='There are 12.')
+	assert 'running' in await card.get_attribute('class') and 'Count the files' in await card.inner_text(), 'the card does not say what runs'
+	await card.click()
+	log = bench.page.locator('#agent-log')
+	await bench.until(lambda: log.inner_text(), lambda text: 'count them all' in text, 5, 'what the agent was asked')
+	await bench.until(lambda: log.inner_text(), lambda text: 'There are 12.' in text, 15, 'what the agent said')
+	await bench.until(lambda: bench.page.inner_text('#agent-sub'), lambda text: 'finished' in text, 10, 'the agent to be finished')
+	await bench.page.click('#agent-close')
+	await bench.until(lambda: card.get_attribute('class'), lambda found: 'running' not in found, 10, 'the card to stop')
+	await bench.idle()
+
+
 async def check_alerts(bench: Bench):
 	'''The phone hears when Claude finishes, stops on an error or needs an answer.'''
 
@@ -283,6 +302,48 @@ async def check_errors(bench: Bench):
 		await bench.idle()
 
 
+async def check_mention(bench: Bench):
+	'''An @word lists the files, and Claude Code reads the one picked, also with a space in its name.'''
+
+	with open(os.path.join(bench.root, 'work', 'my notes.txt'), 'w') as file:
+		file.write('the secret word is xylophone')
+	bench.api.set()
+	await bench.page.click('#compose-input')
+	await bench.page.keyboard.type('look at @notes')
+	await bench.page.locator('#cmd-list .cmd-row', has_text='my notes.txt').click(timeout=5_000)
+	assert await bench.page.input_value('#compose-input') == 'look at @"my notes.txt" ', 'the file is not in the message'
+	await bench.page.evaluate("$('compose').requestSubmit()")
+	await bench.last('Done.')
+	await bench.idle()
+	assert 'xylophone' in bench.api.asked, 'Claude Code did not read the file'
+
+
+async def check_mode(bench: Bench):
+	'''The menu switches the permission mode, and says when the session doesn't have one.'''
+
+	async def switch(label: str):
+		'''
+		Pick a mode from the menu.
+
+		:param label: Its name.
+		'''
+
+		await bench.page.click('#menu-btn')
+		await bench.page.click('#perm-item')
+		await bench.page.locator('#perm-opts .ask-opt').filter(has_text=re.compile(f'^{label}')).click()
+
+	await switch('Plan')
+	await bench.page.locator('#perm-chip', has_text='Plan').wait_for(timeout=10_000)
+	assert 'plan mode on' in await bench.screen(), 'Claude Code is not in plan mode'
+	await switch('Bypass')
+	await bench.until(lambda: bench.page.inner_text('#perm-err'), lambda text: "doesn't have that mode" in text, 15, 'the refusal')
+	assert 'plan mode on' in await bench.screen(), 'a refused switch left it in another mode'
+	await bench.page.click('#perm-close')
+	await switch('Manual')
+	await bench.page.locator('#perm-chip').wait_for(state='hidden', timeout=10_000)
+	assert 'manual mode on' in await bench.screen(), 'Claude Code is not back in manual mode'
+
+
 async def check_login(bench: Bench):
 	'''The Sign in button opens Claude Code's sign-in menu as a card.'''
 
@@ -386,6 +447,50 @@ async def check_retry(bench: Bench):
 	await bench.last('servers are overloaded', 40)
 
 
+async def check_rewind(bench: Bench):
+	'''Going back to a message undoes it and what followed, puts it in the message box, and can put files back.'''
+
+	async def back(text: str, button: str):
+		'''
+		Go back to before a message.
+
+		:param text: The message.
+		:param button: What to undo.
+		'''
+
+		await bench.page.locator('#chat-log > .msg-user-wrap', has_text=text).last.locator('.msg-rewind').click()
+		await bench.page.locator('#rewind-body button', has_text=button).click(timeout=20_000)
+		await bench.page.locator('#rewind-dialog').wait_for(state='hidden', timeout=20_000)
+
+	path = os.path.join(bench.root, 'work', 'undo.txt')
+	bench.api.set()
+	await bench.send('keep this one')
+	await bench.last('Done.')
+	await bench.idle()
+	bench.api.set(tool=('Write', {'file_path': path, 'content': 'oops'}))
+	await bench.send('make undo.txt')
+	await bench.card('undo.txt')
+	await bench.pick('Yes')
+	await bench.idle()
+	bench.api.set()
+	await bench.send('and then this')
+	await bench.last('Done.')
+	await bench.idle()
+	assert os.path.exists(path), 'the file was not made'
+	await back('make undo.txt', 'Undo messages and file changes')
+	assert not os.path.exists(path), 'the file is still there'
+	assert await bench.page.input_value('#compose-input') == 'make undo.txt', 'the message is not back in the box'
+	fold = bench.page.locator('#chat-log > .undone').last
+	await bench.until(lambda: fold.inner_text(), lambda text: '2 messages undone' in text, 10, 'the undone messages to fold')
+	await bench.send('something else')
+	await bench.last('Done.')
+	await bench.idle()
+	assert 'keep this one' in bench.api.asked and 'and then this' not in bench.api.asked, 'Claude still has the undone messages'
+	await bench.page.reload()
+	await bench.open()
+	await bench.until(lambda: fold.inner_text(), lambda text: '2 messages undone' in text, 10, 'the fold after a reload')
+
+
 async def check_running(bench: Bench):
 	'''A running command is open, also when the page is opened meanwhile, and can go on in the background.'''
 
@@ -463,6 +568,30 @@ async def check_shells(bench: Bench):
 	await run('tmux', '-L', SOCKET, 'send-keys', '-t', f'={bench.name}:', 'C-u')
 
 
+async def check_side(bench: Bench):
+	'''/btw shows Claude's whole answer in its own window, also while Claude works, and leaves the chat alone.'''
+
+	before = await bench.page.locator('#chat-log > *').count()
+	bench.api.set(text='It is a **test**.\n\n- one\n- two')
+	await bench.send('/btw what is this?')
+	answer = bench.page.locator('#side-answer')
+	await bench.until(lambda: answer.inner_html(), lambda html: '<strong>test</strong>' in html and '<li>two</li>' in html, 30, 'the answer')
+	await bench.page.click('#side-close')
+	assert await bench.page.locator('#chat-log > *').count() == before, 'it is in the chat'
+	bench.api.set(delay=8)
+	await bench.send('think for a while')
+	await bench.page.locator('.status-stop').wait_for(timeout=10_000)
+	bench.api.set(delay=8, text='Still busy.')
+	await bench.page.click('#menu-btn')
+	await bench.page.click('#side-item')
+	await bench.page.fill('#side-input', 'how is it going? ' * 80) # long enough for Claude Code to fold
+	await bench.page.click('#side-ask')
+	await bench.until(lambda: answer.inner_text(), lambda text: 'Still busy.' in text, 40, 'the second answer')
+	await bench.page.click('#side-close')
+	await bench.idle()
+	assert not await bench.page.locator('#chat-log > .interrupted:last-child').count(), 'it stopped Claude'
+
+
 async def check_stop(bench: Bench):
 	'''The X stops Claude, also with its terminal left scrolled up, and Esc in the terminal ends the spinner in the chat.'''
 
@@ -502,6 +631,26 @@ async def check_stop(bench: Bench):
 	await stopped(before + 2)
 
 
+async def check_todos(bench: Bench):
+	'''Claude's to-do list shows above the message box, and goes once it's all done.'''
+
+	for name in ('Write the parser', 'Test the parser'):
+		bench.api.set(tool=('TaskCreate', {'subject': name, 'description': name, 'activeForm': f'On it: {name}'}))
+		await bench.send(f'plan: {name}')
+		await bench.last('Done.')
+		await bench.idle()
+	bench.api.set(tool=('TaskUpdate', {'taskId': '1', 'status': 'completed'}))
+	await bench.send('first one')
+	await bench.until(lambda: bench.page.inner_text('#todos summary'), lambda text: '1 of 2 done' in text, 15, 'how far it is')
+	await bench.idle()
+	await bench.page.click('#todos summary b')
+	assert 'Test the parser' in await bench.page.inner_text('#todos .pending'), 'the list does not open'
+	bench.api.set(tool=('TaskUpdate', {'taskId': '2', 'status': 'completed'}))
+	await bench.send('second one')
+	await bench.page.locator('#todos').wait_for(state='hidden', timeout=15_000)
+	await bench.idle()
+
+
 async def check_trust(bench: Bench):
 	'''A folder Claude Code hasn't opened yet asks to be trusted, as a card.'''
 
@@ -521,7 +670,7 @@ async def main(only: list) -> int:
 	:param only: Names of the checks to run; none runs them all.
 	'''
 
-	checks = {'trust': check_trust, 'permission': check_permission, 'question': check_question, 'activity': check_activity, 'connection': check_connection, 'ended': check_ended, 'retry': check_retry, 'errors': check_errors, 'stop': check_stop, 'fixes': check_fixes, 'shells': check_shells, 'pictures': check_pictures, 'plugin': check_plugin, 'login': check_login, 'alerts': check_alerts, 'background': check_background, 'running': check_running, 'queue': check_queue}
+	checks = {'trust': check_trust, 'permission': check_permission, 'question': check_question, 'activity': check_activity, 'mention': check_mention, 'side': check_side, 'todos': check_todos, 'agent': check_agent, 'rewind': check_rewind, 'connection': check_connection, 'ended': check_ended, 'retry': check_retry, 'errors': check_errors, 'stop': check_stop, 'fixes': check_fixes, 'shells': check_shells, 'pictures': check_pictures, 'plugin': check_plugin, 'login': check_login, 'alerts': check_alerts, 'background': check_background, 'running': check_running, 'queue': check_queue, 'mode': check_mode}
 	if unknown := set(only) - set(checks):
 		sys.exit(f'no such check: {", ".join(sorted(unknown))}. There is {", ".join(checks)}.')
 	api    = FakeAPI()

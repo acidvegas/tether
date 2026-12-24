@@ -664,7 +664,7 @@ func handleFileCommit(w http.ResponseWriter, r *http.Request, f *sessionFiles, _
 }
 
 func handleFileFind(w http.ResponseWriter, r *http.Request, f *sessionFiles, _ string) {
-	writeJSON(w, map[string]any{"files": findFiles(f.names(r.URL.Query().Get("all") == "1"), r.URL.Query().Get("q"))})
+	writeJSON(w, map[string]any{"files": findFiles(f.names(r.URL.Query().Get("all") == "1"), r.URL.Query().Get("q")), "start": filepath.ToSlash(f.start)})
 }
 
 // handleFile returns a file's text and what it is. An SVG has both: it's drawn, and its source can be read.

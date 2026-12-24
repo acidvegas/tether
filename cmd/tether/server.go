@@ -79,6 +79,8 @@ type server struct {
 	left sync.Map  // session name: when a page last stopped looking at it
 	sw   *switcher // per-chat model, effort and ultracode switches, see switch.go
 
+	rewinds sync.Map // session name: a rewind its transcript doesn't show yet, see rewind.go
+
 	startFn func(dir string, argv []string) (string, error) // starts a session; nil means newSession, tests swap it
 	choices sync.WaitGroup                                  // new chats' choices waiting to be saved (saveChoiceWhenKnown); they end with root
 }
@@ -136,6 +138,10 @@ func serve(listen string, skipPermissions, insecure bool, newRoot string) error 
 	mux.HandleFunc("GET /api/docs", handleDocs)
 	mux.HandleFunc("GET /api/hotkeys", handleHotkeys)
 	mux.HandleFunc("GET /api/shells", s.handleShells)
+	mux.HandleFunc("GET /api/agent", s.handleAgent)
+	mux.HandleFunc("POST /api/rewind", once(s.handleRewind))
+	mux.HandleFunc("POST /api/side", once(s.handleSide))
+	mux.HandleFunc("POST /api/mode", once(s.handleMode))
 	mux.HandleFunc("POST /api/shells/stop", s.handleShellStop)
 	mux.HandleFunc("GET /api/models", s.handleModels)
 	mux.HandleFunc("POST /api/model", s.handleModel)
@@ -874,6 +880,15 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 	if g := gitStatus(l.Cwd); g != nil {
 		resp["git"] = g
 	}
+	if t := sessionTodos(path); len(t) > 0 {
+		resp["todos"] = t
+	}
+	if m := screenMode(paneLines(l.Name)); m != "" {
+		resp["mode"] = m
+	}
+	if id := s.rewoundTo(l.Name, path); id != "" {
+		resp["rewound"] = id
+	}
 	if addLogin(resp, l.Name, path) {
 		writeJSON(w, resp)
 		return
@@ -1001,6 +1016,7 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
 		return
 	}
+	defer lockScreen(req.Name)() // a screen tether has open would take the text
 	if err := readyForText(req.Name); err != nil {
 		httpError(w, err, http.StatusConflict)
 		return

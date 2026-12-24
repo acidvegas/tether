@@ -47,7 +47,11 @@ Every interactive Claude Code session runs inside its own tmux session, and a sm
 - **Car mode** reads replies and prompts out loud and takes spoken answers.
 - **Hands-free car mode** on Android Chromium: headset double-press to talk, silence or a second press to send, tone cues.
 - **Model, effort and ultracode per chat**, switched from the chat header with warnings about cost and interruptions first.
-- **Slash command autocomplete** for built-ins, skills, commands and plugins.
+- **Rewind**: go back to one of your messages, undoing the chat, Claude's file changes or both.
+- **To-do list and subagents**: see how far Claude is, and tap a subagent to watch what it's doing.
+- **Permission modes**, like plan mode, switched from the menu.
+- **Side questions** (`/btw`) answered in their own window, without interrupting Claude.
+- **Autocomplete** for slash commands (built-ins, skills, plugins) and for your project's files with `@`.
 - **Phone alerts** over ntfy when Claude needs you, finishes or stops on an error, with Approve and Deny buttons on the notification. Finished turns are quieter than the rest.
 - **App icon shortcuts**: long-press the installed app's icon for a new session or the one waiting on you.
 - **Share into a session** from other apps (Android WebAPK installs): the text lands in the message box, never sent for you.

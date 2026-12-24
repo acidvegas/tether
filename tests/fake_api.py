@@ -41,14 +41,14 @@ class FakeAPI:
 		self.model  = request['model']
 		if request.get('tools'): # not the one for the session's title
 			self.asked = json.dumps(request)
-		content = request['messages'][-1]['content']
+		content = [message for message in request['messages'] if message['role'] != 'system'][-1]['content'] # Claude Code can add a reminder after a tool's result
 		after   = isinstance(content, list) and any(block.get('type') == 'tool_result' for block in content)
 		tools   = [tool['name'] for tool in request.get('tools', [])]
 		blocks  = []
 		stop    = 'end_turn'
 		if self.mode == 'refusal':
 			stop = 'refusal'
-		elif self.tool and not after and self.tool[0] in tools:
+		elif tools and self.tool and not after and self.tool[0] in json.dumps(request): # some are only named in a message until they're used
 			stop   = 'tool_use'
 			blocks = [({'type': 'tool_use', 'id': f'toolu_{self.calls}', 'name': self.tool[0], 'input': {}}, {'type': 'input_json_delta', 'partial_json': json.dumps(self.tool[1])})]
 		else:

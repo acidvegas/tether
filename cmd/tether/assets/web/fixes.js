@@ -1,6 +1,6 @@
 // tether - Developed by acidvegas in JavaScript (https://github.com/acidvegas)
 // cmd/tether/assets/web/fixes.js
-// The buttons under an error that stopped Claude, and the list of commands running in the background.
+// The buttons under an error that stopped Claude, and the list of what's running in the background.
 
 'use strict';
 
@@ -71,7 +71,7 @@ function errorButtons(v, fix) {
 	return box;
 }
 
-// ---------- commands in the background ----------
+// ---------- running in the background ----------
 
 const shells = { timer: 0, rows: new Map() };
 
@@ -101,9 +101,10 @@ async function drawShells() {
 				if (end) row.out.scrollTop = row.out.scrollHeight;
 			}
 		}
-		box.querySelector('.dialog-sub')?.remove();
-		const others = !data.shells.length && data.background; // agents and monitors
-		if (!data.shells.length) box.append(el('p', 'dialog-sub', others ? `${others[0].toUpperCase()}${others.slice(1)} running, but no command. Type /tasks in the terminal to see it.` : 'Nothing is running anymore.'));
+		box.querySelectorAll('.dialog-sub, .agent-card').forEach((x) => x.remove());
+		box.prepend(...data.agents.map((a) => { const card = agentButton(v, a); card.classList.add('running'); return card; }));
+		const others = !data.shells.length && data.background; // monitors, and what's too old to list
+		if (!data.shells.length && !data.agents.length) box.append(el('p', 'dialog-sub', others ? `${others[0].toUpperCase()}${others.slice(1)} running, but not a command or agent. Type /tasks in the terminal to see it.` : 'Nothing is running anymore.'));
 	}
 	shells.timer = setTimeout(drawShells, 2000);
 }
