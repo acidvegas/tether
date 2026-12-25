@@ -360,6 +360,10 @@ async def check_permission(bench: Bench):
 	await bench.send('make a file')
 	found = await bench.card('proceed', 4) # Claude Code's own notice comes after 6 seconds: later means "esc to cancel" wasn't seen
 	assert 'touch allowed' in found, f'the command is missing: {found!r}'
+	await bench.home()
+	await asyncio.sleep(1)
+	await bench.open()
+	await bench.page.locator('#chat-status .ask').wait_for(timeout=5_000) # still there when you leave the chat and come back
 	await bench.pick('Yes')
 	await bench.last('Done.')
 	assert os.path.exists(os.path.join(bench.root, 'work', 'allowed')), "the command didn't run"

@@ -1194,6 +1194,7 @@ function showActivity(txt, activity) {
 // can't show, or the session ending.
 function chatStatus(v, state, activity, prompt, login) {
 	const s = $('chat-status');
+	if (s.hidden) { delete s.dataset.key; s.classList.remove('working'); } // hidden when you left the chat: draw it again, also if nothing changed since
 	const openAsk = [...v.chat.asks.values()].some((a) => !a.classList.contains('done'));
 	const key = JSON.stringify([state, activity || '', prompt || null, openAsk, login || null]);
 	if (s.dataset.key === key) return; // unchanged: keep the card (and any error on it) as is
