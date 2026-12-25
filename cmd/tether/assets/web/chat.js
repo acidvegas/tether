@@ -616,7 +616,7 @@ function replyImages(v, body) {
 }
 
 function imageLink(src, gone = src.startsWith('/api/upload') && 'expired') { // uploads are removed after 7 days
-	const a = el('a', 'chat-img');
+	const a = el('a', 'chat-img loading');
 	a.href = src;
 	a.target = '_blank';
 	a.rel = 'noopener';
@@ -624,6 +624,7 @@ function imageLink(src, gone = src.startsWith('/api/upload') && 'expired') { // 
 	img.src = src;
 	img.alt = 'image';
 	img.loading = 'lazy';
+	for (const done of ['load', 'error']) img.addEventListener(done, () => a.classList.remove('loading'), { once: true });
 	img.addEventListener('load', () => { // an image above the bottom grew the page: stay at the bottom if you were there
 		const box = $('chat');
 		if (view?.chat && view.chat.stuck !== false && box.contains(img)) box.scrollTop = box.scrollHeight;
