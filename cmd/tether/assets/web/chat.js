@@ -343,7 +343,7 @@ async function pollChat(v, now) {
 		loginHints();
 		gitLine(data.git);
 		if (nearBottom) box.scrollTop = box.scrollHeight;
-		else if (data.events.length) $('jump').classList.add('new');
+		else if (data.events.length) { $('jump').classList.add('new'); $('jump').hidden = false; }
 		if (!c.live && box.scrollTop < 400) await loadOlder(v); // first load too short to scroll: fill the screen from further back
 		c.live ||= !more; // the rest of the backlog isn't new either
 		if ($('chat-log').classList.contains('loading')) {

@@ -716,14 +716,15 @@ $('compose-file').onchange = async () => {
 	if (view?.name === session) (hidden ? view.term : $('compose-input'))?.focus();
 };
 
-// Jump to latest: shown when scrolled up, with a dot when new messages arrived meanwhile.
+// Jump to latest: shown when scrolled up past a question card's buttons, which it would cover, or when
+// new messages arrived meanwhile, with a dot.
 $('chat').addEventListener('scroll', () => {
 	const box = $('chat');
-	const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 4;
+	const left = box.scrollHeight - box.scrollTop - box.clientHeight, atBottom = left < 4;
 	if (view?.chat) view.chat.stuck = atBottom; // scrolled up even a little: new content no longer pulls you down
 	if (view && box.scrollTop < 400) loadOlder(view);
-	if (atBottom) { $('jump').hidden = true; $('jump').classList.remove('new'); }
-	else $('jump').hidden = false;
+	if (atBottom) $('jump').classList.remove('new');
+	$('jump').hidden = left < 120 && !$('jump').classList.contains('new');
 }, { passive: true });
 $('jump').onclick = () => { const box = $('chat'); box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); };
 $('mode-item').onclick = () => {
