@@ -1067,6 +1067,12 @@ function askCard(v, e) {
 		}
 	};
 
+	// On a phone the tabs can be wider than the card: bring the open one to the middle.
+	const centerTab = () => {
+		const on = tabs.querySelector('.on');
+		if (on) tabs.scrollLeft = on.offsetLeft - tabs.offsetLeft - (tabs.clientWidth - on.offsetWidth) / 2;
+	};
+
 	const show = (i) => {
 		if (i !== active) carAskStep(v, qs, i); // moved on to another question: read it out in car mode
 		active = draft.active = i;
@@ -1081,6 +1087,7 @@ function askCard(v, e) {
 		st.type = 'button';
 		st.onclick = () => show(qs.length);
 		tabs.append(st);
+		centerTab();
 
 		panel.replaceChildren();
 		if (active === qs.length) { // review tab
@@ -1164,6 +1171,7 @@ function askCard(v, e) {
 		panel.append(el('div', 'ask-answer', /^The user doesn't want to proceed/.test(text) ? 'Cancelled' : text));
 	};
 	show(draft.active);
+	requestAnimationFrame(centerTab); // a half-answered card drawn again: it has no size until it's on the page
 	card.questions = qs;
 	v.chat.asks.set(e.id, card);
 	return card;
