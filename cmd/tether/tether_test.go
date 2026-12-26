@@ -1530,6 +1530,21 @@ func TestRepoIcon(t *testing.T) {
 	}
 }
 
+func TestLsIcon(t *testing.T) {
+	root := t.TempDir()
+	deep := filepath.Join(root, "a", "b", "c", "d") // deeper than findRepos looks
+	os.MkdirAll(filepath.Join(deep, "repo", ".git"), 0o700)
+	os.MkdirAll(filepath.Join(deep, "plain"), 0o700)
+	os.WriteFile(filepath.Join(deep, "repo", "logo.png"), pngBytes(t, 64, 64), 0o600)
+	w := httptest.NewRecorder()
+	(&server{newRoot: root}).handleLs(w, httptest.NewRequest("GET", "/api/ls?dir=a/b/c/d", nil))
+	var got struct{ Entries []FolderEntry }
+	json.Unmarshal(w.Body.Bytes(), &got)
+	if e := got.Entries; len(e) != 2 || e[0].Icon != "" || !e[1].Repo || e[1].Icon == "" {
+		t.Fatalf("entries = %+v", e)
+	}
+}
+
 func TestHandleIcon(t *testing.T) {
 	repo := t.TempDir()
 	os.MkdirAll(filepath.Join(repo, ".git"), 0o700)

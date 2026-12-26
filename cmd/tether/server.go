@@ -599,7 +599,8 @@ func isRepo(dir string) bool {
 type FolderEntry struct {
 	Name    string `json:"name"`
 	Repo    bool   `json:"repo"`
-	Folders int    `json:"folders"` // its own sub-folders, so the sheet knows whether it opens
+	Icon    string `json:"icon,omitempty"` // version of the repo's icon, for /api/icon
+	Folders int    `json:"folders"`        // its own sub-folders, so the sheet knows whether it opens
 }
 
 // handleLs lists the sub-folders of a folder under the root (dir is relative to it), skipping
@@ -621,6 +622,9 @@ func (s *server) handleLs(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		f := FolderEntry{Name: e.Name(), Repo: isRepo(p)}
+		if f.Repo {
+			_, f.Icon, _ = repoIcon(p)
+		}
 		sub, _ := os.ReadDir(p)
 		for _, x := range sub {
 			if !strings.HasPrefix(x.Name(), ".") && (x.IsDir() || x.Type()&fs.ModeSymlink != 0) {

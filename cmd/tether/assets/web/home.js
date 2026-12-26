@@ -478,18 +478,22 @@ function searchRepos(q) {
 		.map((rel) => [rank(rel), rel]).sort((a, b) => a[0] - b[0] || a[1].length - b[1].length).slice(0, 50).map((x) => x[1]);
 }
 
-function pickRow(rel, sub, opens) {
+// entry is the folder as /api/ls lists it, for a row in the browser: pick.repos and pick.icons
+// leave out repos too deep for the search.
+function pickRow(rel, sub, opens, entry) {
 	pick.rows.push(rel);
 	if (opens) pick.opens.add(rel);
 	const row = el('div', `pick-row${pick.sel === rel ? ' on' : ''}`);
-	const icon = iconURL(`${pick.root}/${rel}`, pick.icons[rel]);
-	const ic = el('span', `pick-ic${pick.repos.includes(rel) ? ' repo' : ''}`, icon ? null : pick.repos.includes(rel) ? '⎇' : '▤');
+	const icon = iconURL(`${pick.root}/${rel}`, entry?.icon || pick.icons[rel]);
+	const repo = entry?.repo || pick.repos.includes(rel);
+	const ic = el('span', `pick-ic${repo ? ' repo' : ''}`, icon ? null : repo ? '⎇' : '▤');
 	if (icon) ic.style.background = `center / cover no-repeat url("${icon}")`;
 	row.append(ic);
 	const nm = el('span', 'pick-nm', baseName(rel));
 	if (live.some((s) => s.cwd === `${pick.root}/${rel}`)) nm.append(el('span', 'pick-live', ' ●'));
 	const text = el('span', 'pick-text');
-	text.append(nm, el('small', null, sub));
+	text.append(nm);
+	if (sub) text.append(el('small', null, sub));
 	row.append(text);
 	row.onclick = () => { pick.sel = rel; renderPick(); };
 	if (opens) {
@@ -527,7 +531,7 @@ function renderPick() {
 		rows.push(crumbs);
 		for (const e of pick.entries) {
 			const rel = pick.at ? `${pick.at}/${e.name}` : e.name;
-			rows.push(pickRow(rel, e.repo ? 'git repo' : `${e.folders} folder${e.folders === 1 ? '' : 's'}`, !e.repo && e.folders > 0)); // a repo is where you start, not a folder to go through
+			rows.push(pickRow(rel, e.repo ? 'git repo' : e.folders ? `${e.folders} folder${e.folders === 1 ? '' : 's'}` : '', !e.repo && e.folders > 0, e)); // a repo is where you start, not a folder to go through
 		}
 	}
 	list.replaceChildren(...rows);
