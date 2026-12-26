@@ -536,9 +536,7 @@ function renderPick() {
 	}
 	list.replaceChildren(...rows);
 	list.querySelector('.pick-row.on')?.scrollIntoView({ block: 'nearest' });
-	const start = $('new-start');
-	start.disabled = pick.sel === null;
-	start.textContent = pick.sel === null ? 'Start' : `Start in ${baseName(pick.sel)}`;
+	$('new-start').disabled = pick.sel === null;
 }
 $('new-search').oninput = () => { pick.sel = null; renderPick(); }; // a new search drops the old highlight, so Enter can't start somewhere off the list
 
