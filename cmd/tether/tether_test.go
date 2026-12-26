@@ -1455,9 +1455,9 @@ func TestRepoIcon(t *testing.T) {
 		t.Fatal("icon outside a repo")
 	}
 
-	// names best first across the folders, icon-# by size, and no other icon-* file
-	for _, f := range []string{"assets/icon-close.png", "public/favicon.png", "static/apple-touch-icon.png", "assets/icon-192.png",
-		"static/icon-512x512.png", "public/icon.png", ".github/logo.png"} {
+	// names best first across the folders and one level down, icon-# by size, and no other icon-* file
+	for _, f := range []string{"assets/icon-close.png", "static/x-logo.png", "app/assets/x-app-icon.png", "public/favicon.png",
+		"static/apple-touch-icon.png", "public/icon.png", "static/icons/icon-192.png", "app/static/icon-512x512.png", ".github/logo.png"} {
 		p := filepath.Join(repo, f)
 		os.MkdirAll(filepath.Dir(p), 0o700)
 		os.WriteFile(p, pngBytes(t, 64, 64), 0o600)
@@ -1467,9 +1467,21 @@ func TestRepoIcon(t *testing.T) {
 			want(p)
 		}
 	}
-	for _, d := range []string{"assets", "public", "static", ".github"} {
+
+	// a banner loses to anything squarer, and shows when it's all there is
+	banner := filepath.Join(repo, ".github", "logo.png")
+	os.WriteFile(banner, pngBytes(t, 64, 20), 0o600)
+	want(filepath.Join(repo, "app", "static", "icon-512x512.png"))
+	for _, d := range []string{"assets", "public", "static", "app"} {
 		os.RemoveAll(filepath.Join(repo, d))
 	}
+	want(banner)
+	os.WriteFile(banner, []byte(`<svg viewBox="0 0 64 20"/>`), 0o600) // not a PNG
+	want("")
+	os.WriteFile(filepath.Join(repo, ".github", "logo.svg"), []byte(`<svg xmlns="x" viewBox="0 0 64 20"/>`), 0o600)
+	os.WriteFile(filepath.Join(repo, ".github", "icon.svg"), []byte(`<svg xmlns="x" viewBox="0 0 64 64"/>`), 0o600)
+	want(filepath.Join(repo, ".github", "icon.svg"))
+	os.RemoveAll(filepath.Join(repo, ".github"))
 
 	// lookup order: .git, then the repo root, then .screens, then docs
 	os.MkdirAll(filepath.Join(repo, "docs"), 0o700)

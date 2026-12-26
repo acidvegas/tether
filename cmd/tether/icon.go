@@ -23,8 +23,8 @@ import (
 	"time"
 )
 
-// A repo's icon: the best name (see iconNames) in .git (local, never committed), then the best in
-// the repo root and iconDirs. The file comes from the repo, so it is checked before it is served:
+// A repo's icon: one in .git (local, never committed), else the best name (see iconRank) in the repo
+// root and iconDirs, a wide or tall banner only when there is nothing squarer. The file comes from the repo, so it is checked before it is served:
 // a regular file (not a symlink), at most iconMax bytes, whose bytes match its extension, and for
 // raster images no larger than iconMaxSide pixels a side.
 const (
@@ -34,14 +34,36 @@ const (
 
 var iconExts = []string{".png", ".svg", ".jpg", ".webp"}
 
-// iconDirs are the folders of a repo searched after its root.
-var iconDirs = []string{".screens", "docs", ".github", "assets", "static", "public"}
+// iconDirs are the folders searched after the root, both in the root and one level down
+// (static, app/static, static/icons).
+var iconDirs = []string{".screens", ".github", ".assets", "assets", "docs", "static", "public", "web", "www", "icons", "icon", "img", "images", "media", "include"}
 
 // iconNames are the file names taken as an icon, best first. icon-# is a web app icon named by its
 // size (icon-512, icon-512x512), largest first; other icon-* files are mostly buttons.
-var iconNames = []string{"logo", "icon", "icon-#", "apple-touch-icon", "favicon"}
+var iconNames = []string{"logo", "icon-#", "icon", "app-icon", "apple-touch-icon", "favicon"}
 
-var iconSized = regexp.MustCompile(`^icon-(\d{1,4})(x\d{1,4})?$`)
+var (
+	iconSized = regexp.MustCompile(`^icon-(\d{1,4})(x\d{1,4})?$`)
+	svgBox    = regexp.MustCompile(`<svg[^>]*\sviewBox=["'][-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)`)
+)
+
+// iconRank places a file name (without its extension) among a repo's icons, lowest best, with the
+// size an icon-# names. Last come x-app-icon, x-logo and a file named after the repo.
+func iconRank(stem, repo string) (rank, size int, ok bool) {
+	if m := iconSized.FindStringSubmatch(stem); m != nil {
+		stem = "icon-#"
+		size, _ = strconv.Atoi(m[1])
+	}
+	if i := slices.Index(iconNames, stem); i >= 0 {
+		return i, size, true
+	}
+	for i, ok := range []bool{strings.HasSuffix(stem, "-app-icon"), strings.HasSuffix(stem, "-logo"), strings.EqualFold(stem, repo)} {
+		if ok {
+			return len(iconNames) + i, 0, true
+		}
+	}
+	return 0, 0, false
+}
 
 var iconTypes = map[string]string{".png": "image/png", ".svg": "image/svg+xml", ".jpg": "image/jpeg", ".webp": "image/webp"}
 
@@ -56,6 +78,7 @@ type iconCheck struct {
 	size int64
 	mod  time.Time
 	ok   bool
+	wide bool // a banner: over 1.5 times as wide as tall, or the reverse
 }
 
 // repoIcon returns the icon file for the git repo holding dir, and a version that changes when
@@ -65,48 +88,78 @@ func repoIcon(dir string) (path, version string, ok bool) {
 	if !found {
 		return "", "", false
 	}
-	dirs := []string{root}
-	for _, d := range iconDirs {
-		dirs = append(dirs, filepath.Join(root, d))
+	p, st := bestIcon(iconFiles(root, gitDir))
+	if st == nil {
+		p, st = bestIcon(iconFiles(root, iconFolders(root)...))
 	}
-	for _, p := range append(iconFiles(gitDir), iconFiles(dirs...)...) {
+	if st == nil {
+		return "", "", false
+	}
+	return p, fmt.Sprintf("%x-%x", st.ModTime().UnixNano(), st.Size()), true
+}
+
+// bestIcon returns the first usable file in paths, passing over banners unless there is nothing
+// else, or a nil info for none.
+func bestIcon(paths []string) (path string, info os.FileInfo) {
+	for _, p := range paths {
 		st, err := os.Lstat(p)
 		if err != nil || !st.Mode().IsRegular() || st.Size() == 0 || st.Size() > iconMax {
 			continue
 		}
-		if iconOK(p, st) {
-			return p, fmt.Sprintf("%x-%x", st.ModTime().UnixNano(), st.Size()), true
+		ok, wide := checkIcon(p, st)
+		if ok && !wide {
+			return p, st
+		}
+		if ok && info == nil {
+			path, info = p, st
 		}
 	}
-	return "", "", false
+	return path, info
 }
 
-// iconFiles returns the files in dirs named like an icon, best first: by name, then size, then the
-// order of dirs, then extension.
-func iconFiles(dirs ...string) []string {
-	type file struct {
-		path            string
-		name, size, ext int
+// iconFolders returns root, then the iconDirs in it, then those one level down.
+func iconFolders(root string) []string {
+	dirs, deeper := []string{root}, []string{}
+	entries, _ := os.ReadDir(root)
+	for _, d := range iconDirs {
+		dirs = append(dirs, filepath.Join(root, d))
 	}
-	var files []file
-	for _, dir := range dirs {
-		entries, _ := os.ReadDir(dir)
-		for _, e := range entries {
-			ext := filepath.Ext(e.Name())
-			stem, size := strings.TrimSuffix(e.Name(), ext), 0
-			if m := iconSized.FindStringSubmatch(stem); m != nil {
-				stem = "icon-#"
-				size, _ = strconv.Atoi(m[1])
-			}
-			f := file{filepath.Join(dir, e.Name()), slices.Index(iconNames, stem), size, slices.Index(iconExts, ext)}
-			if f.name >= 0 && f.ext >= 0 {
-				files = append(files, f)
+	for _, e := range entries {
+		if !e.IsDir() || e.Name() == ".git" || e.Name() == "node_modules" {
+			continue
+		}
+		subs, _ := os.ReadDir(filepath.Join(root, e.Name()))
+		for _, sub := range subs {
+			if sub.IsDir() && slices.Contains(iconDirs, sub.Name()) {
+				deeper = append(deeper, filepath.Join(root, e.Name(), sub.Name()))
 			}
 		}
 	}
-	dirOf := func(f file) int { return slices.Index(dirs, filepath.Dir(f.path)) }
-	slices.SortFunc(files, func(a, b file) int {
-		return cmp.Or(a.name-b.name, b.size-a.size, dirOf(a)-dirOf(b), a.ext-b.ext)
+	return append(dirs, deeper...)
+}
+
+// iconFiles returns the files in dirs named like an icon of the repo at root, best first: by name,
+// then size, then the order of dirs, then extension.
+func iconFiles(root string, dirs ...string) []string {
+	type file struct {
+		path                 string
+		rank, size, dir, ext int
+	}
+	var files []file
+	for i, dir := range dirs {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			ext := slices.Index(iconExts, filepath.Ext(e.Name()))
+			if ext < 0 {
+				continue
+			}
+			if rank, size, ok := iconRank(strings.TrimSuffix(e.Name(), iconExts[ext]), filepath.Base(root)); ok {
+				files = append(files, file{filepath.Join(dir, e.Name()), rank, size, i, ext})
+			}
+		}
+	}
+	slices.SortStableFunc(files, func(a, b file) int {
+		return cmp.Or(a.rank-b.rank, b.size-a.size, a.dir-b.dir, a.ext-b.ext)
 	})
 	paths := make([]string, len(files))
 	for i, f := range files {
@@ -151,20 +204,41 @@ func gitRoot(dir string) (root, gitDir string, ok bool) {
 	}
 }
 
-// iconOK reports whether the file at p (already known to be a small regular file) is a real image
-// of the type its name says, using the cache when the file hasn't changed.
-func iconOK(p string, st os.FileInfo) bool {
+// checkIcon reports whether the file at p (already known to be a small regular file) is a real
+// image of the type its name says, and whether it is a banner, using the cache when the file
+// hasn't changed.
+func checkIcon(p string, st os.FileInfo) (ok, wide bool) {
 	iconCache.Lock()
 	c, hit := iconCache.m[p]
 	iconCache.Unlock()
 	if hit && c.size == st.Size() && c.mod.Equal(st.ModTime()) {
-		return c.ok
+		return c.ok, c.wide
 	}
-	_, err := readIcon(p)
+	data, err := readIcon(p)
+	c = iconCheck{st.Size(), st.ModTime(), err == nil, err == nil && iconWide(filepath.Ext(p), data)}
 	iconCache.Lock()
-	iconCache.m[p] = iconCheck{st.Size(), st.ModTime(), err == nil}
+	iconCache.m[p] = c
 	iconCache.Unlock()
-	return err == nil
+	return c.ok, c.wide
+}
+
+// iconWide reports whether a valid image is a banner. An SVG without a viewBox counts as square.
+func iconWide(ext string, data []byte) bool {
+	var w, h float64
+	switch ext {
+	case ".svg":
+		if m := svgBox.FindSubmatch(data); m != nil {
+			w, _ = strconv.ParseFloat(string(m[1]), 64)
+			h, _ = strconv.ParseFloat(string(m[2]), 64)
+		}
+	case ".webp":
+		iw, ih, _ := webpSize(data)
+		w, h = float64(iw), float64(ih)
+	default:
+		cfg, _, _ := image.DecodeConfig(bytes.NewReader(data))
+		w, h = float64(cfg.Width), float64(cfg.Height)
+	}
+	return w > 1.5*h || h > 1.5*w
 }
 
 // readIcon reads and checks an icon file without following a symlink, even one swapped in after
