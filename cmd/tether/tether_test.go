@@ -1455,7 +1455,23 @@ func TestRepoIcon(t *testing.T) {
 		t.Fatal("icon outside a repo")
 	}
 
-	// lookup order: .git, then the repo root, then .screens, then docs; logo before icon in each
+	// names best first across the folders, icon-# by size, and no other icon-* file
+	for _, f := range []string{"assets/icon-close.png", "public/favicon.png", "static/apple-touch-icon.png", "assets/icon-192.png",
+		"static/icon-512x512.png", "public/icon.png", ".github/logo.png"} {
+		p := filepath.Join(repo, f)
+		os.MkdirAll(filepath.Dir(p), 0o700)
+		os.WriteFile(p, pngBytes(t, 64, 64), 0o600)
+		if f == "assets/icon-close.png" {
+			want("")
+		} else {
+			want(p)
+		}
+	}
+	for _, d := range []string{"assets", "public", "static", ".github"} {
+		os.RemoveAll(filepath.Join(repo, d))
+	}
+
+	// lookup order: .git, then the repo root, then .screens, then docs
 	os.MkdirAll(filepath.Join(repo, "docs"), 0o700)
 	os.WriteFile(filepath.Join(repo, "docs", "icon.png"), pngBytes(t, 64, 64), 0o600)
 	want(filepath.Join(repo, "docs", "icon.png"))

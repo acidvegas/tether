@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"image"
@@ -13,22 +14,34 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 )
 
-// A repo's icon: .git/logo.* (local, never committed), then logo.* in the repo root, then
-// .screens/logo.*. The file comes from the repo, so it is checked before it is served: a regular
-// file (not a symlink), at most iconMax bytes, whose bytes match its extension, and for raster
-// images no larger than iconMaxSide pixels a side.
+// A repo's icon: the best name (see iconNames) in .git (local, never committed), then the best in
+// the repo root and iconDirs. The file comes from the repo, so it is checked before it is served:
+// a regular file (not a symlink), at most iconMax bytes, whose bytes match its extension, and for
+// raster images no larger than iconMaxSide pixels a side.
 const (
 	iconMax     = 512 << 10
 	iconMaxSide = 2048
 )
 
 var iconExts = []string{".png", ".svg", ".jpg", ".webp"}
+
+// iconDirs are the folders of a repo searched after its root.
+var iconDirs = []string{".screens", "docs", ".github", "assets", "static", "public"}
+
+// iconNames are the file names taken as an icon, best first. icon-# is a web app icon named by its
+// size (icon-512, icon-512x512), largest first; other icon-* files are mostly buttons.
+var iconNames = []string{"logo", "icon", "icon-#", "apple-touch-icon", "favicon"}
+
+var iconSized = regexp.MustCompile(`^icon-(\d{1,4})(x\d{1,4})?$`)
 
 var iconTypes = map[string]string{".png": "image/png", ".svg": "image/svg+xml", ".jpg": "image/jpeg", ".webp": "image/webp"}
 
@@ -52,21 +65,54 @@ func repoIcon(dir string) (path, version string, ok bool) {
 	if !found {
 		return "", "", false
 	}
-	for _, base := range []string{gitDir, root, filepath.Join(root, ".screens"), filepath.Join(root, "docs")} {
-		for _, name := range []string{"logo", "icon"} {
-			for _, ext := range iconExts {
-				p := filepath.Join(base, name+ext)
-				st, err := os.Lstat(p)
-				if err != nil || !st.Mode().IsRegular() || st.Size() == 0 || st.Size() > iconMax {
-					continue
-				}
-				if iconOK(p, st) {
-					return p, fmt.Sprintf("%x-%x", st.ModTime().UnixNano(), st.Size()), true
-				}
-			}
+	dirs := []string{root}
+	for _, d := range iconDirs {
+		dirs = append(dirs, filepath.Join(root, d))
+	}
+	for _, p := range append(iconFiles(gitDir), iconFiles(dirs...)...) {
+		st, err := os.Lstat(p)
+		if err != nil || !st.Mode().IsRegular() || st.Size() == 0 || st.Size() > iconMax {
+			continue
+		}
+		if iconOK(p, st) {
+			return p, fmt.Sprintf("%x-%x", st.ModTime().UnixNano(), st.Size()), true
 		}
 	}
 	return "", "", false
+}
+
+// iconFiles returns the files in dirs named like an icon, best first: by name, then size, then the
+// order of dirs, then extension.
+func iconFiles(dirs ...string) []string {
+	type file struct {
+		path            string
+		name, size, ext int
+	}
+	var files []file
+	for _, dir := range dirs {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			ext := filepath.Ext(e.Name())
+			stem, size := strings.TrimSuffix(e.Name(), ext), 0
+			if m := iconSized.FindStringSubmatch(stem); m != nil {
+				stem = "icon-#"
+				size, _ = strconv.Atoi(m[1])
+			}
+			f := file{filepath.Join(dir, e.Name()), slices.Index(iconNames, stem), size, slices.Index(iconExts, ext)}
+			if f.name >= 0 && f.ext >= 0 {
+				files = append(files, f)
+			}
+		}
+	}
+	dirOf := func(f file) int { return slices.Index(dirs, filepath.Dir(f.path)) }
+	slices.SortFunc(files, func(a, b file) int {
+		return cmp.Or(a.name-b.name, b.size-a.size, dirOf(a)-dirOf(b), a.ext-b.ext)
+	})
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = f.path
+	}
+	return paths
 }
 
 // gitRoot walks up from dir to the folder holding .git and returns it with the git directory. A
