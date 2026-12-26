@@ -1255,13 +1255,6 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .btn[aria-busy] { cursor: progress; }
 .btn.busy, .btn.busy:active { opacity: 1; } /* busy, not disabled: full opacity */
 
-/* New-session picker: collapsed model and effort options under the folder list */
-.new-opts { margin-top: 8px; border-top: 1px solid var(--line); }
-.new-opts > summary { display: flex; align-items: center; min-height: 48px; color: var(--accent-hi); font: 600 14px/1 var(--ui); cursor: pointer; touch-action: manipulation; }
-.new-opts > summary:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 2px; border-radius: 8px; }
-.new-opts .sheet-row[hidden] { display: none; }
-#new-efforts .seg-opt { flex: 1 1 auto; padding: 0 3px; font-size: 13px; } /* six of them on a phone */
-
 .turn-edits { max-width: 85%; margin: 8px 0; border-radius: 14px; background: var(--surface); overflow: hidden; }
 .turn-edits-title { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; font-size: 14px; color: var(--text-2); cursor: pointer; touch-action: manipulation; list-style: none; }
 .turn-edits-title::-webkit-details-marker { display: none; }

@@ -6,7 +6,6 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -4000,57 +3999,19 @@ func TestCommandsHandler(t *testing.T) {
 	}
 }
 
-func TestHandleNewFlags(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
+func TestHandleNew(t *testing.T) {
 	root := t.TempDir()
 	var got []string
-	ctx, cancel := context.WithCancel(context.Background())
-	s := &server{claude: []string{"claude"}, newRoot: root, root: ctx, startFn: func(dir string, argv []string) (string, error) {
-		got = argv
+	s := &server{claude: []string{"claude"}, newRoot: root, startFn: func(dir string, argv []string) (string, error) {
+		got = append([]string{dir}, argv...)
 		return "claude-x-1", nil
 	}}
-	// the choice savers handleNew starts would poll for a minute, into later tests' state folders:
-	// they end with the test (they used to leak into TestNewSessionIDIgnoresReusedName, whose chat has
-	// the same name)
-	t.Cleanup(func() { cancel(); s.choices.Wait() })
-	cases := []struct {
-		body string
-		want []string // nil: rejected with 400
-	}{
-		{`{"dir":"` + root + `","model":"sonnet","effort":"low"}`, []string{"claude", "--model", "sonnet", "--effort", "low"}},
-		{`{"dir":"` + root + `","model":"opus","ultracode":true}`, []string{"claude", "--model", "opus", "--effort", "ultracode"}},
-		{`{"dir":"` + root + `"}`, []string{"claude"}},
-		{`{"dir":"` + root + `","model":"--x"}`, nil},
-		{`{"dir":"` + root + `","effort":"huge"}`, nil},
-		{`{"dir":"` + root + `","model":"claude-opus-4-6","ultracode":true}`, nil},
-		{`{"dir":"` + root + `","model":"claude-opus-4-6","effort":"xhigh"}`, nil},
+	if w := postJSON(s.handleNew, `{"dir":"`+root+`"}`); w.Code != 200 || !reflect.DeepEqual(got, []string{root, "claude"}) {
+		t.Errorf("code %d, started %v", w.Code, got)
 	}
-	for _, c := range cases {
-		got = nil
-		w := postJSON(s.handleNew, c.body)
-		if c.want == nil {
-			if w.Code != http.StatusBadRequest || got != nil {
-				t.Errorf("%s: code %d argv %v, want 400 and no start", c.body, w.Code, got)
-			}
-			continue
-		}
-		if w.Code != 200 || !reflect.DeepEqual(got, c.want) {
-			t.Errorf("%s: code %d argv %v, want %v", c.body, w.Code, got, c.want)
-		}
-	}
-}
-
-func TestSaveChoiceWhenKnown(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	n := 0
-	saveChoiceWhenKnown(context.Background(), func() string {
-		if n++; n < 3 {
-			return ""
-		}
-		return "0123abcd-4567"
-	}, ChatChoice{Model: "sonnet", Effort: "low"}, time.Millisecond, time.Second)
-	if c, ok := loadChoice("0123abcd-4567"); !ok || c.Model != "sonnet" || c.Effort != "low" {
-		t.Fatalf("choice not saved: %v %v", c, ok)
+	got = nil
+	if w := postJSON(s.handleNew, `{"dir":"/"}`); w.Code != http.StatusBadRequest || got != nil {
+		t.Errorf("outside the root: code %d, started %v", w.Code, got)
 	}
 }
 
@@ -4182,33 +4143,6 @@ func TestReapKeepsSwitchingChat(t *testing.T) {
 	reapStates(nil, s.keepState)
 	if _, err := os.Stat(files[1]); !os.IsNotExist(err) {
 		t.Fatal("argv not reaped after the switch")
-	}
-}
-
-func TestNewSessionIDIgnoresReusedName(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	const name = "claude-x-1"
-	writeState(name, HookState{State: "idle", SessionID: "0000aaaa-0000"})
-	lookup := newSessionID(name, readStates()[name].SessionID)
-	if id := lookup(); id != "" {
-		t.Fatalf("got the previous chat's id %q", id)
-	}
-	writeState(name, HookState{State: "idle", SessionID: "1111bbbb-1111"})
-	if id := lookup(); id != "1111bbbb-1111" {
-		t.Fatalf("id %q", id)
-	}
-	// end to end: the new chat's choice lands under its own transcript, not the old one's
-	writeState(name, HookState{State: "idle", SessionID: "0000aaaa-0000"})
-	go func() {
-		time.Sleep(20 * time.Millisecond)
-		writeState(name, HookState{State: "idle", SessionID: "2222cccc-2222"})
-	}()
-	saveChoiceWhenKnown(context.Background(), newSessionID(name, "0000aaaa-0000"), ChatChoice{Model: "sonnet"}, time.Millisecond, time.Second)
-	if _, ok := loadChoice("0000aaaa-0000"); ok {
-		t.Fatal("choice saved under the previous chat")
-	}
-	if c, ok := loadChoice("2222cccc-2222"); !ok || c.Model != "sonnet" {
-		t.Fatalf("choice %+v %v", c, ok)
 	}
 }
 

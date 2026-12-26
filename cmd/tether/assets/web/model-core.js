@@ -115,16 +115,4 @@ function interceptSlash(text) {
 	return EFFORTS.includes(arg) ? { effort: arg } : {};
 }
 
-// What the new-session picker posts and remembers. sel is {model, effort, ultracode}; '' means the
-// default. Effort and ultracode only count when the model's levels allow them, so a stale choice
-// (say effort xhigh after switching to a 4.6 model) is dropped instead of refused by the server.
-function newChoice(sel) {
-	const s = sel || {};
-	const model = s.model === '' || validModel(s.model) ? s.model || '' : '';
-	const levels = model ? levelsFor(model) : EFFORTS;
-	const ultra = !!s.ultracode && levels.includes('xhigh');
-	const effort = !ultra && levels.includes(s.effort) ? s.effort : '';
-	return { model, effort, ultracode: ultra };
-}
-
-if (typeof module === 'object') module.exports = { newChoice, MODEL_ALIASES, EFFORTS, MODEL_RE, validModel, levelsFor, familyOf, shortName, modelLabel, modelMatches, lostSwitch, fallbackText, onlyUltracode, interceptSlash };
+if (typeof module === 'object') module.exports = { MODEL_ALIASES, EFFORTS, MODEL_RE, validModel, levelsFor, familyOf, shortName, modelLabel, modelMatches, lostSwitch, fallbackText, onlyUltracode, interceptSlash };

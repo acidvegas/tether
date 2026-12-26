@@ -251,20 +251,6 @@
 		<p class="dialog-title">New session</p>
 		<input id="new-search" type="search" placeholder="Search projects" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="search">
 		<div id="new-list" class="pick-list"></div>
-		<details class="new-opts" id="new-opts">
-			<summary>Model and effort</summary>
-			<div class="sheet-row">
-				<span class="sheet-label" id="new-model-label">Model</span>
-				<div class="seg" id="new-models" role="radiogroup" aria-labelledby="new-model-label"></div>
-			</div>
-			<div class="sheet-row" id="new-effort-row" hidden>
-				<span class="sheet-label" id="new-effort-label">Effort</span>
-				<div class="seg" id="new-efforts" role="radiogroup" aria-labelledby="new-effort-label"></div>
-			</div>
-			<button type="button" class="sheet-switch" id="new-ultra" role="switch" aria-checked="false" aria-describedby="new-ultra-why"><span class="sw-text">Ultracode<small>Uses many agents; runs at xhigh.</small></span><span class="sw-track" aria-hidden="true"></span></button>
-			<p id="new-ultra-why" class="sheet-help" hidden>This model can't run ultracode (needs xhigh effort).</p>
-			<p id="new-default-hint" class="sheet-help" hidden></p>
-		</details>
 		<div class="dialog-actions">
 			<button type="button" class="btn ghost" id="new-cancel">Cancel</button>
 			<button type="submit" class="btn primary" id="new-start" disabled>Start here</button>

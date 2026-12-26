@@ -82,7 +82,6 @@ type server struct {
 	rewinds sync.Map // session name: a rewind its transcript doesn't show yet, see rewind.go
 
 	startFn func(dir string, argv []string) (string, error) // starts a session; nil means newSession, tests swap it
-	choices sync.WaitGroup                                  // new chats' choices waiting to be saved (saveChoiceWhenKnown); they end with root
 }
 
 func serve(listen string, skipPermissions, insecure bool, newRoot string) error {
@@ -638,10 +637,7 @@ func (s *server) handleLs(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleNew(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Dir       string `json:"dir"`
-		Model     string `json:"model"`
-		Effort    string `json:"effort"`
-		Ultracode bool   `json:"ultracode"`
+		Dir string `json:"dir"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -651,69 +647,7 @@ func (s *server) handleNew(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err, http.StatusBadRequest)
 		return
 	}
-	choice := ChatChoice{Model: req.Model, Effort: req.Effort, Ultracode: req.Ultracode}
-	if !choice.valid() {
-		httpError(w, errors.New("invalid model or effort"), http.StatusBadRequest)
-		return
-	}
-	if choice.Model != "" { // with no model picked, the default's levels aren't known here
-		lv := levelsFor(choice.Model)
-		if choice.Ultracode && !slices.Contains(lv, "xhigh") {
-			httpError(w, errors.New(ultraNeedsXhigh), http.StatusBadRequest)
-			return
-		}
-		if choice.Effort != "" && len(lv) > 0 && !slices.Contains(lv, choice.Effort) {
-			httpError(w, errors.New("this model doesn't take that effort level"), http.StatusBadRequest)
-			return
-		}
-	}
-	argv := append(slices.Clone(s.claude), choiceFlags(choice)...)
-	before := readStates() // a reused name still has the previous chat's state until the new one reports
-	name, ok := s.start(w, dir, argv)
-	if ok && (choice.Model != "" || choice.Effort != "" || choice.Ultracode) {
-		ctx := s.root
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		s.choices.Go(func() {
-			saveChoiceWhenKnown(ctx, newSessionID(name, before[name].SessionID), choice, time.Second, 60*time.Second)
-		})
-	}
-}
-
-// newSessionID looks up the transcript id a new session's hooks report, ignoring old: the id the
-// name's state file held before the session started, which belongs to an earlier chat.
-func newSessionID(name, old string) func() string {
-	return func() string {
-		if id := readStates()[name].SessionID; id != old {
-			return id
-		}
-		return ""
-	}
-}
-
-// saveChoiceWhenKnown records a new session's choice under its transcript id once Claude Code's
-// first hook reports one, so resuming it from tether reapplies the choice. It gives up after max,
-// or when ctx ends (tether shutting down).
-func saveChoiceWhenKnown(ctx context.Context, lookup func() string, c ChatChoice, every, max time.Duration) {
-	tick := time.NewTicker(every)
-	defer tick.Stop()
-	for end := time.Now().Add(max); time.Now().Before(end); {
-		if ctx.Err() != nil {
-			return
-		}
-		if id := lookup(); id != "" {
-			if err := saveChoice(id, c); err != nil {
-				log.Printf("save choice: %v", err)
-			}
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
-	}
+	s.start(w, dir, slices.Clone(s.claude))
 }
 
 func (s *server) handleResume(w http.ResponseWriter, r *http.Request) {
