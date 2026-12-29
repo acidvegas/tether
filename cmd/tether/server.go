@@ -116,6 +116,7 @@ func serve(listen string, skipPermissions, insecure bool, newRoot string) error 
 	s.sw = newSwitcher(s)
 	s.sw.recover()
 	go s.sw.run(root)
+	go s.runGlasses(root)
 
 	static, _ := fs.Sub(webFS, "assets/web")
 	mux := http.NewServeMux()
@@ -689,19 +690,28 @@ func (s *server) handleResume(w http.ResponseWriter, r *http.Request) {
 
 // start launches a session and answers with its name; ok says whether it started.
 func (s *server) start(w http.ResponseWriter, dir string, argv []string) (name string, ok bool) {
+	name, err := s.launch(dir, argv)
+	if err != nil {
+		httpError(w, err, http.StatusInternalServerError)
+		return "", false
+	}
+	writeJSON(w, map[string]string{"name": name})
+	return name, true
+}
+
+// launch starts a session and returns its name.
+func (s *server) launch(dir string, argv []string) (string, error) {
 	spawn := newSession
 	if s.startFn != nil {
 		spawn = s.startFn
 	}
 	name, err := spawn(dir, argv)
 	if err != nil {
-		httpError(w, err, http.StatusInternalServerError)
-		return "", false
+		return "", err
 	}
 	s.forgetLive()
 	log.Printf("started %s in %s", name, dir)
-	writeJSON(w, map[string]string{"name": name})
-	return name, true
+	return name, nil
 }
 
 func (s *server) handleKill(w http.ResponseWriter, r *http.Request) {
@@ -954,24 +964,36 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
 		return
 	}
-	defer lockScreen(req.Name)() // a screen tether has open would take the text
-	if err := readyForText(req.Name); err != nil {
-		httpError(w, err, http.StatusConflict)
+	held, status, err := s.sendMessage(req.Name, req.Text, req.Now)
+	if err != nil {
+		httpError(w, err, status)
 		return
 	}
-	// during a model switch the message waits in tether and goes in right after it
-	if req.Text != "" && s.sw != nil && s.sw.hold(req.Name, req.Text) {
+	if held {
 		writeJSON(w, map[string]bool{"ok": true, "held": true})
 		return
 	}
-	if err := sendText(req.Name, req.Text, req.Now); err != nil {
-		httpError(w, err, http.StatusInternalServerError)
-		return
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// sendMessage types a message into a live session, or holds it while a model switch is under way. On
+// an error it also returns the HTTP status for it.
+func (s *server) sendMessage(name, text string, now bool) (held bool, status int, err error) {
+	defer lockScreen(name)() // a screen tether has open would take the text
+	if err := readyForText(name); err != nil {
+		return false, http.StatusConflict, err
+	}
+	// during a model switch the message waits in tether and goes in right after it
+	if text != "" && s.sw != nil && s.sw.hold(name, text) {
+		return true, 0, nil
+	}
+	if err := sendText(name, text, now); err != nil {
+		return false, http.StatusInternalServerError, err
 	}
 	if s.sw != nil {
-		s.sw.noteSent(req.Name, req.Text)
+		s.sw.noteSent(name, text)
 	}
-	writeJSON(w, map[string]bool{"ok": true})
+	return false, 0, nil
 }
 
 // once runs a request a page may have to repeat, because it lost the answer on a bad connection, only
