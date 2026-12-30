@@ -446,6 +446,10 @@ func (s *server) handleCommands(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
 		return
 	}
+	if isQwen(l.Name) { // these are Claude Code's
+		writeJSON(w, map[string]any{"commands": []Command{}})
+		return
+	}
 	writeJSON(w, map[string]any{"commands": cachedCommands(filepath.Dir(claudeSettingsPath()), l.Cwd)})
 }
 

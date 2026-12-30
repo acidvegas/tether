@@ -33,6 +33,7 @@ type Transcript struct {
 	Prompt   string    `json:"prompt"`
 	Modified time.Time `json:"modified"`       // the last message, or the file's mtime if none has a timestamp
 	Icon     string    `json:"icon,omitempty"` // version of the repo's icon, set for the session list
+	Qwen     bool      `json:"qwen,omitempty"` // Qwen Code's, not Claude Code's
 	path     string
 	size     int64
 	mtime    time.Time // cache key: Claude Code rewrites transcripts without adding messages
@@ -73,7 +74,7 @@ func (c *transcriptCache) get(path string, info os.FileInfo) Transcript {
 
 // byPath returns the transcript at path, if it is a transcript under the projects dir.
 func (c *transcriptCache) byPath(path string) (Transcript, bool) {
-	if path == "" || filepath.Dir(filepath.Dir(path)) != projectsDir() || !strings.HasSuffix(path, ".jsonl") {
+	if path == "" || filepath.Dir(filepath.Dir(path)) != projectsDir() && !isQwenTranscript(path) || !strings.HasSuffix(path, ".jsonl") {
 		return Transcript{}, false
 	}
 	info, err := os.Stat(path)
@@ -85,7 +86,7 @@ func (c *transcriptCache) byPath(path string) (Transcript, bool) {
 
 // recent lists transcripts modified within window that hold at least one prompt, newest first.
 func (c *transcriptCache) recent(window time.Duration) []Transcript {
-	paths, _ := filepath.Glob(filepath.Join(projectsDir(), "*", "*.jsonl"))
+	paths := transcriptPaths("*.jsonl")
 	seen := map[string]bool{}
 	var list []Transcript
 	for _, p := range paths {
@@ -114,8 +115,7 @@ func (c *transcriptCache) find(id string) (Transcript, bool) {
 	if !uuidRe.MatchString(id) {
 		return Transcript{}, false
 	}
-	paths, _ := filepath.Glob(filepath.Join(projectsDir(), "*", id+".jsonl"))
-	for _, p := range paths {
+	for _, p := range transcriptPaths(id + ".jsonl") {
 		if t, ok := c.byPath(p); ok && t.ID != "" {
 			return t, true
 		}
@@ -125,18 +125,17 @@ func (c *transcriptCache) find(id string) (Transcript, bool) {
 
 // dirs lists the distinct working directories of all transcripts that still exist, most recent first.
 func (c *transcriptCache) dirs() []string {
-	projects, _ := os.ReadDir(projectsDir())
+	projects := map[string][]string{} // folder: its transcripts
+	for _, p := range transcriptPaths("*.jsonl") {
+		projects[filepath.Dir(p)] = append(projects[filepath.Dir(p)], p)
+	}
 	type dirAt struct {
 		dir string
 		at  time.Time
 	}
 	best := map[string]time.Time{}
-	for _, p := range projects {
-		if !p.IsDir() {
-			continue
-		}
+	for _, files := range projects {
 		// One transcript per project dir is enough to learn its cwd: take the newest.
-		files, _ := filepath.Glob(filepath.Join(projectsDir(), p.Name(), "*.jsonl"))
 		var newest string
 		var newestInfo os.FileInfo
 		for _, f := range files {
@@ -214,13 +213,14 @@ func parseTranscript(path string) Transcript {
 	if !uuidRe.MatchString(id) {
 		return t
 	}
-	t.ID = id
+	t.ID, t.Qwen = id, isQwenTranscript(path)
 	f, err := os.Open(path)
 	if err != nil {
 		return Transcript{}
 	}
 	defer f.Close()
 
+	read := claudeLines(path)
 	var aiTitle, customTitle string
 	titles := func(line []byte) {
 		if at := messageTime(line); at.After(t.Modified) {
@@ -245,6 +245,7 @@ func parseTranscript(path string) Transcript {
 	}
 
 	eachLine(io.LimitReader(f, headBytes), func(line []byte) bool {
+		line = read(line)
 		if t.Cwd == "" {
 			t.Cwd = lineCwd(line)
 		}
@@ -261,7 +262,7 @@ func parseTranscript(path string) Transcript {
 		if _, err := f.Seek(start, io.SeekStart); err == nil {
 			r := bufio.NewReader(f)
 			r.ReadBytes('\n') // skip the partial first line
-			eachLine(r, func(line []byte) bool { titles(line); return true })
+			eachLine(r, func(line []byte) bool { titles(read(line)); return true })
 		}
 	}
 
@@ -368,12 +369,13 @@ func followTranscript(path string) []int64 {
 			*a = transcriptScan{} // rewritten from scratch
 		}
 		if _, err := f.Seek(a.offset, io.SeekStart); err == nil {
+			read := claudeLines(path)
 			eachLine(f, func(line []byte) bool {
 				if line[len(line)-1] != '\n' {
 					return false // still being written: read it whole next time
 				}
 				a.offset += int64(len(line))
-				scanLine(a, line)
+				scanLine(a, read(line))
 				return true
 			})
 		}

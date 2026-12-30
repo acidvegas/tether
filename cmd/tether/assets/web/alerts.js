@@ -30,8 +30,8 @@ function checkAlerts() {
 }
 
 const ALERTS = {
-	waiting: { body: 'Claude is waiting on you.', notes: [[660, 0, 0.12], [880, 0.13, 0.22]], buzz: [80, 60, 80] },
-	done:    { body: 'Claude finished.', notes: [[740, 0, 0.25]], buzz: [60] },
+	waiting: { body: 'is waiting on you.', notes: [[660, 0, 0.12], [880, 0.13, 0.22]], buzz: [80, 60, 80] },
+	done:    { body: 'finished.', notes: [[740, 0, 0.25]], buzz: [60] },
 	ended:   { body: 'Session ended.', notes: [[330, 0, 0.3]], buzz: [150] },
 };
 
@@ -71,7 +71,7 @@ async function alertFor(kind, s) {
 	const watching = view && view.name === s.name && !document.hidden && document.hasFocus();
 	if (!notifyOn() || watching) return;
 	const title = s.cwd ? (s.title || s.prompt || dirName(s.cwd)) : s.name;
-	const opts = { body: a.body, tag: s.name, icon: '/icons/icon-192.png', data: { name: kind === 'ended' ? '' : s.name } };
+	const opts = { body: kind === 'ended' ? a.body : `${agentName(s.name)} ${a.body}`, tag: s.name, icon: '/icons/icon-192.png', data: { name: kind === 'ended' ? '' : s.name } };
 	// phones only show notifications through the service worker; plain HTTP has no service worker
 	navigator.serviceWorker?.getRegistration().then((reg) => {
 		if (reg) return reg.showNotification(title, opts);

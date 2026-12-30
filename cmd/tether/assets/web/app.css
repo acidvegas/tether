@@ -842,7 +842,7 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .status-stop:active { opacity: 0.75; }
 .chat-status.working::before { content: ""; flex: none; width: 24px; height: 6px; background: radial-gradient(circle, var(--text-2) 2.2px, transparent 2.7px) 0 0 / 8px 6px repeat-x; animation: typing 1.2s steps(3) infinite; }
 .chat-status.compacting::before { width: 12px; height: 12px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; background: none; animation: conn-spin 0.8s linear infinite; }
-.chat-status.retrying { color: var(--warn); }
+.chat-status.retrying, .chat-status.failed { color: var(--warn); }
 .chat-status.waiting { background: var(--surface); border: 1px solid var(--danger); border-radius: 14px; padding: 12px; color: var(--text); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .chat-status.has-prompt { margin-top: 6px; }
 .chat-status.has-prompt .tool-head { margin-bottom: 8px; font-size: 0.92em; }
@@ -1044,6 +1044,7 @@ pre.has-copy { position: relative; padding-top: 30px; }
 /* new session sheet */
 .new-dialog { width: min(92vw, 440px); }
 .new-dialog .dialog-title { margin-bottom: 12px; }
+.new-agent { margin-top: 12px; }
 .pick-list { margin: 8px -20px 0; height: min(52dvh, 440px); overflow-y: auto; }
 .pick-sec { font-size: 12px; font-weight: 700; letter-spacing: 0.05em; color: var(--text-3); text-transform: uppercase; padding: 12px 20px 6px; }
 .pick-crumbs { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 20px 8px; background: var(--surface); }

@@ -251,6 +251,10 @@
 		<p class="dialog-title">New session</p>
 		<input id="new-search" type="search" placeholder="Search projects" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="search">
 		<div id="new-list" class="pick-list"></div>
+		<div id="new-agent" class="seg new-agent" role="radiogroup" aria-label="Start with" hidden>
+			<button type="button" class="seg-opt" role="radio" aria-checked="true">Claude</button>
+			<button type="button" class="seg-opt" role="radio" aria-checked="false">Qwen</button>
+		</div>
 		<div class="dialog-actions">
 			<button type="button" class="btn ghost" id="new-cancel">Cancel</button>
 			<button type="submit" class="btn primary" id="new-start" disabled>Start here</button>

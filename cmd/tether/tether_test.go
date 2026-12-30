@@ -99,7 +99,7 @@ func TestNewestTranscriptID(t *testing.T) {
 	os.WriteFile(old, nil, 0o600)
 	os.WriteFile(newer, nil, 0o600)
 	os.Chtimes(old, time.Now().Add(-time.Hour), time.Now().Add(-time.Hour))
-	if got := newestTranscriptID("/home/u/dev/my.app_v2"); got != "0123abcd-0000-4000-8000-000000000002" {
+	if got := newestTranscriptID("/home/u/dev/my.app_v2", "claude"); got != "0123abcd-0000-4000-8000-000000000002" {
 		t.Errorf("newestTranscriptID = %q", got)
 	}
 }

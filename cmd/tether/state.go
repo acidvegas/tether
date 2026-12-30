@@ -30,8 +30,9 @@ type HookState struct {
 	Transcript string     `json:"transcript"`
 	Cwd        string     `json:"cwd"`
 	Updated    int64      `json:"updated"`
-	At         int64      `json:"at,omitempty"`   // when it was written, in unix ms (Updated is whole seconds)
-	Tool       *ChatEvent `json:"tool,omitempty"` // the call PreToolUse reported, kept while a prompt asks about it
+	At         int64      `json:"at,omitempty"`    // when it was written, in unix ms (Updated is whole seconds)
+	Tool       *ChatEvent `json:"tool,omitempty"`  // the call PreToolUse reported, kept while a prompt asks about it
+	Error      string     `json:"error,omitempty"` // the API error that ended Qwen Code's turn, which its transcript leaves out
 }
 
 // when is the time a state was written: At, or Updated for a state written before At existed.
@@ -217,6 +218,7 @@ func cmdHook() {
 		Tool             string          `json:"tool_name"`
 		ToolInput        json.RawMessage `json:"tool_input"`
 		ToolUseID        string          `json:"tool_use_id"`
+		ToolCallID       string          `json:"tool_call_id"` // Qwen Code: the id its transcript has
 		NotificationType string          `json:"notification_type"`
 		Message          string          `json:"message"`
 		Source           string          `json:"source"`                 // SessionStart: startup, resume, clear, compact
@@ -230,6 +232,12 @@ func cmdHook() {
 	}
 	if in.Event == "SessionStart" {
 		fmt.Println(picturesHint)
+	}
+	if isQwen(name) {
+		in.Tool, in.ToolUseID = claudeTool(in.Tool), in.ToolCallID
+		if in.NotificationType == "auth_success" { // it signed in to the provider, and asks for nothing
+			return
+		}
 	}
 	last := readStates()[name]
 	prev := last.State
@@ -255,7 +263,14 @@ func cmdHook() {
 	if in.Event == "SessionStart" {
 		src = in.Source
 	}
-	writeState(name, HookState{State: st, Event: in.Event, Source: src, SessionID: in.SessionID, Transcript: in.Transcript, Cwd: in.Cwd, Updated: time.Now().Unix(), Tool: tool})
+	failed := ""
+	switch {
+	case isQwen(name) && in.Event == "StopFailure":
+		failed = strings.Trim(in.LastText, "[]")
+	case in.Event == "Notification": // that it's idle, around the same time
+		failed = last.Error
+	}
+	writeState(name, HookState{State: st, Event: in.Event, Source: src, SessionID: in.SessionID, Transcript: in.Transcript, Cwd: in.Cwd, Updated: time.Now().Unix(), Tool: tool, Error: failed})
 	if _, ok := pendingRename(name); ok && st == "idle" {
 		if self, err := os.Executable(); err == nil {
 			cmd := exec.Command(self, "rename", name)
@@ -588,7 +603,7 @@ func reapStates(live []Session, keep func(name string) bool) {
 		}
 	}
 	// files uploaded from the page, the web-use and seen marks, queued renames and context use go away with their session
-	for _, dir := range []string{uploadsDir(), webUseDir(), seenDir(), renameDir(), contextDir(), modelDir(), argvDir(), heldDir()} {
+	for _, dir := range []string{uploadsDir(), webUseDir(), seenDir(), renameDir(), contextDir(), modelDir(), argvDir(), heldDir(), qwenDir()} {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
 			if alive[e.Name()+".json"] || alive[e.Name()] || kept(e.Name()) { // context files are named like the session's

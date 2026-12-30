@@ -179,7 +179,7 @@ function pickFile(c) {
 	const input = $('compose-input'), at = fileQuery(input.value, input.selectionStart);
 	closeCommands();
 	if (!at) return;
-	const end = at.from + 1 + at.q.length, put = `${fileMention(c.file, c.start)} `;
+	const end = at.from + 1 + at.q.length, put = `${fileMention(c.file, c.start, isQwen(view.name))} `;
 	input.value = input.value.slice(0, at.from) + put + input.value.slice(end).replace(/^ /, '');
 	input.focus();
 	input.setSelectionRange(at.from + put.length, at.from + put.length);

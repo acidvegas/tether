@@ -45,6 +45,7 @@
 		<a href="#phone">On your phone</a>
 		<a href="#windows">Windows</a>
 		<a href="#wrapper">Claude in a terminal</a>
+		<a href="#qwen">Qwen Code</a>
 		<a href="#hooks">Hooks</a>
 		<a href="#service">Web UI service</a>
 		<a href="#commands">Commands</a>
@@ -127,6 +128,13 @@ systemd=true</code></pre>
 		<p>Install leaves a <code>claude</code> function or alias you already have alone, such as the longer zsh wrapper these docs used to give, which the line can replace. In other shells, use <code>tether run</code>.</p>
 		<p>Detach in a terminal with <code>Ctrl-b d</code>; Claude keeps running. Claude Code uses <code>Ctrl-b</code> too, so press it twice to send it through.</p>
 
+		<h2 id="qwen">Qwen Code</h2>
+		<p>With <a href="https://github.com/QwenLM/qwen-code">Qwen Code</a> installed, the new session screen lets you pick Claude or Qwen. In a terminal, <code>tether qwen</code> does for Qwen Code what <code>tether claude</code> does for Claude Code. To have it open in Tether when you type <code>qwen</code>, add this to your <code>.zshrc</code> or <code>.bashrc</code>:</p>
+<pre><code>command -v tether &gt;/dev/null &amp;&amp; function qwen { tether qwen "$@"; } # qwen opens in tether</code></pre>
+		<p>There are no hooks to add. Tether passes them to each Qwen Code session it starts, next to any of your own, and leaves <code>~/.qwen/settings.json</code> alone.</p>
+		<p>The chat, prompt cards, questions, pictures, files, alerts, search, renaming and resuming work as they do with Claude. Slash commands go to Qwen Code as you type them, without suggestions. These are only for Claude Code: model and effort, permission modes, rewind, side questions, car mode, "What does this do?", the to-do list, subagents and background commands.</p>
+		<p>Tether reads Qwen Code's screen for some of this, so an update of it can break something. It was made with Qwen Code 0.34.0.</p>
+
 		<h2 id="hooks">Hooks</h2>
 		<p><code>tether install</code> adds these. If any go missing, the home screen says so when you open Tether, and <b>Add hooks</b> there shows what it adds to Claude Code's settings and puts it in. To do it by hand, add this entry to the <code>SessionStart</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>, <code>Notification</code>, <code>PreCompact</code>, <code>Stop</code> and <code>StopFailure</code> hook lists in <code>~/.claude/settings.json</code>:</p>
 <pre><code>{ "hooks": [{ "type": "command", "command": "/home/you/.local/bin/tether hook", "timeout": 5 }] }</code></pre>
@@ -147,13 +155,14 @@ loginctl enable-linger   # start at boot, not only when you log in</code></pre>
 launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 		<p>These files listen on a mode-600 Unix socket, so only you and root can reach it. Put an HTTPS reverse proxy that can reach a Unix socket in front of it.</p>
 		<div class="tip warn">Anyone who can reach Tether can type into Claude. Keep it behind a private proxy, and set a <a href="#pin">PIN</a> if others can reach that proxy.</div>
-		<p>Restarting the service never touches running sessions. Add <code>-skip-permissions</code> to the command to start sessions from the web UI with <code>--dangerously-skip-permissions</code>.</p>
+		<p>Restarting the service never touches running sessions. Add <code>-skip-permissions</code> to the command to start sessions from the web UI with <code>--dangerously-skip-permissions</code> (<code>--yolo</code> for Qwen Code).</p>
 
 		<h2 id="commands">Commands</h2>
 		<table>
 			<tr><th>Command</th><th>Description</th></tr>
 			<tr><td><code>tether install</code></td><td>set Tether up, or upgrade it; <code>tether uninstall</code> undoes it</td></tr>
 			<tr><td><code>tether claude [args]</code></td><td>what typing <code>claude</code> runs: <code>tether run</code>, or Claude Code itself for commands like <code>claude update</code></td></tr>
+			<tr><td><code>tether qwen [args]</code></td><td>the same with <a href="#qwen">Qwen Code</a></td></tr>
 			<tr><td><code>tether run [--] [args]</code></td><td>start <code>claude [args]</code> in a new session and attach</td></tr>
 			<tr><td><code>tether ls</code></td><td>list live sessions with state, viewers, age and folder</td></tr>
 			<tr><td><code>tether attach &lt;name&gt;</code></td><td>attach to a live session from a terminal</td></tr>

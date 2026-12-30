@@ -75,7 +75,7 @@ function renderLive() {
 		avatar(c.avatar, s.name, dirName(s.cwd), iconURL(s.cwd, s.icon));
 		setText(c.title, s.title || s.prompt || dirName(s.cwd));
 		setText(c.time, ago(lastTouch(s)));
-		setText(c.sub, s.project || tilde(s.cwd));
+		setText(c.sub, `${isQwen(s.name) ? 'Qwen · ' : ''}${s.project || tilde(s.cwd)}`);
 		c.sub.title = tilde(s.cwd);
 		const n = unreadCount(s);
 		setText(c.unread, n > 99 ? '99+' : String(n));
@@ -165,7 +165,7 @@ function renderRecent() {
 		const top = el('div', 'row-top');
 		top.append(el('span', 'row-name', t.title || t.prompt), el('span', 'row-time', ago(t.modified)));
 		const bottom = el('div', 'row-bottom');
-		bottom.append(el('span', 'row-sub', tilde(t.cwd)));
+		bottom.append(el('span', 'row-sub', `${t.qwen ? 'Qwen · ' : ''}${tilde(t.cwd)}`));
 		main.append(top, bottom);
 		row.append(av, main);
 		row.onclick = () => resume(t.id, row);
@@ -450,6 +450,7 @@ const parentOf = (rel) => rel.split('/').slice(0, -1).join('/');
 async function loadDirs() {
 	try {
 		Object.assign(pick, await api('/api/dirs'));
+		$('new-agent').hidden = !pick.qwen; // Qwen Code isn't installed
 		renderPick();
 	} catch { /* the browser still works */ }
 }
@@ -577,6 +578,22 @@ async function resume(id, btn) {
 	}
 }
 
+// Claude or Qwen for the new session. The last one you picked on this device stays picked.
+const newAgents = [...$('new-agent').children];
+function pickAgent(name) {
+	localStorage.setItem('tether.agent', name);
+	for (const b of newAgents) b.setAttribute('aria-checked', String(b.textContent === name));
+}
+for (const b of newAgents) b.onclick = () => pickAgent(b.textContent);
+$('new-agent').onkeydown = (e) => {
+	if (!e.key.startsWith('Arrow')) return;
+	e.preventDefault();
+	const other = newAgents.find((b) => b !== document.activeElement);
+	pickAgent(other.textContent);
+	other.focus();
+};
+pickAgent(localStorage.getItem('tether.agent') || 'Claude');
+
 $('new-btn').onclick = () => {
 	$('new-search').value = '';
 	loadDirs();
@@ -649,7 +666,7 @@ $('new-form').onsubmit = async (e) => {
 	const btn = e.submitter;
 	if (btn) btn.disabled = true;
 	try {
-		const { name } = await api('/api/new', { dir: pick.sel ? `${pick.root}/${pick.sel}` : pick.root });
+		const { name } = await api('/api/new', { dir: pick.sel ? `${pick.root}/${pick.sel}` : pick.root, qwen: !!pick.qwen && localStorage.getItem('tether.agent') === 'Qwen' });
 		startedShared(name);
 		$('new-dialog').close();
 		go(name);
@@ -694,7 +711,7 @@ $('recent-filter').onkeydown = async (e) => {
 		const top = el('div', 'row-top');
 		top.append(el('span', 'row-name', h.title || tilde(h.cwd)), el('span', 'row-time', ago(h.ts)));
 		const bottom = el('div', 'row-bottom');
-		bottom.append(el('span', 'row-sub msg-hit', `${h.role === 'user' ? 'You' : 'Claude'}: ${h.snippet}`));
+		bottom.append(el('span', 'row-sub msg-hit', `${h.role === 'user' ? 'You' : h.qwen ? 'Qwen' : 'Claude'}: ${h.snippet}`));
 		main.append(top, bottom);
 		row.append(av, main);
 		row.dataset.key = `m:${h.id}:${h.ts}`;
@@ -709,7 +726,7 @@ $('recent-filter').onkeydown = async (e) => {
 
 function confirmKill(name) {
 	const dlg = $('confirm');
-	$('confirm-text').textContent = `This stops Claude in ${name}.`;
+	$('confirm-text').textContent = `This stops ${agentName(name)} in ${name}.`;
 	dlg.returnValue = '';
 	dlg.onclose = async () => {
 		document.activeElement?.blur(); // the dialog hands focus back to the button, which then stays lit

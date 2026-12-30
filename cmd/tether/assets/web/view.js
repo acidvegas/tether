@@ -36,6 +36,7 @@ async function openView(name) {
 	$('home').hidden = true;
 	closeSettings();
 	$('view').hidden = false;
+	$('side-item').hidden = $('car-item').hidden = isQwen(name); // both ask Claude
 	giveTheme(name);
 	applyTheme(themeId(name));
 	viewHeader(name, 'running');
@@ -302,9 +303,9 @@ function viewHeader(name, state) {
 	$('view-proj').textContent = s?.project || '';
 	$('view-proj').title = s ? tilde(s.cwd) : '';
 	document.title = s?.project ? `${s.project}: ${$('view-name').textContent}` : `${$('view-name').textContent} - tether`;
-	$('view-name').title = s?.renaming ? 'Renames when Claude finishes this turn' : 'Rename';
+	$('view-name').title = s?.renaming ? `Renames when ${agentName(name)} finishes this turn` : 'Rename';
 	$('view-name').classList.toggle('renaming', !!s?.renaming);
-	avatar($('view-avatar'), name, s ? dirName(s.cwd) : name.replace(/^claude-/, ''), s ? iconURL(s.cwd, s.icon) : '');
+	avatar($('view-avatar'), name, s ? dirName(s.cwd) : name.replace(/^(claude|qwen)-/, ''), s ? iconURL(s.cwd, s.icon) : '');
 	badge($('view-state'), state, 'view-state', (state === 'background' && s?.background) || undefined);
 	$('view-shells').hidden = !(state === 'working' && s?.background);
 	$('view-shells').textContent = s?.background || '';
@@ -447,7 +448,7 @@ $('compose').onsubmit = (e) => {
 	stopSpeaking(); // you sent something: what car mode was saying is moot
 	const typed = input.value;
 	// /model and /effort open the model sheet instead: typed, Claude Code would save them as defaults
-	const prefill = files.length ? null : interceptSlash(typed);
+	const prefill = files.length || isQwen(v.name) ? null : interceptSlash(typed);
 	if (prefill) {
 		input.value = '';
 		saveDraft();
@@ -461,7 +462,7 @@ $('compose').onsubmit = (e) => {
 		openSwitchSheet(v, prefill);
 		return;
 	}
-	const side = !files.length && !carOn(v.name) && /^\/btw(?:\s+([\s\S]*))?$/.exec(typed.trim());
+	const side = !files.length && !carOn(v.name) && !isQwen(v.name) && /^\/btw(?:\s+([\s\S]*))?$/.exec(typed.trim());
 	if (side) { // its answer isn't part of the chat
 		input.value = '';
 		saveDraft();

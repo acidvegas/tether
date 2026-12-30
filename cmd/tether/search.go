@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"net/http"
 	"os"
-	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -53,6 +52,7 @@ type SearchHit struct {
 	Role    string `json:"role"`
 	Snippet string `json:"snippet"`
 	Icon    string `json:"icon,omitempty"` // version of the repo's icon, for /api/icon
+	Qwen    bool   `json:"qwen,omitempty"` // Qwen Code's, not Claude Code's
 }
 
 // update reads the lines appended to path since the last call.
@@ -67,6 +67,7 @@ func (sf *searchFile) update(path string) {
 	}
 	f.Seek(sf.offset, 0)
 	r := bufio.NewReaderSize(f, 1<<20)
+	read := claudeLines(path)
 	for {
 		line, err := r.ReadSlice('\n')
 		n := len(line)
@@ -84,7 +85,7 @@ func (sf *searchFile) update(path string) {
 			!(bytes.Contains(line, []byte(`"type":"user"`)) || bytes.Contains(line, []byte(`"type":"assistant"`))) {
 			continue
 		}
-		for _, e := range lineEvents(line, 0) {
+		for _, e := range lineEvents(read(line), 0) {
 			if (e.K == "user" || e.K == "text") && strings.TrimSpace(e.Text) != "" {
 				role := "user"
 				if e.K == "text" {
@@ -102,7 +103,7 @@ func searchTranscripts(q string) []SearchHit {
 	if len([]rune(q)) < 2 {
 		return []SearchHit{}
 	}
-	paths, _ := filepath.Glob(filepath.Join(projectsDir(), "*", "*.jsonl"))
+	paths := transcriptPaths("*.jsonl")
 	var files []string
 	keep := map[string]bool{}
 	for _, p := range paths {
@@ -151,7 +152,7 @@ func searchTranscripts(q string) []SearchHit {
 				t, _ := transcripts.byPath(files[i])
 				_, icon, _ := repoIcon(t.Cwd)
 				for j := range found {
-					found[j].ID, found[j].Cwd, found[j].Title, found[j].Icon = t.ID, t.Cwd, t.Title, icon
+					found[j].ID, found[j].Cwd, found[j].Title, found[j].Icon, found[j].Qwen = t.ID, t.Cwd, t.Title, icon, t.Qwen
 					if found[j].Title == "" {
 						found[j].Title = t.Prompt
 					}

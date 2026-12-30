@@ -22,12 +22,12 @@ import (
 var tmuxConf []byte
 
 var (
-	nameRe   = regexp.MustCompile(`^claude-[a-z0-9_-]{1,32}-[0-9]{1,9}$`)
+	nameRe   = regexp.MustCompile(`^(?:claude|qwen)-[a-z0-9_-]{1,32}-[0-9]{1,9}$`)
 	slugBad  = regexp.MustCompile(`[^a-z0-9_-]+`)
 	errNoRun = errors.New("no server running")
 )
 
-// Session is one live tmux session running claude.
+// Session is one live tmux session running claude or qwen.
 type Session struct {
 	Name     string
 	Created  time.Time
@@ -129,7 +129,7 @@ func sessionExists(name string) bool {
 	return err == nil
 }
 
-// newSession starts argv in a detached session named claude-<dir>-<n>. A name is never used
+// newSession starts argv in a detached session named claude-<dir>-<n>, or qwen-<dir>-<n>. A name is never used
 // twice: pages keep unsent messages and drafts by session name, and a new chat must not get an old one's.
 // tmux runs argv as the pane's only process, so the session ends when claude exits.
 func newSession(dir string, argv []string) (string, error) {
@@ -137,7 +137,7 @@ func newSession(dir string, argv []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	base := slug(dir)
+	agent, base := argvAgent(argv), slug(dir)
 	last := filepath.Join(numbersDir(), base) // the last number given out
 	data, err := os.ReadFile(last)
 	if err != nil && !os.IsNotExist(err) {
@@ -145,7 +145,7 @@ func newSession(dir string, argv []string) (string, error) {
 	}
 	n, _ := strconv.Atoi(string(data))
 	for _, s := range live {
-		if num, ok := strings.CutPrefix(s.Name, "claude-"+base+"-"); ok {
+		if num, ok := strings.CutPrefix(s.Name, agent+"-"+base+"-"); ok {
 			if i, err := strconv.Atoi(num); err == nil {
 				n = max(n, i)
 			}
@@ -156,7 +156,7 @@ func newSession(dir string, argv []string) (string, error) {
 		if err := writeAtomic(last, []byte(strconv.Itoa(n))); err != nil {
 			return "", err
 		}
-		name := fmt.Sprintf("claude-%s-%d", base, n)
+		name := fmt.Sprintf("%s-%s-%d", agent, base, n)
 		err := newSessionNamed(name, dir, argv)
 		if err == nil {
 			return name, nil
@@ -175,7 +175,15 @@ func newSessionNamed(name, dir string, argv []string) error {
 	if len(argv) == 1 {
 		argv = []string{"exec " + shQuote(argv[0])}
 	}
-	args := append([]string{"new-session", "-d", "-s", name, "-c", dir, "-e", "TETHER_SESSION=" + name, "-e", "COLORTERM=truecolor", "-e", todoTools + "=" + cmp.Or(os.Getenv(todoTools), "1"), "--"}, argv...)
+	args := []string{"new-session", "-d", "-s", name, "-c", dir, "-e", "TETHER_SESSION=" + name, "-e", "COLORTERM=truecolor", "-e", todoTools + "=" + cmp.Or(os.Getenv(todoTools), "1")}
+	if isQwen(name) {
+		defaults, err := writeQwenDefaults(name)
+		if err != nil {
+			return err
+		}
+		args = append(args, "-e", qwenDefaultsEnv+"="+defaults)
+	}
+	args = append(append(args, "--"), argv...)
 	if _, err := tmux(args...); err != nil {
 		return err
 	}

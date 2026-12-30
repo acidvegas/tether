@@ -106,5 +106,6 @@ test('fileMention: from the session\'s folder, quoted when it has a space', () =
 	assert.equal(fileMention('cmd/y/a.go', 'cmd/x'), '@../y/a.go');
 	assert.equal(fileMention('README.md', 'cmd/x'), '@../../README.md');
 	assert.equal(fileMention('my notes.txt', '.'), '@"my notes.txt"');
+	assert.equal(fileMention('my old notes.txt', '.', true), '@my\\ old\\ notes.txt'); // Qwen Code
 	assert.equal(fileMention('cmd', 'cmd'), '@../cmd');
 });

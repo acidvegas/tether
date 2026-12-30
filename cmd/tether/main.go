@@ -26,6 +26,7 @@ const usage = `usage: tether <command> [args]
   uninstall [-yes]         take those out again
   run [--] [claude args]   start claude in a new tmux session and attach
   claude [claude args]     what typing claude runs: "run", or Claude Code itself for commands like claude update
+  qwen [qwen args]         the same with Qwen Code
   ls                       list live sessions
   attach <name>            attach to a live session
   kill <name>              end a live session
@@ -58,6 +59,8 @@ func main() {
 		err = cmdRun(os.Args[2:])
 	case "claude":
 		err = cmdClaude(os.Args[2:])
+	case "qwen":
+		err = cmdQwen(os.Args[2:])
 	case "ls":
 		err = cmdLs()
 	case "attach":
@@ -100,13 +103,18 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
+	return runSession(claudeArgv(claude, args...), args)
+}
+
+// runSession starts argv in a new session here and attaches to it. args are the ones that were typed.
+func runSession(argv, args []string) error {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return err
 	}
 
 	tty := term.IsTerminal(int(os.Stdin.Fd()))
-	if live := liveResumeTarget(cwd, args, tty); live != "" {
+	if live := liveResumeTarget(cwd, argvAgent(argv), args, tty); live != "" {
 		fmt.Fprintf(os.Stderr, "tether: that conversation is already open in %s, attaching to it\n", live)
 		if !tty {
 			fmt.Println(live)
@@ -115,7 +123,7 @@ func cmdRun(args []string) error {
 		return execAttach(live)
 	}
 
-	name, err := newSession(cwd, claudeArgv(claude, args...))
+	name, err := newSession(cwd, argv)
 	if err != nil {
 		return err
 	}
@@ -130,7 +138,7 @@ func cmdRun(args []string) error {
 // conversation that is already running: --resume <id> and --continue are matched against the session
 // ids the hooks recorded. A bare --resume opens Claude's own picker, so the conversation isn't known
 // yet; in a terminal, the sessions already live in this directory are offered first.
-func liveResumeTarget(cwd string, args []string, tty bool) string {
+func liveResumeTarget(cwd, agent string, args []string, tty bool) string {
 	id, bare, cont := resumeArgs(args)
 	if !bare && !cont && id == "" {
 		return ""
@@ -141,7 +149,7 @@ func liveResumeTarget(cwd string, args []string, tty bool) string {
 	}
 	states := readStates()
 	if cont {
-		id = newestTranscriptID(cwd)
+		id = newestTranscriptID(cwd, agent)
 	}
 	if id != "" {
 		for _, s := range live {
@@ -156,7 +164,7 @@ func liveResumeTarget(cwd string, args []string, tty bool) string {
 	}
 	var here []Session
 	for _, s := range live {
-		if s.Cwd == cwd {
+		if s.Cwd == cwd && strings.HasPrefix(s.Name, agent+"-") {
 			here = append(here, s)
 		}
 	}
@@ -208,9 +216,13 @@ func resumeArgs(args []string) (id string, bare, cont bool) {
 }
 
 // newestTranscriptID is the conversation --continue would pick: the newest transcript of this directory.
-// Claude names a directory's project folder after its path with every non-alphanumeric byte as "-".
-func newestTranscriptID(cwd string) string {
-	dir := filepath.Join(projectsDir(), regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(cwd, "-"))
+// Both name a directory's project folder after its path with every non-alphanumeric byte as "-".
+func newestTranscriptID(cwd, agent string) string {
+	project := regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(cwd, "-")
+	dir := filepath.Join(projectsDir(), project)
+	if agent == "qwen" {
+		dir = filepath.Join(qwenProjectsDir(), project, "chats")
+	}
 	files, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
 	var newest string
 	var at time.Time

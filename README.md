@@ -56,6 +56,7 @@ Every interactive Claude Code session runs inside its own tmux session, and a sm
 - **App icon shortcuts**: long-press the installed app's icon for a new session or the one waiting on you.
 - **Share into a session** from other apps (Android WebAPK installs): the text lands in the message box, never sent for you.
 - **Turn edits**: a folded card of the files a turn changed, each opening its diff, and "Ask about this line" from a diff.
+- **[Qwen Code](https://tether.acid.vegas/docs.html#qwen)** sessions next to your Claude ones, with the same chat, cards and alerts.
 - **25 themes**, for the whole app or a different one per session.
 - **Passkeys**: sign in with Face ID, a fingerprint or a YubiKey, or just a PIN.
 - **Private by default**: one self-hosted binary that only your own computer can reach until you say otherwise, nothing from a CDN.

@@ -105,6 +105,15 @@ func parseReply(key []byte, s string) (reply, error) {
 	return reply{kind: f[1], name: f[2], id: f[3], n: n, hash: f[5]}, nil
 }
 
+// promptCall is the id of the call a prompt's buttons are for, and whether it still waits. Qwen Code can
+// ask about several calls in a row, so there it goes by the screen.
+func promptCall(p Prompt, path string) (string, bool) {
+	if p.qwen {
+		return p.key(), true
+	}
+	return pendingTool(path)
+}
+
 // pushActions are the buttons for a session's "needs you" alert: up to two options of a single
 // question plus one that opens the session to type an answer, or Approve / Always / Deny for a
 // permission prompt or plan approval on screen. None when no reply topic is set up.
@@ -129,7 +138,7 @@ func pushActions(cfg map[string]string, name string) []map[string]any {
 		if !ok {
 			return nil
 		}
-		if ask, ok := pendingAsk(path); ok {
+		if ask, ok := sessionAsk(name, path); ok {
 			if len(ask.Questions) != 1 || ask.Questions[0].MultiSelect {
 				return nil // several questions or several picks: answer them in the session
 			}
@@ -147,8 +156,8 @@ func pushActions(cfg map[string]string, name string) []map[string]any {
 			}
 			return acts
 		}
-		id, waiting := pendingTool(path)
-		if p, ok := panePrompt(name); ok && waiting && !p.trust {
+		p, ok := panePrompt(name)
+		if id, waiting := promptCall(p, path); ok && waiting && !p.trust {
 			var yes, always, no []map[string]any
 			for i, o := range p.Options {
 				l := strings.ReplaceAll(strings.ToLower(o.Label), "’", "'") // Claude Code writes "don’t"
@@ -334,14 +343,14 @@ func (s *server) answerReply(r reply) (string, error) {
 		if labelHash(label) != r.hash {
 			return "", errStale
 		}
-		keys, err := answerKeys(ask.Questions, []Answer{{Choices: []int{r.n}}})
+		keys, err := sessionAnswerKeys(r.name, ask.Questions, []Answer{{Choices: []int{r.n}}})
 		if err != nil {
 			return "", err
 		}
 		return label, s.answerAsk(r.name, path, ask.ID, keys)
 	}
-	id, waiting := pendingTool(path)
 	p, ok := panePrompt(r.name)
+	id, waiting := promptCall(p, path)
 	if !waiting || id != r.id || !ok || p.trust || r.n > len(p.Options) || labelHash(p.Options[r.n-1].Label) != r.hash {
 		return "", errStale
 	}

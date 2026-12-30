@@ -148,6 +148,9 @@ type loginScreen struct {
 // addLogin puts Claude Code's sign-in on a chat response: its screen while /login runs, or the
 // offer to sign in when the last turn failed on an expired login. It reports whether it did.
 func addLogin(resp map[string]any, name, path string) bool {
+	if isQwen(name) {
+		return false
+	}
 	if sc, ok := readLoginScreen(name); ok && !sc.Signed {
 		resp["state"] = "waiting"
 		if sc.Menu != nil {

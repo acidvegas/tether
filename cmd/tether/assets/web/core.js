@@ -29,6 +29,10 @@ const KEYS = {
 };
 const ARROWS = { up: 'A', down: 'B', right: 'C', left: 'D' };
 
+// Sessions are named after what they run: claude-<dir>-<n>, or qwen-<dir>-<n> for Qwen Code.
+const isQwen = (name) => name.startsWith('qwen-');
+const agentName = (name) => (isQwen(name) ? 'Qwen' : 'Claude');
+
 let live = [];
 let recent = [];
 let pollTimer = null;
