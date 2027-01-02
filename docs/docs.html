@@ -348,8 +348,17 @@ NTFY_REPLY_TOKEN=tk_...</code></pre>
 			<li><b>Sessions:</b> the live ones are listed, the newest first. They're the same ones as in the web UI and your terminal, so you can go on anywhere.</li>
 			<li><b>Permission prompts</b> show what Claude wants to run or change, with yes and no. One that is too long says <b>CUT SHORT</b> first: read all of it in Tether before you allow it. Yes for good is only in Tether.</li>
 			<li><b>Questions, plans</b> and the folder trust screen come as a question with Claude's options, except the ones that also allow what comes later, like accepting every edit. You can also answer in your own words, and say what to change in a plan.</li>
+			<li><b>Speaking:</b> press and hold a touchpad, without a tap before it, and keep holding while you talk. The glasses call it "tap &amp; hold", but a tap and then a hold opens the menu. If holding opens the menu too, use the other temple, or set <b>Custom Touchpad</b> to <b>None</b> in the Even Realities app, under Settings → Gesture Customization → Long-press → Glasses.</li>
 			<li><b>Messages</b> sent while Claude works wait for the turn to end. While Claude waits for an answer, give that first.</li>
 			<li><b>New sessions</b> start in the folder of the newest one, or in the <code>-root</code> folder when there is none, unless the app sends another folder under it.</li>
+		</ul>
+		<h3>Away from home</h3>
+		<p>It works on any network, as your computer's Tailscale address is the same everywhere. You need nothing of what the Even Realities app suggests for this: <code>even-terminal</code> would run next to Tether without its limits, and <code>--cloud</code> or a tunnel sends your sessions through somebody else's servers.</p>
+		<ul>
+			<li><b>Keep Tailscale on:</b> on an iPhone, turn on <a href="https://tailscale.com/docs/features/client/ios-vpn-on-demand">VPN On Demand</a> in the Tailscale app. On Android, turn on <b>Always-on VPN</b> for Tailscale in the phone's VPN settings.</li>
+			<li><b>Keep the computer signed in:</b> Tailscale signs a device out after 180 days. For a computer that stays at home you can pick <a href="https://tailscale.com/docs/features/access-control/key-expiry">Disable Key Expiry</a> on Tailscale's Machines page. Leave it on for your phone, which is easier to lose.</li>
+			<li><b>The "auth token"</b> the app asks for is the one <code>tether glasses</code> shows. It isn't a Tailscale auth key, which starts with <code>tskey-</code> and lets whoever has it add a device to your network: never give that to an app. You don't need <a href="https://tailscale.com/docs/features/tags">tags</a> either, and Tailscale says not to use them for phones.</li>
+			<li><b>Other apps on your phone</b> can use the connection too, and Tailscale lets every device reach every other one until you change that. To limit it, replace the rule that allows everything in your <a href="https://tailscale.com/docs/features/access-control/grants">access rules</a> with ones that let your phone reach only the ports it needs on this computer: 3457 for the glasses and 443 for the web UI. Adding a rule next to it changes nothing.</li>
 		</ul>
 		<h3 id="glasses-privacy">What Even can see</h3>
 		<p>Terminal Mode is part of the Even Realities app, so that app can read everything it shows, and what you say is turned into text before Tether gets it. Tether can't change that, but it sends as little as it can:</p>
