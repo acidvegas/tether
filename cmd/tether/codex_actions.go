@@ -130,6 +130,17 @@ func (b *codexBridge) handleAction(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &a) {
 		return
 	}
+	if a.Kind == "side" {
+		w.Header().Set("Content-Type", "application/json")
+		http.NewResponseController(w).Flush()
+		answer, err := b.sideQuestion(r.Context(), a.Text)
+		if err != nil {
+			json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]string{"answer": answer})
+		return
+	}
 	waiter := make(chan codexWire, 1)
 	b.mu.Lock()
 	resume := b.resume
@@ -364,7 +375,7 @@ func (b *codexBridge) sendNextQueued() {
 	b.removeQueued(1)
 }
 
-func codexControl(ctx context.Context, name string, a codexAction, reply *json.RawMessage) error {
+func codexControl(ctx context.Context, name string, a codexAction, reply any) error {
 	if !isCodex(name) || !validName(name) {
 		return errors.New("unknown Codex session")
 	}
@@ -382,7 +393,12 @@ func codexControl(ctx context.Context, name string, a codexAction, reply *json.R
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{Transport: tr, Timeout: 12 * time.Second}).Do(req)
+	client := &http.Client{Transport: tr, Timeout: 12 * time.Second}
+	if a.Kind == "side" {
+		tr.ResponseHeaderTimeout = client.Timeout
+		client.Timeout = 0 // The side question has its own deadline after headers arrive.
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("Codex was unavailable: %w", err)
 	}

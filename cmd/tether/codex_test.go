@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,7 +11,87 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestCodexCommandDisplay(t *testing.T) {
+	for _, c := range []struct{ recorded, displayed string }{
+		{`/usr/bin/zsh -lc "printf '%s\n' \"\$HOME\" | sort"`, `printf '%s\n' "$HOME" | sort`},
+		{`/usr/bin/bash -lc 'printf '\''%s\n'\'' "hello world"'`, `printf '%s\n' "hello world"`},
+		{"/bin/sh -c 'printf first\nprintf second'", "printf first\nprintf second"},
+		{`/usr/bin/zsh -lc 'bash -c "echo hello"'`, `bash -c "echo hello"`},
+		{`/usr/bin/bash -lc 'echo "$1"' placeholder argument`, `/usr/bin/bash -lc 'echo "$1"' placeholder argument`},
+		{`/usr/bin/zsh -lc 'unclosed`, `/usr/bin/zsh -lc 'unclosed`},
+		{`git status`, `git status`},
+	} {
+		command, _ := json.Marshal(c.recorded)
+		record := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"command","name":"Bash","input":{"command":` + string(command) + `}}]}}`
+		got := transcriptEvents([]byte(record), 0, true)
+		if summary := strings.Join(strings.Fields(c.displayed), " "); len(got) != 1 || got[0].Code != c.displayed || got[0].Summary != summary || got[0].Lang != "bash" {
+			t.Errorf("Codex command %q shown as %+v, want %q with Bash highlighting", c.recorded, got, c.displayed)
+		}
+		if got := transcriptEvents([]byte(record), 0, false); len(got) != 1 || got[0].Code != c.recorded {
+			t.Errorf("non-Codex command %q shown as %+v", c.recorded, got)
+		}
+	}
+}
+
+func TestCodexSideQuestionDuringMainTurn(t *testing.T) {
+	bridge, app := net.Pipe()
+	t.Cleanup(func() { bridge.Close(); app.Close() })
+	app.SetDeadline(time.Now().Add(5 * time.Second))
+	b := &codexBridge{up: bridge, ctx: t.Context(), thread: "parent", turn: "main-turn", busy: true, waiters: make(map[string]chan codexWire)}
+	go b.readApp(bridge, func() {})
+	record := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		b.handleAction(record, httptest.NewRequest(http.MethodPost, "/action", strings.NewReader(`{"kind":"side","text":"Where was the setting?"}`)))
+	}()
+	decoder, encoder := json.NewDecoder(app), json.NewEncoder(app)
+	request := func(method string) codexWire {
+		t.Helper()
+		var wire codexWire
+		if err := decoder.Decode(&wire); err != nil || wire.Method != method {
+			t.Fatalf("want %s, got %s (%v)", method, wire.Method, err)
+		}
+		return wire
+	}
+	send := func(wire codexWire) {
+		t.Helper()
+		if err := encoder.Encode(wire); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fork := request("thread/fork")
+	var params struct {
+		ThreadID, Sandbox, ApprovalPolicy string
+		Ephemeral, ExcludeTurns           bool
+	}
+	if err := json.Unmarshal(fork.Params, &params); err != nil || params.ThreadID != "parent" || !params.Ephemeral || !params.ExcludeTurns || params.Sandbox != "read-only" || params.ApprovalPolicy != "never" {
+		t.Fatalf("invalid side fork %s (%v)", fork.Params, err)
+	}
+	send(codexWire{ID: fork.ID, Result: json.RawMessage(`{"thread":{"id":"child","ephemeral":true}}`)})
+	start := request("turn/start")
+	if !bytes.Contains(start.Params, []byte(`"threadId":"child"`)) || !bytes.Contains(start.Params, []byte("Where was the setting?")) {
+		t.Fatalf("invalid side input %s", start.Params)
+	}
+	send(codexWire{ID: start.ID, Result: json.RawMessage(`{"turn":{"id":"side-turn"}}`)})
+	send(codexWire{Method: "item/completed", Params: json.RawMessage(`{"threadId":"child","item":{"type":"agentMessage","text":"In the config file."}}`)})
+	send(codexWire{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"child","turn":{"id":"side-turn","status":"completed"}}`)})
+	unsubscribe := request("thread/unsubscribe")
+	if string(unsubscribe.Params) != `{"threadId":"child"}` {
+		t.Fatalf("unexpected unsubscribe target %s", unsubscribe.Params)
+	}
+	send(codexWire{ID: unsubscribe.ID, Result: json.RawMessage(`{}`)})
+	<-done
+	if record.Code != http.StatusOK || strings.TrimSpace(record.Body.String()) != `{"answer":"In the config file."}` {
+		t.Fatalf("side response %d %s", record.Code, record.Body)
+	}
+	if b.thread != "parent" || b.turn != "main-turn" || !b.busy || len(b.sides) != 0 {
+		t.Fatal("side question affected the main turn or was not cleaned up")
+	}
+}
 
 func TestHandleNewCodex(t *testing.T) {
 	root := t.TempDir()

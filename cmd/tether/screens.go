@@ -573,6 +573,23 @@ func (s *server) handleSide(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("type a question"), http.StatusBadRequest)
 		return
 	}
+	if isCodex(req.Name) {
+		if _, ok := s.liveSessionNamed(req.Name); !ok {
+			httpError(w, errors.New("unknown session"), http.StatusNotFound)
+			return
+		}
+		var reply struct{ Answer, Error string }
+		err := codexControl(r.Context(), req.Name, codexAction{Kind: "side", Text: req.Text}, &reply)
+		if err == nil && reply.Error != "" {
+			err = errors.New(reply.Error)
+		}
+		if err != nil {
+			httpError(w, err, http.StatusBadGateway)
+			return
+		}
+		writeJSON(w, map[string]string{"answer": reply.Answer})
+		return
+	}
 	if _, ok := s.hookSessionNamed(req.Name); !ok {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
 		return

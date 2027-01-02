@@ -442,7 +442,17 @@ func transcriptEvents(line []byte, at int64, codex bool) []ChatEvent {
 			json.Unmarshal(b.Input, &in)
 			events = append(events, ChatEvent{K: "ask", ID: b.ID, Questions: in.Questions, Async: in.Async})
 		case b.Type == "tool_use":
-			events = append(events, toolEvent(b.ID, b.Name, b.Input))
+			ev := toolEvent(b.ID, b.Name, b.Input)
+			if codex && b.Name == "Bash" {
+				var in struct{ Command string }
+				if json.Unmarshal(b.Input, &in) == nil {
+					if command, ok := codexShellCommand(in.Command); ok {
+						ev.Code = clip(command, chatCodeMax)
+						ev.Summary = clip(strings.Join(strings.Fields(command), " "), 140)
+					}
+				}
+			}
+			events = append(events, ev)
 		case b.Type == "tool_result":
 			text := resultText(b.Content)
 			ev := ChatEvent{K: "result", ID: b.ToolUseID, Text: clip(text, chatResultMax), Error: b.IsError}
@@ -483,6 +493,20 @@ func appendUser(events []ChatEvent, e ChatEvent) []ChatEvent {
 		return events
 	}
 	return append(events, e)
+}
+
+// Codex includes its launcher in recorded commands. Unwrap one layer for display.
+func codexShellCommand(command string) (string, bool) {
+	args, err := shellSplit(command)
+	if err != nil || len(args) != 3 || (args[1] != "-lc" && args[1] != "-c") || args[2] == "" {
+		return "", false
+	}
+	switch filepath.Base(args[0]) {
+	case "zsh", "bash", "sh":
+		return args[2], true
+	default:
+		return "", false
+	}
 }
 
 // toolEvent is a tool call as the chat shows it.

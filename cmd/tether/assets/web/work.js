@@ -194,7 +194,7 @@ $('side-form').onsubmit = async (e) => {
 	if (!text || send.disabled) return;
 	send.disabled = true;
 	box.className = 'side-answer';
-	box.textContent = 'Claude is answering…';
+	box.textContent = isCodex(name) ? 'Codex is answering…' : 'Claude is answering…';
 	try {
 		const { answer } = await api('/api/side', { name, text }, 90000);
 		if ($('side-dialog').session !== name) { send.disabled = false; return; }

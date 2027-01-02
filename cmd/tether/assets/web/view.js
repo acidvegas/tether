@@ -38,7 +38,7 @@ async function openView(name) {
 	$('view').hidden = false;
 	const codex = isCodex(name);
 	$('view').classList.toggle('codex', codex);
-	$('side-item').hidden = codex || isQwen(name);
+	$('side-item').hidden = isQwen(name);
 	$('car-item').hidden = isQwen(name);
 	giveTheme(name);
 	applyTheme(themeId(name));
@@ -468,7 +468,7 @@ $('compose').onsubmit = (e) => {
 		else openSwitchSheet(v, prefill);
 		return;
 	}
-	const side = !v.codex && !files.length && !carOn(v.name) && !isQwen(v.name) && /^\/btw(?:\s+([\s\S]*))?$/.exec(typed.trim());
+	const side = !files.length && !carOn(v.name) && !isQwen(v.name) && (v.codex ? /^\/side(?:\s+([\s\S]*))?$/ : /^\/btw(?:\s+([\s\S]*))?$/).exec(typed.trim());
 	if (side) { // its answer isn't part of the chat
 		input.value = '';
 		saveDraft();

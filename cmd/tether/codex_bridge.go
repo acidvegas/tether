@@ -45,6 +45,7 @@ type codexBridge struct {
 	ctx          context.Context
 	calls        map[string]string
 	waiters      map[string]chan codexWire
+	sides        map[string]*codexSide
 	next         uint64
 	thread       string
 	settings     codexThreadSettings
@@ -269,6 +270,10 @@ func (b *codexBridge) readApp(down io.Reader, stop func()) {
 				}
 			}
 			waiter <- m
+			b.mu.Unlock()
+			continue
+		}
+		if b.observeSide(m) {
 			b.mu.Unlock()
 			continue
 		}
