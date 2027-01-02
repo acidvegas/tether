@@ -52,7 +52,7 @@ const (
 	pushError  = "error"  // an API error or the safeguards stopped Claude
 	pushLogin  = "login"  // Claude Code's login expired or is about to
 	pushOnline = "online" // tether can be reached again
-	pushPIN    = "pin"    // wrong PINs locked sign-in
+	pushPIN    = "pin"    // wrong PINs locked sign-in, or something about who uses the glasses
 )
 
 var pushKinds = []string{pushNeeds, pushDone, pushError, pushLogin, pushOnline, pushPIN}
@@ -236,9 +236,13 @@ func cmdPush(args []string) {
 		data, _ := io.ReadAll(io.LimitReader(os.Stdin, 64<<10))
 		body = string(data)
 	}
-	msg := pushMsg(cfg, kind, args[0], args[1], body)
+	title, private := args[1], args[0] != "" && isPrivate(args[0])
+	if private {
+		title, body = privateAlert(args[0], title, body)
+	}
+	msg := pushMsg(cfg, kind, args[0], title, body)
 	if len(args) == 4 && args[3] == "buttons" && args[0] != "" {
-		if acts := pushActions(cfg, args[0]); len(acts) > 0 {
+		if acts := pushActions(cfg, args[0]); len(acts) > 0 && !private { // they say what it asks
 			msg["actions"] = acts
 		}
 		msg["sequence_id"] = pushSeq(args[0]) // a "needs you" alert: deleted once answered

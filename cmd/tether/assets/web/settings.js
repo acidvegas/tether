@@ -53,7 +53,7 @@ const SERVERS = {
 };
 
 // The kinds of alert, as the server names them.
-const ALERT_KINDS = [['needs', 'Claude needs you'], ['done', 'Claude finished'], ['error', 'Claude stopped on an error'], ['login', 'Login expired or about to'], ['online', 'Tether is back online'], ['pin', 'Too many wrong PINs']];
+const ALERT_KINDS = [['needs', 'Claude needs you'], ['done', 'Claude finished'], ['error', 'Claude stopped on an error'], ['login', 'Login expired or about to'], ['online', 'Tether is back online'], ['pin', 'Wrong PINs, and who pairs glasses']];
 
 // A switch per kind of alert; each applies at once.
 function alertKinds(data) {

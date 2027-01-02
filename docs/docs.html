@@ -62,6 +62,7 @@
 		<a href="#voice">Server voice</a>
 		<a href="#stt">Server transcription</a>
 		<a href="#ntfy">Phone alerts</a>
+		<a href="#glasses">Even G2 glasses</a>
 		<a href="#pin">PIN lock</a>
 		<a href="#passkeys">Passkeys and YubiKeys</a>
 		<p>Reference</p>
@@ -162,6 +163,7 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 			<tr><td><code>tether update</code></td><td>get the newest release and restart the web UI with it</td></tr>
 			<tr><td><code>tether key</code></td><td>list the <a href="#passkeys">passkeys</a>; <code>--code</code> makes a one-time code to sign in without one, <code>--remove 1</code> removes the first</td></tr>
 			<tr><td><code>tether pin</code></td><td>set the PIN; <code>--clear</code> removes it, <code>--signout</code> signs every device out</td></tr>
+			<tr><td><code>tether glasses</code></td><td>pair <a href="#glasses">Even G2 glasses</a>: shows the QR code to scan. <code>--new</code> makes another code for another phone, <code>--off</code> turns it off</td></tr>
 			<tr><td><code>tether hook</code></td><td>record session state, called by the hooks</td></tr>
 			<tr><td><code>tether limits</code></td><td>record usage from the status line</td></tr>
 			<tr><td><code>tether push</code></td><td>send one phone alert, started by the hook</td></tr>
@@ -327,7 +329,61 @@ NTFY_REPLY_TOKEN=tk_...</code></pre>
 		<p>With a reply topic, alerts get <b>Approve</b>, <b>Always</b> and <b>Deny</b> buttons, or the first options of a question. Tether reads the reply topic over its own outbound connection, so nothing has to reach Tether from the phone. Replies are signed and only act on the exact prompt that is still waiting. Give <code>NTFY_TOKEN</code> read access to the reply topic, and keep <code>NTFY_REPLY_TOKEN</code> write-only, since it travels inside every alert. Anyone who can read the alerts can press their buttons, so use a topic only you can read, not an open one on a public server.</p>
 		<p>No alert is sent for a session you are looking at right now (Tether on screen on a phone, or the focused window on a desktop). Once a prompt is answered, from Tether, the alert buttons or the terminal, its alert is deleted from the topic and the phone; this needs ntfy server 2.16 or later. A newer alert for the same session replaces the older one.</p>
 		<p>The switch next to Reset in Settings → Notifications → Ntfy turns them all off without touching the file, and <b>Send me</b> picks which kinds you get.</p>
-		<p>Finished turns have the default priority (3), and everything else is high (4). Questions, errors and finished turns each carry their own tag, so you can tune them separately in the ntfy app; login, back-online and PIN alerts keep the default tag.</p>
+		<p>Finished turns have the default priority (3), and everything else is high (4). Questions, errors and finished turns each carry their own tag, so you can tune them separately in the ntfy app; login, back-online, PIN and glasses alerts keep the default tag.</p>
+
+		<h2 id="glasses">Even G2 glasses</h2>
+		<p>With <a href="https://www.evenrealities.com/">Even Realities G2</a> glasses you can read your sessions, answer Claude and give it something new to do, without taking out your phone. It uses the <a href="https://www.evenrealities.com/terminal">Terminal Mode</a> of the Even Realities app, so there's no app to install on the glasses. Everything goes between your phone and your computer over Tailscale: nothing is open to the internet, and there's no other server in between.</p>
+		<p>Tether speaks the same protocol as Even's own <code>even-terminal</code>, so it needs nothing of Even's on your computer. What goes to the glasses does pass through Even's app on your phone: see <a href="#glasses-privacy">what Even can see</a>.</p>
+		<ol>
+			<li>Install Tether on the computer Claude Code runs on, as <a href="#install">above</a>, and check that it opens there.</li>
+			<li>Install <a href="https://tailscale.com">Tailscale</a> on that computer and on your phone, sign in to both with the same account and leave it on.</li>
+			<li>Pair your glasses with your phone in the Even Realities app, and turn on <b>Terminal Mode</b> in its settings.</li>
+			<li>On the computer, run this. It shows a QR code:
+<pre><code>tether glasses</code></pre></li>
+			<li>Scan the code in the app's Terminal Mode, and pick <b>Claude</b> as the agent. Without a camera at hand, type in the address and token under the code.</li>
+			<li>Open Terminal Mode on the glasses and pick a session, or start one.</li>
+		</ol>
+		<h3>What you can do</h3>
+		<ul>
+			<li><b>Sessions:</b> the live ones are listed, the newest first. They're the same ones as in the web UI and your terminal, so you can go on anywhere.</li>
+			<li><b>Permission prompts</b> show what Claude wants to run or change, with yes and no. One that is too long says <b>CUT SHORT</b> first: read all of it in Tether before you allow it. Yes for good is only in Tether.</li>
+			<li><b>Questions, plans</b> and the folder trust screen come as a question with Claude's options, except the ones that also allow what comes later, like accepting every edit. You can also answer in your own words, and say what to change in a plan.</li>
+			<li><b>Speaking:</b> press and hold a touchpad, without a tap before it, and keep holding while you talk. The glasses call it "tap &amp; hold", but a tap and then a hold opens the menu. If holding opens the menu too, use the other temple, or set <b>Custom Touchpad</b> to <b>None</b> in the Even Realities app, under Settings → Gesture Customization → Long-press → Glasses.</li>
+			<li><b>Messages</b> sent while Claude works wait for the turn to end. While Claude waits for an answer, give that first.</li>
+			<li><b>New sessions</b> start in the folder of the newest one, or in the <code>-root</code> folder when there is none, unless the app sends another folder under it.</li>
+		</ul>
+		<h3>Away from home</h3>
+		<p>It works on any network, as your computer's Tailscale address is the same everywhere. You need nothing of what the Even Realities app suggests for this: <code>even-terminal</code> would run next to Tether without its limits, and <code>--cloud</code> or a tunnel sends your sessions through somebody else's servers.</p>
+		<ul>
+			<li><b>Keep Tailscale on:</b> on an iPhone, turn on <a href="https://tailscale.com/docs/features/client/ios-vpn-on-demand">VPN On Demand</a> in the Tailscale app. On Android, turn on <b>Always-on VPN</b> for Tailscale in the phone's VPN settings.</li>
+			<li><b>Keep the computer signed in:</b> Tailscale signs a device out after 180 days. For a computer that stays at home you can pick <a href="https://tailscale.com/docs/features/access-control/key-expiry">Disable Key Expiry</a> on Tailscale's Machines page. Leave it on for your phone, which is easier to lose.</li>
+			<li><b>The "auth token"</b> the app asks for is the one <code>tether glasses</code> shows. It isn't a Tailscale auth key, which starts with <code>tskey-</code> and lets whoever has it add a device to your network: never give that to an app. You don't need <a href="https://tailscale.com/docs/features/tags">tags</a> either, and Tailscale says not to use them for phones.</li>
+			<li><b>Other apps on your phone</b> can use the connection too, and Tailscale lets every device reach every other one until you change that. To limit it, replace the rule that allows everything in your <a href="https://tailscale.com/docs/features/access-control/grants">access rules</a> with ones that let your phone reach only the ports it needs on this computer: 3457 for the glasses and 443 for the web UI. Adding a rule next to it changes nothing.</li>
+		</ul>
+		<h3 id="glasses-privacy">What Even can see</h3>
+		<p>Terminal Mode is part of the Even Realities app, so that app can read everything it shows, and what you say is turned into text before Tether gets it. Tether can't change that, but it sends as little as it can:</p>
+		<ul>
+			<li><b>Sent:</b> the project's name, your messages, Claude's replies, plans and questions, a line for each thing it does, and the commands you're asked to allow.</li>
+			<li><b>Not sent:</b> what commands and tools put out, the folders your projects are in, the computer's name, your account and Claude Code's version. Your home folder is written as <code>~</code>.</li>
+			<li><b>Passwords and keys</b> show as <code>[hidden]</code> when they look like one: the keys of known services, passwords in addresses and commands, and private keys. This can't catch everything, so don't count on it.</li>
+			<li><b>Private sessions:</b> open a session in Tether and pick <b>Hide from glasses</b> in its menu. The glasses then only say that there is a private session, and when Claude needs you or has finished. You read and answer it in Tether. It stays private when you resume it later. Its <a href="#ntfy">phone alerts</a> say no more than that either.</li>
+		</ul>
+		<p>In the Even Realities app, turn off sharing usage data, cloud backup and AI memory. Glasses can show your phone's notifications too, and for that the app reads them: turn that off for ntfy and your browser if your alerts shouldn't go there. Type what nobody else should hear or read in Tether, don't say it to the glasses.</p>
+		<h3>Who can use it</h3>
+		<p>The first phone that connects with the code is the only one that can: Tether remembers its Tailscale address and refuses every other device, also when it has the right code. Five wrong codes lock a device out for 15 minutes, longer each time. A new pairing, another device with your code and wrong codes each send a <a href="#ntfy">phone alert</a>.</p>
+		<p>The paired phone can type into Claude without the <a href="#pin">PIN</a> or a <a href="#passkeys">passkey</a>, so lock it, and don't share a picture of the code before you've used it. Messages that start with <code>!</code>, which Claude Code runs without asking, are refused.</p>
+		<h3>Turning it off, or another phone</h3>
+		<p><code>tether glasses --off</code> closes the port and unpairs the phone. <code>tether glasses --new</code> unpairs it and makes a new code: use it for a new phone, or when you lose yours. Running it without options shows the same code again, for the same phone. With more than one computer, give each a name for the app with <code>-name</code>.</p>
+		<h3>If it doesn't connect</h3>
+		<ul>
+			<li><b>"no Tailscale address":</b> Tailscale isn't running on the computer, or not signed in. Run <code>tailscale up</code>, then <code>tether glasses</code> again.</li>
+			<li><b>"nothing answers":</b> the web UI isn't running, or is still the version from before. Run <code>systemctl --user restart tether</code>, or on macOS <code>launchctl kickstart -k gui/$(id -u)/tether</code>, and look in its log.</li>
+			<li><b>The app can't reach it:</b> turn on Tailscale on the phone and open the address under the code in the phone's browser. It should say that Tether answers glasses there. If not, a firewall on the computer may block port 3457, or your Tailscale access rules do.</li>
+			<li><b>"Unauthorized":</b> the code is from before a <code>--new</code> or <code>--off</code>. Scan the one <code>tether glasses</code> shows now.</li>
+			<li><b>"Another phone is paired":</b> the code was used on another device first, or your phone was added to Tailscale again and has a new address. Run <code>tether glasses --new</code> and scan the new code.</li>
+			<li><b>Windows:</b> Tailscale runs outside WSL there. In PowerShell, run <code>tailscale ip -4</code> for the address and <code>tailscale serve --bg --tcp 3457 tcp://localhost:3457</code>. Then in Ubuntu, with that address: <code>tether glasses -listen 127.0.0.1:3457 -url http://100.x.y.z:3457</code>. Every device looks the same to Tether there, so it can't keep to one phone: keep the code to yourself. <i>(Not tested on a real Windows computer yet.)</i></li>
+		</ul>
+		<p>Tether only listens for glasses on the computer's Tailscale address or on the computer itself, never on your home network: the app connects without HTTPS, and Tailscale is what encrypts it.</p>
 
 		<h2 id="pin">PIN lock</h2>
 		<p>Run <code>tether pin</code> to set a 4-12 digit PIN. Each device enters it once and stays signed in for 30 days of use. Five wrong PINs lock sign-in for 15 minutes, then for twice as long each time it happens again, up to 4 hours, and send a phone alert. Setting the PIN again on the machine ends a lockout. <code>tether pin --clear</code> turns it off and <code>tether pin --signout</code> signs every device out. Only a salted hash is stored; if that file can't be read, sign-in is refused rather than the lock turning off.</p>
@@ -365,6 +421,7 @@ NTFY_REPLY_TOKEN=tk_...</code></pre>
 		<h2 id="security">Security</h2>
 		<ul>
 			<li>The web UI only listens on the computer itself, or on a mode-600 Unix socket. On a TCP port, unknown <code>Host</code> headers are refused to block DNS rebinding, and an address other machines can reach needs a PIN (<code>-insecure</code> skips that).</li>
+			<li><a href="#glasses">Glasses</a> have a port of their own, off until you run <code>tether glasses</code>. It's only on the computer's Tailscale address, everything on it needs the random token from the pairing code, and only the phone that paired first gets in. They can't allow anything for good, and get <a href="#glasses-privacy">no more than they need</a>.</li>
 			<li>API calls, POSTs and WebSockets must come from the same origin, so another page in your browser can't drive a session.</li>
 			<li><code>/share</code> is accepted only when the browser itself started it (<code>Sec-Fetch-Site: none</code>, or <code>same-origin</code> once signed in), so links from other websites are dropped. A browser may count a link opened from another app, such as email or chat, as one it started, so always read shared text before sending it.</li>
 			<li>Strict Content Security Policy and no third-party assets. Session names are validated and tmux runs without a shell.</li>
@@ -387,9 +444,12 @@ NTFY_REPLY_TOKEN=tk_...</code></pre>
 			<tr><td><code>~/.local/state/tether/limits.json</code></td><td>plan usage from <code>tether limits</code></td></tr>
 			<tr><td><code>~/.local/state/tether/watching/</code></td><td>sessions a focused page is looking at, so their phone alerts are held</td></tr>
 			<tr><td><code>~/.local/state/tether/pushed/</code></td><td>sessions whose phone alert is still out, deleted once answered</td></tr>
+			<tr><td><code>~/.local/state/tether/private/</code>, <code>private-chats/</code></td><td>sessions and chats that are kept off the <a href="#glasses-privacy">glasses</a></td></tr>
 			<tr><td><code>~/.local/state/tether/carlog</code></td><td>the steering wheel controls' debug log, written while they're on</td></tr>
 			<tr><td><code>~/.config/tether/pin</code></td><td>the PIN's salted hash</td></tr>
 			<tr><td><code>~/.config/tether/ntfy.env</code></td><td>phone alerts</td></tr>
+			<tr><td><code>~/.config/tether/glasses.env</code></td><td>the token <a href="#glasses">glasses</a> connect with</td></tr>
+			<tr><td><code>~/.config/tether/glasses-phone</code></td><td>the Tailscale address of the phone that is paired</td></tr>
 			<tr><td><code>~/.config/tether/tts.env</code></td><td>server voice</td></tr>
 			<tr><td><code>~/.config/tether/stt.env</code></td><td>server transcription</td></tr>
 			<tr><td><code>~/.config/tether/voice-style.md</code></td><td>car mode speaking style</td></tr>
@@ -405,7 +465,7 @@ node --test tests/js/</code></pre>
 		<p>Run this one after a Claude Code update. Tether reads prompts, the status line and the sign-in menu off Claude Code's screen, so new wording can break it. It drives the Claude Code you have installed against a fake API, in its own home folder and tmux server: no login, no usage, and your sessions aren't touched. It takes a few minutes and needs Go, Python, tmux and Claude Code. Add names to run only some checks, like <code>./tests/run.sh retry login</code>.</p>
 
 		<h2 id="credits">Credits</h2>
-		<p><a href="https://github.com/xtermjs/xterm.js">xterm.js</a>, <a href="https://github.com/markedjs/marked">marked</a>, <a href="https://github.com/cure53/DOMPurify">DOMPurify</a>, <a href="https://github.com/highlightjs/highlight.js">highlight.js</a>, <a href="https://github.com/JetBrains/JetBrainsMono">JetBrains Mono</a>, <a href="https://github.com/googlefonts/unbounded">Unbounded</a> and the file icons of <a href="https://github.com/material-extensions/vscode-material-icon-theme">Material Icon Theme</a>.</p>
+		<p><a href="https://github.com/xtermjs/xterm.js">xterm.js</a>, <a href="https://github.com/markedjs/marked">marked</a>, <a href="https://github.com/cure53/DOMPurify">DOMPurify</a>, <a href="https://github.com/highlightjs/highlight.js">highlight.js</a>, <a href="https://github.com/JetBrains/JetBrainsMono">JetBrains Mono</a>, <a href="https://github.com/googlefonts/unbounded">Unbounded</a>, <a href="https://github.com/rsc/qr">rsc.io/qr</a> and the file icons of <a href="https://github.com/material-extensions/vscode-material-icon-theme">Material Icon Theme</a>.</p>
 	</article>
 </div>
 

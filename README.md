@@ -53,6 +53,7 @@ Every interactive Claude Code session runs inside its own tmux session, and a sm
 - **Side questions** (`/btw`) answered in their own window, without interrupting Claude.
 - **Autocomplete** for slash commands (built-ins, skills, plugins) and for your project's files with `@`.
 - **Phone alerts** over ntfy when Claude needs you, finishes or stops on an error, with Approve and Deny buttons on the notification. Finished turns are quieter than the rest.
+- **Even G2 glasses**: read your sessions, answer Claude and send it messages from Even Realities glasses, over Tailscale. One phone only, with secrets hidden and private sessions kept off them.
 - **App icon shortcuts**: long-press the installed app's icon for a new session or the one waiting on you.
 - **Share into a session** from other apps (Android WebAPK installs): the text lands in the message box, never sent for you.
 - **Turn edits**: a folded card of the files a turn changed, each opening its diff, and "Ask about this line" from a diff.
@@ -75,6 +76,7 @@ Binaries are on the [releases page](https://github.com/acidvegas/tether/releases
 ## Setup
 
 - **From your phone**: install [Tailscale](https://tailscale.com) on both, run `tailscale serve --bg 3000` on the computer and open the address it prints. The [phone guide](https://tether.acid.vegas/docs.html#phone) goes step by step. Anyone who can reach Tether can type into Claude, so set a PIN with `tether pin`, or a passkey, if others can.
+- **From Even G2 glasses**: with Tailscale on both, run `tether glasses` on the computer and scan its code in the Even Realities app's Terminal Mode. The [glasses guide](https://tether.acid.vegas/docs.html#glasses) goes step by step.
 - **From a terminal**: `claude` starts inside tether if you said yes to that in `tether install`, for zsh and bash. Or use `tether run`.
 
 Everything else *(car mode voices, phone alerts, commands, security, [troubleshooting](https://tether.acid.vegas/docs.html#trouble))* is in the [docs](https://tether.acid.vegas/docs.html).
@@ -93,6 +95,7 @@ On a Mac, Firefox leaves full screen when you press Esc. To keep it in full scre
 - [marked](https://github.com/markedjs/marked) *(MIT)*, [DOMPurify](https://github.com/cure53/DOMPurify) *(Apache-2.0 / MPL-2.0)* and [highlight.js](https://github.com/highlightjs/highlight.js) *(BSD-3-Clause)*
 - [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) *(MIT; some of its file icons)*
 - [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) *(SIL Open Font License)*
+- [rsc.io/qr](https://github.com/rsc/qr) *(BSD-3-Clause)*
 - [Unbounded](https://github.com/googlefonts/unbounded) *(SIL Open Font License; Bold, cut down to the letters of the title)*
 
 ---

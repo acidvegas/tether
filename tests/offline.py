@@ -20,6 +20,8 @@ import shutil
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 
 try:
 	from playwright.async_api import Page, async_playwright
@@ -30,6 +32,7 @@ from fake_api import FakeAPI
 
 
 API_PORT = int(os.environ.get('TEST_API_PORT', 20002))
+GLASSES  = int(os.environ.get('TEST_GLASSES_PORT', 20003))
 PORT     = int(os.environ.get('TEST_PORT', 20001))
 REPO     = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOCKET   = 'tether-offline-test'
@@ -38,16 +41,18 @@ SOCKET   = 'tether-offline-test'
 class Bench:
 	'''A throwaway tether, Claude Code and browser page for the checks to use.'''
 
-	def __init__(self, api: FakeAPI, page: Page, root: str):
+	def __init__(self, api: FakeAPI, page: Page, root: str, env: dict):
 		'''
 		Keep what the checks need.
 
 		:param api: The fake API.
 		:param page: The browser page, as a phone.
 		:param root: The temporary folder everything lives in.
+		:param env: The environment tether runs in.
 		'''
 
 		self.api  = api
+		self.env  = env
 		self.name = ''
 		self.page = page
 		self.root = root
@@ -150,6 +155,76 @@ class Bench:
 				return found
 			await asyncio.sleep(0.2)
 		raise AssertionError(f'waited {seconds:g}s for {what}, found {found!r}')
+
+
+class Glasses:
+	'''The Even Realities app, as far as tether sees it.'''
+
+	def __init__(self, token: str):
+		'''
+		Keep the token from the pairing code.
+
+		:param token: The token.
+		'''
+
+		self.name  = ''
+		self.seen  = 0 # the last message looked at
+		self.token = token
+
+
+	async def ask(self, path: str, **data) -> tuple:
+		'''
+		Send one request and return its status and what came back.
+
+		:param path: The path, with its query.
+		:param data: What to post; nothing makes it a GET.
+		'''
+
+		def fetch() -> tuple:
+			request = urllib.request.Request(f'http://127.0.0.1:{GLASSES}{path}', data=json.dumps(data).encode() if data else None, headers={'Authorization': f'Bearer {self.token}', 'Content-Type': 'application/json'})
+			try:
+				with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=30) as response:
+					return response.status, json.load(response)
+			except urllib.error.HTTPError as error:
+				return error.code, json.load(error)
+
+		return await asyncio.to_thread(fetch)
+
+
+	async def message(self, kind: str, seconds: float = 25) -> dict:
+		'''
+		Wait for the session's next message of a kind and return it.
+
+		:param kind: Its type.
+		:param seconds: How long to wait.
+		'''
+
+		end = time.monotonic() + seconds
+		got = []
+		while time.monotonic() < end:
+			_, found = await self.ask(f'/api/messages?sessionId={self.name}&after={self.seen}')
+			for message in found['messages']:
+				self.seen = message['id']
+				got.append(message)
+				if message['type'] == kind:
+					return message
+			await asyncio.sleep(0.2)
+		raise AssertionError(f'waited {seconds:g}s for {kind}, got {got}')
+
+
+	async def send(self, text: str, **data):
+		'''
+		Send a message, starting a session when there is none yet.
+
+		:param text: The message.
+		:param data: More to post with it.
+		'''
+
+		if self.name:
+			data['sessionId'] = self.name
+		status, reply = await self.ask('/api/prompt', text=text, provider='claude', **data)
+		assert status == 202, f'the message was refused: {status} {reply}'
+		self.name = reply['sessionId']
 
 
 async def check_activity(bench: Bench):
@@ -342,6 +417,133 @@ async def check_mode(bench: Bench):
 	await switch('Manual')
 	await bench.page.locator('#perm-chip').wait_for(state='hidden', timeout=10_000)
 	assert 'manual mode on' in await bench.screen(), 'Claude Code is not back in manual mode'
+
+
+async def check_glasses(bench: Bench):
+	'''Paired glasses start a session, read it, answer its prompts and questions, and stop it, until they are turned off.'''
+
+	tether = os.path.join(bench.root, 'tether')
+	folder = os.path.join(bench.root, 'glasses') # new to Claude Code, so it asks whether to trust it
+	os.makedirs(folder)
+	out    = await run(tether, 'glasses', '-listen', f'127.0.0.1:{GLASSES}', '-url', 'http://100.64.0.1:3457', env=bench.env)
+	app    = Glasses(re.search(r'token\s+(\w+)', out)[1])
+	assert (await Glasses('wrong').ask('/api/providers'))[0] == 401, 'a wrong token gets in'
+	assert (await app.ask('/api/providers'))[1]['providers'] == [{'id': 'claude', 'displayName': 'Claude'}], 'Claude is not offered'
+
+	await app.send('-hello from my glasses', cwd=folder)
+	try:
+		request = await app.message('user_question')
+		assert (await app.ask('/api/question-response', sessionId=app.name, answer='Yes, I trust this folder', requestId=request['requestId']))[0] == 200, 'the folder could not be trusted'
+		assert (await app.message('user_prompt'))['text'] == '-hello from my glasses', 'the first message came out different'
+		assert (await app.message('text_delta'))['text'] == 'Done.', 'the reply is not there'
+		result = await app.message('result')
+		assert result['success'] and result['text'] == 'Done.', f'a wrong result: {result}'
+		assert (await app.ask(f'/api/status?sessionId={app.name}'))[1]['state'] == 'idle', 'not idle after a turn'
+		assert app.name in [session['id'] for session in (await app.ask('/api/sessions'))[1]['sessions']], 'the session is not listed'
+		assert [said['text'] for said in (await app.ask(f'/api/sessions/{app.name}/history'))[1]['history']] == ['-hello from my glasses', 'Done.'], 'the history is wrong'
+
+		for choice, there in {'allow': True, 'deny': False}.items():
+			bench.api.set(tool=('Bash', {'command': f'touch glasses-{choice}', 'description': 'Make a file'}))
+			await app.send(f'{choice} this')
+			request = await app.message('permission_request', 10)
+			assert request['toolName'] == 'Bash' and f'touch glasses-{choice}' in request['detail'], f'the prompt does not say what for: {request}'
+			assert (await app.ask('/api/prompt', sessionId=app.name, text='1'))[0] == 409, 'a message went into the menu'
+			assert (await app.ask('/api/permission-response', sessionId=app.name, decision=choice, requestId='stale'))[0] == 409, 'an answer to another prompt was taken'
+			assert [option['key'] for option in request['options']] == ['allow', 'deny'], f'something can be allowed for good: {request}'
+			assert (await app.ask('/api/permission-response', sessionId=app.name, decision='allowAlways', requestId=request['requestId']))[0] == 400, 'it was allowed for good'
+			status, reply = await app.ask('/api/permission-response', sessionId=app.name, decision=choice, requestId=request['requestId'])
+			assert status == 200, f'the answer was refused: {status} {reply}'
+			await app.message('result')
+			assert os.path.exists(os.path.join(folder, f'glasses-{choice}')) == there, f'{choice} did not do what it says'
+		bench.api.set()
+		await app.send('carry on') # the fake API calls no tool right after a refused one
+		await app.message('result')
+
+		colour = {'question': 'Which colour?', 'header': 'Colour', 'multiSelect': False, 'options': [{'label': 'Red', 'description': 'Warm'}, {'label': 'Blue', 'description': 'Cold'}]}
+		tools  = {'question': 'Which tools?', 'header': 'Tools', 'multiSelect': True, 'options': [{'label': 'Saw', 'description': ''}, {'label': 'Axe', 'description': ''}]}
+		for asked, answer, wanted in (([colour], {'Which colour?': 'Blue'}, ('Blue',)), ([colour], {'Colour': 'Green'}, ('Green',)), ([colour, tools], {'Which colour?': 'Red', 'Tools': 'Saw, Axe'}, ('Red', 'Saw', 'Axe'))):
+			bench.api.set(tool=('AskUserQuestion', {'questions': asked}))
+			await app.send('ask me')
+			request = await app.message('user_question')
+			assert [question['question'] for question in request['questions']] == [question['question'] for question in asked], f'wrong questions: {request}'
+			status, reply = await app.ask('/api/question-response', sessionId=app.name, answer=json.dumps(answer), requestId=request['requestId'])
+			assert status == 200, f'the answer was refused: {status} {reply}'
+			await app.message('result')
+			content = json.loads(bench.api.asked)['messages']
+			assert all(text in json.dumps(content[-2:]) for text in wanted), f'Claude did not get {wanted}: {content[-2:]}'
+
+		for _ in range(2): # manual, accept edits, plan
+			await run('tmux', '-L', SOCKET, 'send-keys', '-t', f'={app.name}:', 'BTab')
+			await asyncio.sleep(0.5)
+		bench.api.set()
+		await app.send('plan it')
+		await app.message('result')
+		plan = re.findall(r'/[\w/.-]+/plans/[\w-]+\.md', bench.api.asked)[-1] # where Claude Code wants the plan
+		os.makedirs(os.path.dirname(plan), exist_ok=True)
+		with open(plan, 'w') as file:
+			file.write('1. Build a "shed"\n')
+		bench.api.set(tool=('ExitPlanMode', {}))
+		for answer in ('use bricks', 'Yes, manually approve edits'):
+			await app.send('show me the plan')
+			assert (await app.message('text_delta'))['text'].startswith('1. Build a "shed"'), 'the plan is not there'
+			request = await app.message('user_question')
+			assert not any('auto' in option['label'] for option in request['questions'][0]['options']), f'later edits can be allowed too: {request}'
+			assert answer in [option['label'] for option in request['questions'][0]['options']] + ['use bricks'], f'the choices are wrong: {request}'
+			status, reply = await app.ask('/api/question-response', sessionId=app.name, answer=answer, requestId=request['requestId'])
+			assert status == 200, f'the answer was refused: {status} {reply}'
+			await app.message('result')
+			if answer == 'use bricks':
+				assert answer in bench.api.asked, 'Claude did not get what to change'
+				bench.api.set()
+				await app.send('carry on')
+				await app.message('result')
+				bench.api.set(tool=('ExitPlanMode', {}))
+
+		bench.api.set(delay=20)
+		await app.send('take your time')
+		await app.message('user_prompt')
+		assert (await app.ask('/api/interrupt', sessionId=app.name))[0] == 200, 'it could not be stopped'
+		assert not (await app.message('result', 10))['success'], 'a stopped turn counts as done'
+		bench.api.set()
+		await app.send('go on')
+		assert (await app.message('user_prompt'))['text'] == 'go on', 'the stopped message was sent again'
+		await app.message('result')
+
+		first, bench.name = bench.name, app.name
+		await bench.open()
+		await bench.page.locator('#view-state', has_text='idle').wait_for(timeout=10_000)
+		await bench.page.locator('#menu-btn').click()
+		await bench.page.locator('#private-item', has_text='Hide from glasses').click()
+		await bench.page.locator('.toast', has_text='Private').wait_for(timeout=5_000)
+		named    = app.name
+		sessions = (await app.ask('/api/sessions'))[1]['sessions']
+		app.name = next(session['id'] for session in sessions if session['title'] == 'Private session')
+		assert named not in json.dumps(sessions) and 'glasses' not in json.dumps(sessions), f'a private session has its name in the list: {sessions}'
+		assert (await app.ask('/api/prompt', sessionId=app.name, text='hi'))[0] == 409, 'a private session takes a message'
+		app.seen = 0
+		await app.ask(f'/api/status?sessionId={app.name}')
+		bench.api.set(tool=('Bash', {'command': 'touch very-secret', 'description': 'Make a secret file'}))
+		await bench.send('a secret')
+		assert 'needs you' in (await app.message('text_delta'))['text'], 'it does not say that Claude waits'
+		assert (await app.ask(f'/api/status?sessionId={app.name}'))[1]['state'] == 'awaiting', 'it does not wait'
+		assert (await app.ask('/api/permission-response', sessionId=app.name, decision='allow'))[0] == 409, 'a private prompt was answered'
+		await bench.pick('Yes')
+		assert 'has finished' in (await app.message('result'))['text'], 'it does not say that Claude has finished'
+		said = json.dumps((await app.ask(f'/api/messages?sessionId={app.name}'))[1])
+		assert 'secret' not in said and named not in said and 'Done.' not in said, f'a private session talks: {said}'
+		app.name = named
+		bench.name = first
+		await bench.home()
+	finally:
+		await run('tmux', '-L', SOCKET, 'kill-session', '-t', f'={app.name}', check=False)
+	await run(tether, 'glasses', '--off', env=bench.env)
+	for _ in range(30):
+		try:
+			await app.ask('/health')
+		except urllib.error.URLError:
+			return
+		await asyncio.sleep(0.2)
+	raise AssertionError('it still answers after it was turned off')
 
 
 async def check_joined(bench: Bench):
@@ -738,7 +940,7 @@ async def main(only: list) -> int:
 	:param only: Names of the checks to run; none runs them all.
 	'''
 
-	checks = {'trust': check_trust, 'permission': check_permission, 'question': check_question, 'activity': check_activity, 'mention': check_mention, 'side': check_side, 'todos': check_todos, 'agent': check_agent, 'rewind': check_rewind, 'connection': check_connection, 'ended': check_ended, 'retry': check_retry, 'errors': check_errors, 'stop': check_stop, 'joined': check_joined, 'fixes': check_fixes, 'shells': check_shells, 'pictures': check_pictures, 'plugin': check_plugin, 'login': check_login, 'alerts': check_alerts, 'background': check_background, 'running': check_running, 'queue': check_queue, 'mode': check_mode}
+	checks = {'trust': check_trust, 'permission': check_permission, 'question': check_question, 'activity': check_activity, 'mention': check_mention, 'side': check_side, 'todos': check_todos, 'agent': check_agent, 'rewind': check_rewind, 'connection': check_connection, 'ended': check_ended, 'retry': check_retry, 'errors': check_errors, 'stop': check_stop, 'joined': check_joined, 'fixes': check_fixes, 'shells': check_shells, 'pictures': check_pictures, 'plugin': check_plugin, 'login': check_login, 'alerts': check_alerts, 'background': check_background, 'running': check_running, 'queue': check_queue, 'mode': check_mode, 'glasses': check_glasses}
 	if unknown := set(only) - set(checks):
 		sys.exit(f'no such check: {", ".join(sorted(unknown))}. There is {", ".join(checks)}.')
 	api    = FakeAPI()
@@ -760,7 +962,7 @@ async def main(only: list) -> int:
 			await asyncio.sleep(1)
 			assert tether.returncode is None, f"tether didn't start: is port {PORT} taken?"
 			await page.goto(f'http://127.0.0.1:{PORT}/')
-			bench      = Bench(api, page, root)
+			bench      = Bench(api, page, root, env)
 			bench.name = (await page.evaluate('dir => api("/api/new", { dir })', os.path.join(root, 'work')))['name']
 			await bench.open()
 			for name, check in checks.items():
@@ -827,16 +1029,17 @@ def prepare(root: str) -> dict:
 	return env | {'ANTHROPIC_API_KEY': key, 'ANTHROPIC_BASE_URL': f'http://127.0.0.1:{API_PORT}', 'CLAUDE_CONFIG_DIR': config, 'DISABLE_AUTOUPDATER': '1', 'HOME': root, 'TETHER_CLAUDE': wrapper, 'TETHER_TMUX_SOCKET': SOCKET, 'XDG_CONFIG_HOME': os.path.join(root, 'config'), 'XDG_STATE_HOME': os.path.join(root, 'state')}
 
 
-async def run(*command: str, check: bool = True, cwd: str = None) -> str:
+async def run(*command: str, check: bool = True, cwd: str = None, env: dict = None) -> str:
 	'''
 	Run a command and return what it prints.
 
 	:param command: The command and its arguments.
 	:param check: Stop with its error when it fails.
 	:param cwd: The folder to run it in.
+	:param env: The environment to run it in.
 	'''
 
-	process     = await asyncio.create_subprocess_exec(*command, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+	process     = await asyncio.create_subprocess_exec(*command, cwd=cwd, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
 	out, errors = await process.communicate()
 	if check and process.returncode:
 		raise RuntimeError(f'{command[0]}: {errors.decode().strip()}')

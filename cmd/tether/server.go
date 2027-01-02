@@ -116,6 +116,7 @@ func serve(listen string, skipPermissions, insecure bool, newRoot string) error 
 	s.sw = newSwitcher(s)
 	s.sw.recover()
 	go s.sw.run(root)
+	go s.runGlasses(root)
 
 	static, _ := fs.Sub(webFS, "assets/web")
 	mux := http.NewServeMux()
@@ -180,6 +181,7 @@ func serve(listen string, skipPermissions, insecure bool, newRoot string) error 
 	mux.HandleFunc("POST /api/unsent/dismiss", s.handleUnsentDismiss)
 	mux.HandleFunc("POST /api/online", s.handleOnline)
 	mux.HandleFunc("POST /api/rename", s.handleRename)
+	mux.HandleFunc("POST /api/private", s.handlePrivate)
 	mux.HandleFunc("POST /api/answer", once(s.handleAnswer))
 	mux.HandleFunc("POST /api/key", s.handleKey)
 	mux.HandleFunc("POST /api/prompt", once(s.handlePrompt))
@@ -405,6 +407,7 @@ type liveSession struct {
 	Icon       string    `json:"icon,omitempty"` // version of the repo's icon, for /api/icon
 	Project    string    `json:"project"`        // the repo's folder name, or the folder's outside a repo
 	Repo       bool      `json:"repo"`           // Cwd is inside a git repo
+	Private    bool      `json:"private"`        // kept off the glasses
 }
 
 func (s *server) live() ([]liveSession, map[string]bool, error) {
@@ -450,6 +453,7 @@ func scanLive(keep func(string) bool) ([]liveSession, map[string]bool, error) {
 		ls := liveSession{Name: l.Name, State: sessionState(l, st), Cwd: l.Cwd, SessionID: st.SessionID, Created: l.Created, Attached: l.Attached}
 		_, ls.Icon, _ = repoIcon(l.Cwd)
 		ls.Project = projectName(l.Cwd)
+		ls.Private = isPrivate(l.Name)
 		_, _, ls.Repo = gitRoot(l.Cwd)
 		if t, ok := transcripts.byPath(st.Transcript); ok {
 			ls.Title, ls.Prompt, ls.Updated = t.Title, t.Prompt, t.Modified
@@ -494,7 +498,7 @@ func (s *server) handleSessions(w http.ResponseWriter, r *http.Request) {
 			recent = append(recent, t)
 		}
 	}
-	writeJSON(w, map[string]any{"live": live, "recent": recent, "limits": planLimits(), "version": version, "build": buildID(), "updates": availableUpdates(), "loginExpires": loginExpiring(loginWarning), "unsent": listUnsent()})
+	writeJSON(w, map[string]any{"live": live, "recent": recent, "limits": planLimits(), "version": version, "build": buildID(), "updates": availableUpdates(), "loginExpires": loginExpiring(loginWarning), "unsent": listUnsent(), "glasses": readEnv(glassesConfigPath())["GLASSES_TOKEN"] != ""})
 }
 
 // handleDocs returns the contents list and text of the website's documentation page, for the page's own.
@@ -684,24 +688,35 @@ func (s *server) handleResume(w http.ResponseWriter, r *http.Request) {
 	if c, ok := loadChoice(t.ID); ok {
 		argv = append(argv, choiceFlags(c)...)
 	}
-	s.start(w, dir, argv)
+	if name, ok := s.start(w, dir, argv); ok {
+		keepPrivate(name, t.ID) // the hook does it too, a moment later
+	}
 }
 
 // start launches a session and answers with its name; ok says whether it started.
 func (s *server) start(w http.ResponseWriter, dir string, argv []string) (name string, ok bool) {
+	name, err := s.launch(dir, argv)
+	if err != nil {
+		httpError(w, err, http.StatusInternalServerError)
+		return "", false
+	}
+	writeJSON(w, map[string]string{"name": name})
+	return name, true
+}
+
+// launch starts a session and returns its name.
+func (s *server) launch(dir string, argv []string) (string, error) {
 	spawn := newSession
 	if s.startFn != nil {
 		spawn = s.startFn
 	}
 	name, err := spawn(dir, argv)
 	if err != nil {
-		httpError(w, err, http.StatusInternalServerError)
-		return "", false
+		return "", err
 	}
 	s.forgetLive()
 	log.Printf("started %s in %s", name, dir)
-	writeJSON(w, map[string]string{"name": name})
-	return name, true
+	return name, nil
 }
 
 func (s *server) handleKill(w http.ResponseWriter, r *http.Request) {
@@ -954,24 +969,36 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
 		return
 	}
-	defer lockScreen(req.Name)() // a screen tether has open would take the text
-	if err := readyForText(req.Name); err != nil {
-		httpError(w, err, http.StatusConflict)
+	held, status, err := s.sendMessage(req.Name, req.Text, req.Now)
+	if err != nil {
+		httpError(w, err, status)
 		return
 	}
-	// during a model switch the message waits in tether and goes in right after it
-	if req.Text != "" && s.sw != nil && s.sw.hold(req.Name, req.Text) {
+	if held {
 		writeJSON(w, map[string]bool{"ok": true, "held": true})
 		return
 	}
-	if err := sendText(req.Name, req.Text, req.Now); err != nil {
-		httpError(w, err, http.StatusInternalServerError)
-		return
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// sendMessage types a message into a live session, or holds it while a model switch is under way. On
+// an error it also returns the HTTP status for it.
+func (s *server) sendMessage(name, text string, now bool) (held bool, status int, err error) {
+	defer lockScreen(name)() // a screen tether has open would take the text
+	if err := readyForText(name); err != nil {
+		return false, http.StatusConflict, err
+	}
+	// during a model switch the message waits in tether and goes in right after it
+	if text != "" && s.sw != nil && s.sw.hold(name, text) {
+		return true, 0, nil
+	}
+	if err := sendText(name, text, now); err != nil {
+		return false, http.StatusInternalServerError, err
 	}
 	if s.sw != nil {
-		s.sw.noteSent(req.Name, req.Text)
+		s.sw.noteSent(name, text)
 	}
-	writeJSON(w, map[string]bool{"ok": true})
+	return false, 0, nil
 }
 
 // once runs a request a page may have to repeat, because it lost the answer on a bad connection, only
