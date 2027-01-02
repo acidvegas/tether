@@ -44,6 +44,7 @@ function renderModelChip(v, m) {
 	const item = $('model-item'); // the same in the phone's menu
 	if (!v || !m) { chip.hidden = effort.hidden = item.hidden = true; return; }
 	const st = chipChat(v.name);
+	for (const button of [chip, effort, item]) button.setAttribute('aria-controls', v.codex ? 'codex-model-dialog' : 'switch-sheet');
 	const prev = st.status;
 	const status = m.status || '';
 	const req = m.requested || null;
@@ -100,7 +101,9 @@ function renderModelChip(v, m) {
 	} else if (status === 'switching') chip.title = text = 'Switching…';
 	else {
 		busy = false;
-		text = shortName(m.name, m.id) || 'Model'; // until the status line first reports
+		const name = v.codex && !m.name ? m.id?.replace(/^gpt-(\d+(?:\.\d+)?)(?:-([a-z]+))?$/i, (_, version, variant) =>
+			'GPT-' + version + (variant ? ' ' + cap(variant) : '')) : m.name;
+		text = shortName(name, m.id) || 'Model'; // until the status line first reports
 	}
 	chip.hidden = false;
 	chip.classList.toggle('busy', busy);
@@ -111,7 +114,8 @@ function renderModelChip(v, m) {
 	chip.setAttribute('aria-label', busy ? chip.title : `Model: ${text}`);
 	const level = m.ultracode ? 'ultracode' : m.effort;
 	item.hidden = false;
-	setText(item.querySelector('.model-now'), busy || !level ? text : `${text} · ${level}`);
+	const label = busy || !level ? text : `${text} · ${level}`;
+	setText(item.querySelector('.model-now'), v.codex && !m.id && !m.name ? '' : label);
 	effort.hidden = busy || !level;
 	effort.title = 'Change effort';
 	setText(effort, level || '');
@@ -211,11 +215,90 @@ let dryTimer = 0, drySeq = 0, dryDue = false, applying = false;
 
 const MODEL_LABELS = { fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' };
 
+const codexModelSheet = $('codex-model-dialog');
+
+async function openCodexModel(v, prefill, part) {
+	const current = chipChat(v.name).m || {}, threadId = v.chat?.transcript;
+	const legacy = current.legacy;
+	const model = $('codex-model'), effort = $('codex-effort'), row = $('codex-effort-row');
+	const apply = $('codex-model-apply'), err = $('codex-model-err');
+	model.hidden = row.hidden = apply.hidden = true;
+	// Each opening gets new handlers, even when the model list is unchanged.
+	delete model.dataset.items;
+	delete effort.dataset.items;
+	err.textContent = 'Loading models…';
+	const chip = $(part === 'effort' ? 'effort-chip' : 'model-chip');
+	const anchor = chip.offsetParent ? chip : $('menu-btn');
+	showModelSheet(codexModelSheet, anchor);
+	let models;
+	try {
+		({ models } = await api('/api/models?' + new URLSearchParams({ name: v.name })));
+		if (!models?.length) throw new Error('Codex returned no models');
+	} catch (x) { err.textContent = x.message; return; }
+	if (!codexModelSheet.open || view !== v) return;
+
+	const items = models.map((m) => ({ value: m.model, label: m.displayName || m.model }));
+	const active = models.find((m) => m.model === current.id || m.model === current.name || m.current);
+	const initialEffort = current.effort || active?.defaultReasoningEffort || '';
+	let choice = models.find((m) => m.model === prefill?.model) || active;
+	let loading = false;
+	let level = prefill?.effort || initialEffort;
+
+	function render() {
+		segmented(model, items, choice?.model, async (id) => {
+			choice = models.find((m) => m.model === id);
+			if (legacy && !choice.supportedReasoningEfforts) {
+				model.inert = loading = true;
+				err.textContent = 'Loading reasoning levels…';
+				render();
+				try {
+					const result = await api('/api/models?' + new URLSearchParams({ name: v.name, model: id }));
+					Object.assign(choice, result.models[0]);
+					err.textContent = '';
+				} catch (x) { err.textContent = x.message; }
+				finally { model.inert = loading = false; }
+			}
+			render();
+		});
+		const levels = (choice?.supportedReasoningEfforts || []).map(({reasoningEffort}) => ({ value: reasoningEffort, label: reasoningEffort }));
+		if (!levels.some((e) => e.value === level)) level = choice?.defaultReasoningEffort || levels[0]?.value || '';
+		segmented(effort, levels, level, (value) => { level = value; render(); });
+		row.hidden = !levels.length;
+		apply.disabled = !choice || loading || (legacy && !levels.length) || (choice.model === current.id && level === initialEffort);
+	}
+	err.textContent = current.id && !active ? `Current model: ${current.id}` : '';
+	model.hidden = apply.hidden = false;
+	render();
+	model.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: 'nearest' });
+	apply.onclick = async () => {
+		apply.disabled = true;
+		model.inert = effort.inert = true;
+		try {
+			await api('/api/model', { name: v.name, threadId, model: choice.model, effort: level });
+			codexModelSheet.close();
+			if (view === v) pollChat(v, true);
+		} catch (x) { err.textContent = x.message; render(); }
+		finally { model.inert = effort.inert = false; }
+	};
+}
+
+$('codex-model-close').onclick = () => codexModelSheet.close();
+codexModelSheet.addEventListener('click', (e) => { if (e.target === codexModelSheet) codexModelSheet.close(); });
+
+function showModelSheet(dialog, anchor) {
+	const at = anchor.getBoundingClientRect();
+	dialog.style.top = `${at.bottom + 6}px`;
+	dialog.style.maxHeight = `calc(100dvh - ${at.bottom + 14}px)`;
+	if (!dialog.open) dialog.showModal();
+	dialog.style.left = `${Math.max(8, Math.min(at.left - 12, document.documentElement.clientWidth - dialog.offsetWidth - 8))}px`;
+}
+
 // openSwitchSheet opens the sheet for a chat, prefilled from /model or /effort typed in the compose box.
 // part shows only the 'model' or the 'effort' choices, under the one that was tapped.
 let sheetFrom = null; // what it opened under, which gets the focus back
 function openSwitchSheet(v, prefill, part = '') {
 	if (!v) return;
+	if (v.codex) return openCodexModel(v, prefill, part);
 	const st = chipChat(v.name);
 	const m = st.m || { id: '', name: '', effort: '', ultracode: false };
 	sheet.name = v.name;
@@ -253,11 +336,7 @@ function openSwitchSheet(v, prefill, part = '') {
 	sheetFrom = $(part === 'effort' ? 'effort-chip' : 'model-chip');
 	if (!sheetFrom.offsetParent) sheetFrom = $('menu-btn'); // on a phone they're in its menu
 	sheetFrom.setAttribute('aria-expanded', 'true');
-	const at = sheetFrom.getBoundingClientRect();
-	sheet.style.top = `${at.bottom + 6}px`;
-	sheet.style.maxHeight = `calc(100dvh - ${at.bottom + 14}px)`;
-	if (!sheet.open) sheet.showModal();
-	sheet.style.left = `${Math.max(8, Math.min(at.left - 12, document.documentElement.clientWidth - sheet.offsetWidth - 8))}px`;
+	showModelSheet(sheet, sheetFrom);
 	const first = sheet.mode === 'pick' // a choice, not the text field: no keyboard popping up on a phone
 		? $(part === 'effort' ? 'sheet-efforts' : 'sheet-models').querySelector('[tabindex="0"]')
 		: [$('sheet-cancel'), $('sheet-now')].find((b) => !b.hidden); // the safe choice first
@@ -347,7 +426,7 @@ function segmented(group, items, value, onPick) {
 	}
 }
 
-for (const id of ['sheet-models', 'sheet-efforts']) {
+for (const id of ['sheet-models', 'sheet-efforts', 'codex-model', 'codex-effort']) {
 	$(id).addEventListener('keydown', (e) => {
 		const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
 		const btns = [...e.currentTarget.children];

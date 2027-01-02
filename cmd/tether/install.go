@@ -257,7 +257,6 @@ func cmdInstall(args []string) error {
 	if err != nil && rc != "" && !os.IsNotExist(err) {
 		return err
 	}
-	hasLine, ownClaude := strings.Contains(string(rcData), shellLine), ownClaudeRe.Match(rcData)
 
 	fmt.Println("This will:")
 	if copyBin {
@@ -277,9 +276,26 @@ func cmdInstall(args []string) error {
 	if err := confirm(*yes); err != nil {
 		return err
 	}
-	addLine := rc != "" && !hasLine && !ownClaude
-	if addLine && !*yes {
-		addLine = ask(fmt.Sprintf("Should typing claude in a terminal open it in Tether? That adds this line to %s:\n\n      %s\n\nAdd it?", rc, shellLine))
+	withShell := rcData
+	var shellMessages []string
+	for _, wrapper := range []struct {
+		name, line string
+		own        *regexp.Regexp
+	}{
+		{"claude", shellLine, ownClaudeRe},
+		{"codex", codexShellLine, ownCodexRe},
+	} {
+		if rc == "" || strings.Contains(string(rcData), wrapper.line) {
+			continue
+		}
+		if wrapper.own.Match(rcData) {
+			shellMessages = append(shellMessages, fmt.Sprintf("%s already defines %s. To use Tether's wrapper, use:\n\n  %s\n", rc, wrapper.name, wrapper.line))
+			continue
+		}
+		if *yes || ask(fmt.Sprintf("Should typing %s in a terminal open it in Tether? That adds this line to %s:\n\n      %s\n\nAdd it?", wrapper.name, rc, wrapper.line)) {
+			withShell = addShellLine(withShell, wrapper.line)
+			shellMessages = append(shellMessages, fmt.Sprintf("Typing %s in a new terminal now opens it in Tether.", wrapper.name))
+		}
 	}
 	fmt.Println()
 
@@ -303,8 +319,8 @@ func cmdInstall(args []string) error {
 			return err
 		}
 	}
-	if addLine {
-		if err := saveFile(rc, addShellLine(rcData)); err != nil {
+	if !bytes.Equal(withShell, rcData) {
+		if err := saveFile(rc, withShell); err != nil {
 			return err
 		}
 	}
@@ -335,13 +351,8 @@ func cmdInstall(args []string) error {
 	if !slices.Contains(filepath.SplitList(os.Getenv("PATH")), filepath.Dir(bin)) {
 		fmt.Printf("Add %s to your PATH to use the tether command.\n", filepath.Dir(bin))
 	}
-	switch {
-	case addLine:
-		fmt.Println("Typing claude in a new terminal now opens it in Tether.")
-	case ownClaude:
-		fmt.Printf("%s has a claude function or alias of its own, so it was left alone. This line can replace it:\n\n  %s\n\n", rc, shellLine)
-	case !hasLine:
-		fmt.Println("To open Claude in Tether from a terminal, use: tether run")
+	for _, message := range shellMessages {
+		fmt.Println(message)
 	}
 	fmt.Println("To open it on your phone: https://tether.acid.vegas/docs.html#phone")
 	return nil
@@ -435,7 +446,7 @@ func cmdUninstall(args []string) error {
 		fmt.Printf("  - take tether's hooks out of %s\n", settings)
 	}
 	for rc := range rcs {
-		fmt.Printf("  - take the claude line out of %s\n", rc)
+		fmt.Printf("  - take Tether's shell wrappers out of %s\n", rc)
 	}
 	if binErr == nil {
 		fmt.Printf("  - delete %s\n", bin)

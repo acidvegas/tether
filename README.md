@@ -56,6 +56,7 @@ Every interactive Claude Code session runs inside its own tmux session, and a sm
 - **App icon shortcuts**: long-press the installed app's icon for a new session or the one waiting on you.
 - **Share into a session** from other apps (Android WebAPK installs): the text lands in the message box, never sent for you.
 - **Turn edits**: a folded card of the files a turn changed, each opening its diff, and "Ask about this line" from a diff.
+- **[Qwen Code](https://tether.acid.vegas/docs.html#qwen)** sessions next to your Claude ones, with the same chat, cards and alerts.
 - **25 themes**, for the whole app or a different one per session.
 - **Passkeys**: sign in with Face ID, a fingerprint or a YubiKey, or just a PIN.
 - **Private by default**: one self-hosted binary that only your own computer can reach until you say otherwise, nothing from a CDN.
@@ -74,10 +75,16 @@ Binaries are on the [releases page](https://github.com/acidvegas/tether/releases
 
 ## Setup
 
-- **From your phone**: install [Tailscale](https://tailscale.com) on both, run `tailscale serve --bg 3000` on the computer and open the address it prints. The [phone guide](https://tether.acid.vegas/docs.html#phone) goes step by step. Anyone who can reach Tether can type into Claude, so set a PIN with `tether pin`, or a passkey, if others can.
-- **From a terminal**: `claude` starts inside tether if you said yes to that in `tether install`, for zsh and bash. Or use `tether run`.
+- **From your phone**: install [Tailscale](https://tailscale.com) on both, run `tailscale serve --bg 3000` on the computer and open the address it prints. The [phone guide](https://tether.acid.vegas/docs.html#phone) goes step by step. Anyone who can reach Tether can type into its open sessions, so set a PIN with `tether pin`, or a passkey, if others can.
+- **From a terminal**: `tether install` offers to set up `claude` and `codex` for zsh and bash. With the wrappers enabled, typing either command starts a session in Tether's tmux server. `claude --resume` and `codex resume` open the agent's resume flow.
 
 Everything else *(car mode voices, phone alerts, commands, security, [troubleshooting](https://tether.acid.vegas/docs.html#trouble))* is in the [docs](https://tether.acid.vegas/docs.html).
+
+## Qwen Code and Codex
+
+Tether lists its live Claude Code, Qwen Code and Codex tmux sessions together. Install the agent on the host, then choose it in **New session** or run `tether qwen` or `tether codex` from a project directory. Each session has a web chat and a terminal view, and you can also attach from a local terminal with `tether attach <name>`.
+
+For Codex, sign in on the host with `codex login`. Use **Recent** to resume a conversation from Tether, `codex resume` to pick one in the terminal, or `codex resume --last` to resume the latest. When the selected conversation is already open in Tether, the terminal attaches to it. Use `tether codex resume` if you skipped the shell wrapper. See the [Qwen Code](https://tether.acid.vegas/docs.html#qwen) and [Codex](https://tether.acid.vegas/docs.html#codex) setup notes.
 
 ## Keyboard shortcuts
 

@@ -82,7 +82,7 @@ func TestNeedsNoSession(t *testing.T) {
 
 func TestShellLine(t *testing.T) {
 	for _, before := range []string{"", "export A=1\n", "export A=1"} {
-		with := addShellLine([]byte(before))
+		with := addShellLine([]byte(before), shellLine)
 		if !strings.HasSuffix(string(with), "\n"+shellLine+"\n") && string(with) != shellLine+"\n" {
 			t.Errorf("%q: got %q", before, with)
 		}
@@ -102,7 +102,11 @@ func TestShellLine(t *testing.T) {
 	bin := t.TempDir()
 	os.WriteFile(filepath.Join(bin, "tether"), []byte("#!/bin/sh\nfor a; do echo \"[$a]\"; done\n"), 0o755)
 	rc := filepath.Join(t.TempDir(), "rc")
-	os.WriteFile(rc, addShellLine(nil), 0o600)
+	wrappers := addShellLine(addShellLine(nil, shellLine), codexShellLine)
+	if got := removeShellLine(wrappers); len(got) != 0 {
+		t.Errorf("uninstall left wrappers: %q", got)
+	}
+	os.WriteFile(rc, wrappers, 0o600)
 	for _, shell := range []string{"bash", "zsh"} {
 		path, err := exec.LookPath(shell)
 		if err != nil {
@@ -111,6 +115,11 @@ func TestShellLine(t *testing.T) {
 		cmd := exec.Command(path, "-c", `. "$1" && claude "two words" -c`, "x", rc)
 		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
 		if out, err := cmd.CombinedOutput(); err != nil || string(out) != "[claude]\n[two words]\n[-c]\n" {
+			t.Errorf("%s: %v %q", shell, err, out)
+		}
+		cmd = exec.Command(path, "-c", `. "$1" && codex resume --last`, "x", rc)
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+		if out, err := cmd.CombinedOutput(); err != nil || string(out) != "[codex-cli]\n[resume]\n[--last]\n" {
 			t.Errorf("%s: %v %q", shell, err, out)
 		}
 		cmd = exec.Command(path, "-c", `. "$1"; type claude`, "x", rc)

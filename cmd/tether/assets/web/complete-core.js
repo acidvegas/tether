@@ -71,12 +71,14 @@ function fileQuery(text, caret) {
 }
 
 // How Claude Code wants a file mentioned: from the session's folder. path is from the root of the
-// repo, and start is the session's folder in it ("." when that's the same).
-function fileMention(path, start) {
+// repo, and start is the session's folder in it ("." when that's the same). Qwen Code has no quotes for
+// a name with a space.
+function fileMention(path, start, qwen) {
 	const to = path.split('/'), from = start && start !== '.' ? start.split('/') : [];
 	let same = 0;
 	while (same < from.length && same < to.length - 1 && from[same] === to[same]) same++;
 	const rel = [...from.slice(same).map(() => '..'), ...to.slice(same)].join('/');
+	if (qwen) return `@${rel.replace(/\s/g, '\\$&')}`;
 	return /\s/.test(rel) ? `@"${rel}"` : `@${rel}`;
 }
 

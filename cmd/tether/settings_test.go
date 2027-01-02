@@ -51,6 +51,15 @@ func TestSettings(t *testing.T) {
 		return post(s.handleSaveSettings, settingsChange{Group: group, Values: v, PIN: pin})
 	}
 
+	for _, agent := range []string{"codex", "claude", "qwen", ""} {
+		if w := save("sessions", "", map[string]string{"DEFAULT_AGENT": agent}); w.Code != 200 {
+			t.Fatalf("save default agent %q: %d %s", agent, w.Code, w.Body)
+		}
+		if got := readEnv(sessionsConfigPath())["DEFAULT_AGENT"]; got != agent {
+			t.Fatalf("default agent = %q, want %q", got, agent)
+		}
+	}
+
 	if w := save("tts", "", map[string]string{"TTS_URL": srv.URL, "TTS_VOICE": "v", "TTS_KEY": "secret1"}); w.Code != 200 {
 		t.Fatalf("save = %d %s", w.Code, w.Body)
 	}
@@ -79,6 +88,7 @@ func TestSettings(t *testing.T) {
 	}
 
 	for _, c := range []settingsChange{
+		{Group: "sessions", Values: map[string]string{"DEFAULT_AGENT": "resume"}},
 		{Group: "tts", Values: map[string]string{"TTS_VOICE": "a\nTTS_URL=http://x"}},
 		{Group: "tts", Values: map[string]string{"PATH": "x"}},
 		{Group: "tts", Values: map[string]string{"TTS_VOICE": ""}},

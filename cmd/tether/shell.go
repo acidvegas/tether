@@ -21,9 +21,11 @@ import (
 // a session and what goes straight to Claude Code.
 
 const shellLine = `command -v tether >/dev/null && function claude { tether claude "$@"; } # claude opens in tether`
+const codexShellLine = `command -v tether >/dev/null && function codex { tether codex-cli "$@"; } # codex opens in tether`
 
 // ownClaudeRe finds a claude function or alias someone set up themselves, like tether's old wrapper.
 var ownClaudeRe = regexp.MustCompile(`(?m)^[ \t]*(function[ \t]+claude\b|claude[ \t]*\(\)|alias[ \t]+claude=)`)
+var ownCodexRe = regexp.MustCompile(`(?m)^[ \t]*(function[ \t]+codex\b|codex[ \t]*\(\)|alias[ \t]+codex=)`)
 
 // claudeCommands are Claude Code's own commands, which need no session.
 var claudeCommands = []string{"accept-program", "agents", "attach", "auth", "auto-mode", "doctor", "gateway", "import", "install", "kill", "logs", "mcp", "plugin", "plugins",
@@ -82,16 +84,19 @@ func shellFile(shell string) string {
 }
 
 // addShellLine puts the line at the end of a startup file's text.
-func addShellLine(data []byte) []byte {
+func addShellLine(data []byte, line string) []byte {
 	text := string(data)
 	if text != "" && !strings.HasSuffix(text, "\n") {
 		text += "\n"
 	}
-	return []byte(text + shellLine + "\n")
+	return []byte(text + line + "\n")
 }
 
 // removeShellLine takes the line out of a startup file's text again.
 func removeShellLine(data []byte) []byte {
 	lines := strings.SplitAfter(string(data), "\n")
-	return []byte(strings.Join(slices.DeleteFunc(lines, func(l string) bool { return strings.TrimSpace(l) == shellLine }), ""))
+	return []byte(strings.Join(slices.DeleteFunc(lines, func(l string) bool {
+		l = strings.TrimSpace(l)
+		return l == shellLine || l == codexShellLine
+	}), ""))
 }

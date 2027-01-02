@@ -1703,7 +1703,7 @@ func (s *server) handleSwitch(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if _, ok := s.liveSessionNamed(req.Name); !ok || s.sw == nil {
+	if _, ok := s.hookSessionNamed(req.Name); !ok || s.sw == nil {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
 		return
 	}
@@ -1780,7 +1780,7 @@ func (s *server) switchAction(w http.ResponseWriter, r *http.Request, act func(*
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if _, ok := s.liveSessionNamed(req.Name); !ok || s.sw == nil {
+	if _, ok := s.hookSessionNamed(req.Name); !ok || s.sw == nil {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
 		return
 	}

@@ -36,6 +36,10 @@ async function openView(name) {
 	$('home').hidden = true;
 	closeSettings();
 	$('view').hidden = false;
+	const codex = isCodex(name);
+	$('view').classList.toggle('codex', codex);
+	$('side-item').hidden = codex || isQwen(name);
+	$('car-item').hidden = isQwen(name);
 	giveTheme(name);
 	applyTheme(themeId(name));
 	viewHeader(name, 'running');
@@ -49,7 +53,7 @@ async function openView(name) {
 	growCompose();
 	$('jump').hidden = true;
 
-	const v = { name, term: null, fit: null, ws: null, heard: 0, ctrl: false, ended: false, retry: 0, retryTimer: null, ro: null, gone: new AbortController(), mode: '', chat: null };
+	const v = { name, codex, term: null, fit: null, ws: null, heard: 0, ctrl: false, ended: false, retry: 0, retryTimer: null, ro: null, gone: new AbortController(), mode: '', chat: null };
 	view = v;
 	keepAwake();
 	updateViewState();
@@ -241,6 +245,7 @@ function closeView() {
 	stopChat(v);
 	v.gone.abort();
 	closeSwitchSheet();
+	codexModelSheet.close();
 	leaveCommands();
 	renderModelChip(null);
 	renderUnsent(v, null);
@@ -299,12 +304,12 @@ function updateViewState() {
 function viewHeader(name, state) {
 	const s = live.find((x) => x.name === name);
 	$('view-name').textContent = s ? (s.title || s.prompt || dirName(s.cwd)) : name;
-	$('view-proj').textContent = s?.project || '';
+	$('view-proj').textContent = isCodex(name) ? [s?.project, 'Codex'].filter(Boolean).join(' · ') : s?.project || '';
 	$('view-proj').title = s ? tilde(s.cwd) : '';
 	document.title = s?.project ? `${s.project}: ${$('view-name').textContent}` : `${$('view-name').textContent} - tether`;
-	$('view-name').title = s?.renaming ? 'Renames when Claude finishes this turn' : 'Rename';
+	$('view-name').title = s?.renaming ? `Renames when ${agentName(name)} finishes this turn` : 'Rename';
 	$('view-name').classList.toggle('renaming', !!s?.renaming);
-	avatar($('view-avatar'), name, s ? dirName(s.cwd) : name.replace(/^claude-/, ''), s ? iconURL(s.cwd, s.icon) : '');
+	avatar($('view-avatar'), name, s ? dirName(s.cwd) : name.replace(/^(claude|qwen|codex)-/, ''), s ? iconURL(s.cwd, s.icon) : '');
 	badge($('view-state'), state, 'view-state', (state === 'background' && s?.background) || undefined);
 	$('view-shells').hidden = !(state === 'working' && s?.background);
 	$('view-shells').textContent = s?.background || '';
@@ -447,8 +452,9 @@ $('compose').onsubmit = (e) => {
 	stopSpeaking(); // you sent something: what car mode was saying is moot
 	const typed = input.value;
 	// /model and /effort open the model sheet instead: typed, Claude Code would save them as defaults
-	const prefill = files.length ? null : interceptSlash(typed);
-	if (prefill) {
+	const prefill = files.length || isQwen(v.name) ? null : interceptSlash(typed);
+	const permissions = v.codex && !files.length && typed.trim() === '/permissions';
+	if (prefill || permissions) {
 		input.value = '';
 		saveDraft();
 		growCompose();
@@ -458,10 +464,11 @@ $('compose').onsubmit = (e) => {
 			return;
 		}
 		if (window.matchMedia('(pointer: coarse)').matches) input.blur();
-		openSwitchSheet(v, prefill);
+		if (permissions) openPermModes();
+		else openSwitchSheet(v, prefill);
 		return;
 	}
-	const side = !files.length && !carOn(v.name) && /^\/btw(?:\s+([\s\S]*))?$/.exec(typed.trim());
+	const side = !v.codex && !files.length && !carOn(v.name) && !isQwen(v.name) && /^\/btw(?:\s+([\s\S]*))?$/.exec(typed.trim());
 	if (side) { // its answer isn't part of the chat
 		input.value = '';
 		saveDraft();
@@ -514,7 +521,7 @@ function markUnsent(item, text) {
 	const time = p.wrap.querySelector('.msg-time');
 	if (!item.failed) { if (time.textContent !== text) time.textContent = text; return; }
 	const button = (label, act) => { const b = el('button', 'unsent-btn', label); b.type = 'button'; b.onclick = act; return b; };
-	time.replaceChildren(`Not sent: ${item.failed}`, button('Try again', () => {
+	time.replaceChildren(el('div', 'unsent-error', `Not sent: ${item.failed}`), button('Try again', () => {
 		saveOutbox(outbox().map((i) => (i.id === item.id ? { ...i, failed: undefined } : i)));
 		markUnsent({ ...item, failed: undefined }, 'Sending…');
 		flushOutbox();

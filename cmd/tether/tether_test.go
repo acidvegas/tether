@@ -99,7 +99,7 @@ func TestNewestTranscriptID(t *testing.T) {
 	os.WriteFile(old, nil, 0o600)
 	os.WriteFile(newer, nil, 0o600)
 	os.Chtimes(old, time.Now().Add(-time.Hour), time.Now().Add(-time.Hour))
-	if got := newestTranscriptID("/home/u/dev/my.app_v2"); got != "0123abcd-0000-4000-8000-000000000002" {
+	if got := newestTranscriptID("/home/u/dev/my.app_v2", "claude"); got != "0123abcd-0000-4000-8000-000000000002" {
 		t.Errorf("newestTranscriptID = %q", got)
 	}
 }
@@ -512,6 +512,7 @@ func TestLinePrompt(t *testing.T) {
 }
 
 func TestParseTranscript(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	dir := t.TempDir()
 	t.Setenv("TETHER_PROJECTS_DIR", dir)
 	id := "0123abcd-0000-4000-8000-000000000001"
@@ -722,11 +723,11 @@ func TestTmuxLifecycle(t *testing.T) {
 	defer tmux("kill-server")
 
 	dir := t.TempDir()
-	a, err := newSession(dir, []string{"sleep", "60"})
+	a, err := newSession("claude", dir, []string{"sleep", "60"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := newSession(dir, []string{"/bin/cat"}) // single-arg path goes through sh -c exec
+	b, err := newSession("claude", dir, []string{"/bin/cat"}) // single-arg path goes through sh -c exec
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -741,7 +742,7 @@ func TestTmuxLifecycle(t *testing.T) {
 	if err := killSession(a); err != nil {
 		t.Fatal(err)
 	}
-	c, _ := newSession(dir, []string{"sh", "-c", "exit 0"}) // an ended session's name isn't used again
+	c, _ := newSession("claude", dir, []string{"sh", "-c", "exit 0"}) // an ended session's name isn't used again
 	if c != "claude-"+base+"-3" {
 		t.Fatalf("expected a new name, got %s", c)
 	}
@@ -762,7 +763,7 @@ func TestTmuxLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	reapStates(nil, nil)
-	if d, err := newSession(dir, []string{"sleep", "60"}); err != nil || d != "claude-"+base+"-4" {
+	if d, err := newSession("claude", dir, []string{"sleep", "60"}); err != nil || d != "claude-"+base+"-4" {
 		t.Fatalf("expected a new name, got %s, %v", d, err)
 	}
 }
@@ -2351,7 +2352,7 @@ func TestSessionsWithoutLocale(t *testing.T) {
 	t.Setenv("TMUX_TMPDIR", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	defer tmux("kill-server")
-	name, err := newSession(t.TempDir(), []string{"sleep", "60"})
+	name, err := newSession("claude", t.TempDir(), []string{"sleep", "60"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2498,7 +2499,7 @@ func TestArgvRecordedOnNewSession(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	defer tmux("kill-server")
 
-	name, err := newSession(t.TempDir(), []string{"sleep", "30"})
+	name, err := newSession("claude", t.TempDir(), []string{"sleep", "30"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3383,7 +3384,7 @@ func switchServer(t *testing.T, f *fakeSw) (*server, string) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	t.Cleanup(func() { tmux("kill-server") })
-	name, err := newSession(t.TempDir(), []string{"sleep", "60"})
+	name, err := newSession("claude", t.TempDir(), []string{"sleep", "60"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4002,7 +4003,7 @@ func TestCommandsHandler(t *testing.T) {
 func TestHandleNew(t *testing.T) {
 	root := t.TempDir()
 	var got []string
-	s := &server{claude: []string{"claude"}, newRoot: root, startFn: func(dir string, argv []string) (string, error) {
+	s := &server{claude: []string{"claude"}, newRoot: root, startFn: func(agent, dir string, argv []string) (string, error) {
 		got = append([]string{dir}, argv...)
 		return "claude-x-1", nil
 	}}

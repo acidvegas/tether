@@ -112,7 +112,7 @@ func readAgent(path string, offset int64) ([]ChatEvent, int64, bool, error) {
 
 func (s *server) handleAgent(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	l, ok := s.liveSessionNamed(q.Get("name"))
+	l, ok := s.hookSessionNamed(q.Get("name"))
 	path, started := sessionTranscript(l.Name)
 	if !ok || !started {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)

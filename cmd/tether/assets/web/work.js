@@ -121,30 +121,47 @@ const PERM_MODES = [
 	['bypass', 'Bypass', 'Never asks. Only in a session started with it'],
 ];
 
+const CODEX_MODES = [
+	['workspace', 'Ask for approval', 'Can edit the workspace. Asks for network access and changes outside it.'],
+	['review', 'Approve for me', 'Codex reviews approval requests and asks you about risky actions.'],
+	['full', 'Full Access', 'Can edit files anywhere and use the network without asking.'],
+	['readonly', 'Read Only', 'Asks before editing files or using the network.'],
+];
+
 function permMode(v, mode) {
-	const item = $('perm-item'), chip = $('perm-chip'), label = PERM_MODES.find((m) => m[0] === mode)?.[1];
+	const item = $('perm-item'), chip = $('perm-chip'), modes = v?.codex ? CODEX_MODES : PERM_MODES;
 	if (v) v.perm = mode || v.perm; // a prompt over Claude Code's footer hides it for a moment
-	const now = label || PERM_MODES.find((m) => m[0] === v?.perm)?.[1];
-	item.hidden = !now;
-	item.querySelector('.model-now').textContent = now || '';
-	chip.hidden = !['plan', 'accept'].includes(v?.perm); // the ones you go in and out of
-	chip.textContent = now || '';
+	const now = modes.find((m) => m[0] === v?.perm)?.[1] || (v?.codex && mode === 'custom' ? 'Custom' : '');
+	item.hidden = !now && !(v?.codex && v.chat?.transcript);
+	item.querySelector('.model-now').textContent = now;
+	chip.hidden = v?.codex ? item.hidden : !['plan', 'accept'].includes(v?.perm);
+	chip.textContent = now || 'Permissions';
 }
 
 function openPermModes() {
 	const v = view, box = $('perm-opts'), err = $('perm-err');
 	if (!v) return;
+	const modes = v.codex ? CODEX_MODES : PERM_MODES, threadId = v.chat?.transcript;
 	err.textContent = '';
-	box.replaceChildren(...PERM_MODES.map(([mode, label, about]) => {
+	box.replaceChildren(...modes.map(([mode, label, about]) => {
 		const b = el('button', `ask-opt${mode === v.perm ? ' on' : ''}`, label);
 		b.type = 'button';
 		b.append(el('small', null, about));
 		b.onclick = async () => {
+			if (mode === 'full' && !confirm('Enable Full Access for this session? Codex can edit files anywhere and run commands with network access without asking.')) return;
 			box.querySelectorAll('button').forEach((x) => { x.disabled = true; });
 			err.textContent = '';
 			try {
-				await api('/api/mode', { name: v.name, mode });
-				if (view === v) permMode(v, mode);
+				const body = { name: v.name, mode };
+				if (v.codex) Object.assign(body, { threadId, confirmed: mode === 'full' });
+				await api('/api/mode', body);
+				if (view === v) {
+					if (v.codex) {
+						if (!v.perm || chipChat(v.name).m?.legacy) permMode(v, mode);
+						pollChat(v, true);
+					}
+					else permMode(v, mode);
+				}
 				$('perm-dialog').close();
 			} catch (x) { err.textContent = x.message; }
 			box.querySelectorAll('button').forEach((x) => { x.disabled = false; });
@@ -152,6 +169,7 @@ function openPermModes() {
 		return b;
 	}));
 	$('perm-dialog').showModal();
+	if (v.codex) box.querySelector('.on')?.focus();
 }
 
 $('perm-item').onclick = $('perm-chip').onclick = openPermModes;

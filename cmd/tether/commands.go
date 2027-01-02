@@ -441,9 +441,13 @@ var (
 
 // handleCommands serves GET /api/commands?name=<session>: the slash commands that chat can use.
 func (s *server) handleCommands(w http.ResponseWriter, r *http.Request) {
-	l, ok := s.liveSessionNamed(r.URL.Query().Get("name"))
+	l, ok := s.hookSessionNamed(r.URL.Query().Get("name"))
 	if !ok {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
+		return
+	}
+	if isQwen(l.Name) { // these are Claude Code's
+		writeJSON(w, map[string]any{"commands": []Command{}})
 		return
 	}
 	writeJSON(w, map[string]any{"commands": cachedCommands(filepath.Dir(claudeSettingsPath()), l.Cwd)})

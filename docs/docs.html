@@ -45,11 +45,13 @@
 		<a href="#phone">On your phone</a>
 		<a href="#windows">Windows</a>
 		<a href="#wrapper">Claude in a terminal</a>
+		<a href="#qwen">Qwen Code</a>
 		<a href="#hooks">Hooks</a>
 		<a href="#service">Web UI service</a>
 		<a href="#commands">Commands</a>
 		<p>Using it</p>
 		<a href="#sessions">Sessions</a>
+		<a href="#codex">Codex</a>
 		<a href="#chat">Chat</a>
 		<a href="#model">Model and effort</a>
 		<a href="#prompts">Prompts and questions</a>
@@ -127,6 +129,13 @@ systemd=true</code></pre>
 		<p>Install leaves a <code>claude</code> function or alias you already have alone, such as the longer zsh wrapper these docs used to give, which the line can replace. In other shells, use <code>tether run</code>.</p>
 		<p>Detach in a terminal with <code>Ctrl-b d</code>; Claude keeps running. Claude Code uses <code>Ctrl-b</code> too, so press it twice to send it through.</p>
 
+		<h2 id="qwen">Qwen Code</h2>
+		<p>With <a href="https://github.com/QwenLM/qwen-code">Qwen Code</a> installed, choose <b>Qwen Code</b> in the new session screen. In a terminal, <code>tether qwen</code> does for Qwen Code what <code>tether claude</code> does for Claude Code. To have it open in Tether when you type <code>qwen</code>, add this to your <code>.zshrc</code> or <code>.bashrc</code>:</p>
+<pre><code>command -v tether &gt;/dev/null &amp;&amp; function qwen { tether qwen "$@"; } # qwen opens in tether</code></pre>
+		<p>There are no hooks to add. Tether passes them to each Qwen Code session it starts, next to any of your own, and leaves <code>~/.qwen/settings.json</code> alone.</p>
+		<p>The chat, prompt cards, questions, pictures, files, alerts, search, renaming and resuming work as they do with Claude. Slash commands go to Qwen Code as you type them, without suggestions. These are only for Claude Code: model and effort, permission modes, rewind, side questions, car mode, "What does this do?", the to-do list, subagents and background commands.</p>
+		<p>Tether reads Qwen Code's screen for some of this, so an update of it can break something. It was made with Qwen Code 0.34.0.</p>
+
 		<h2 id="hooks">Hooks</h2>
 		<p><code>tether install</code> adds these. If any go missing, the home screen says so when you open Tether, and <b>Add hooks</b> there shows what it adds to Claude Code's settings and puts it in. To do it by hand, add this entry to the <code>SessionStart</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>, <code>Notification</code>, <code>PreCompact</code>, <code>Stop</code> and <code>StopFailure</code> hook lists in <code>~/.claude/settings.json</code>:</p>
 <pre><code>{ "hooks": [{ "type": "command", "command": "/home/you/.local/bin/tether hook", "timeout": 5 }] }</code></pre>
@@ -147,13 +156,14 @@ loginctl enable-linger   # start at boot, not only when you log in</code></pre>
 launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 		<p>These files listen on a mode-600 Unix socket, so only you and root can reach it. Put an HTTPS reverse proxy that can reach a Unix socket in front of it.</p>
 		<div class="tip warn">Anyone who can reach Tether can type into Claude. Keep it behind a private proxy, and set a <a href="#pin">PIN</a> if others can reach that proxy.</div>
-		<p>Restarting the service never touches running sessions. Add <code>-skip-permissions</code> to the command to start sessions from the web UI with <code>--dangerously-skip-permissions</code>.</p>
+		<p>Restarting the service never touches running sessions. Add <code>-skip-permissions</code> to the command to start sessions from the web UI with <code>--dangerously-skip-permissions</code> (<code>--yolo</code> for Qwen Code).</p>
 
 		<h2 id="commands">Commands</h2>
 		<table>
 			<tr><th>Command</th><th>Description</th></tr>
 			<tr><td><code>tether install</code></td><td>set Tether up, or upgrade it; <code>tether uninstall</code> undoes it</td></tr>
 			<tr><td><code>tether claude [args]</code></td><td>what typing <code>claude</code> runs: <code>tether run</code>, or Claude Code itself for commands like <code>claude update</code></td></tr>
+			<tr><td><code>tether qwen [args]</code></td><td>the same with <a href="#qwen">Qwen Code</a></td></tr>
 			<tr><td><code>tether run [--] [args]</code></td><td>start <code>claude [args]</code> in a new session and attach</td></tr>
 			<tr><td><code>tether ls</code></td><td>list live sessions with state, viewers, age and folder</td></tr>
 			<tr><td><code>tether attach &lt;name&gt;</code></td><td>attach to a live session from a terminal</td></tr>
@@ -180,6 +190,15 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 			<li><b>Keyboard:</b> outside a text box, N on the home screen starts a new session, 1-9 in the chat pick that option on an open prompt card (not the folder trust card), Esc stops Claude while it's working (from the message box too), Shift-Delete (Shift-delete on a Mac) asks to end the open session, and H goes back home. These and the arrow keys can be <a href="#hotkeys">changed</a>. On a desktop the message box has the cursor when a session opens: Tab leaves it so these keys work, and Enter goes back in. On the home screen, Up/Down or Tab pick a session, Enter opens it, and typing goes into the search box. In the new session sheet, Up/Down or Tab move through the folders, Right opens one, Left or Backspace go back up, and Enter starts there.</li>
 			<li><b>Repo logos:</b> a repo with a <code>logo</code>, <code>icon-512</code> (any size), <code>icon</code>, <code>app-icon</code>, <code>apple-touch-icon</code> or <code>favicon</code> (png, svg, jpg or webp) shows it instead of a letter avatar. It can be in the root or a usual folder like <code>static</code>, <code>assets</code>, <code>docs</code> or <code>.github</code>, there or one level down (<code>app/static</code>). Square images are picked over wide banners.</li>
 		</ul>
+
+		<h2 id="codex">Codex</h2>
+		<p>Install the <a href="https://developers.openai.com/codex/cli/">Codex CLI</a> on the Tether host and sign in there with <code>codex login</code>. The <b>New session</b> picker offers <b>Codex</b> when the Tether server finds <code>codex</code> on its PATH. Set <code>TETHER_CODEX</code> in the server's environment to use a specific executable.</p>
+		<p>Choose a project and start <b>Codex</b>, or type <code>codex</code> in a local terminal after enabling the shell wrapper in <code>tether install</code>. You can also run <code>tether codex</code>. Reopen a live session from Tether's home screen or with <code>tether attach &lt;name&gt;</code>.</p>
+		<p>Send prompts, answer questions, respond to command and file approvals, and stop a turn from Tether’s chat. Chat and terminal views share the same running Codex conversation. Tether records messages it observes so they appear in Recent and search. Use <b>Recent</b> to resume a conversation, <code>codex resume</code> to choose one in the terminal, or <code>codex resume --last</code> to resume the latest. If the selected conversation is already open in Tether, the terminal attaches to it.</p>
+		<p>If another Codex session has the conversation open, close it there. Codex can take a minute to release it. Tether retries once after 65 seconds, or you can tap <b>Retry</b> in chat. To keep both open, tap <b>Fork a copy</b>. Messages sent to the copy stay separate from the original.</p>
+		<p>Use Model and Permissions in the chat menu (or the desktop header) to change the model, reasoning effort, or permissions for the current Codex conversation. Full Access requires confirmation.</p>
+		<p>Open the terminal for sign-in, workspace trust, other slash commands, and approvals that need Codex’s full permission dialog. The chat integration was tested with Codex CLI 0.180.0.</p>
+		<p>For a Codex-only setup, build or download the Tether binary and run <code>tether serve -root "$PWD"</code> from the directory that should contain your projects. See <a href="#commands">server options</a> for more. The <code>tether install</code> command sets up the Claude Code hooks and service.</p>
 
 		<h2 id="chat">Chat</h2>
 		<p>The chat view is read from the session's transcript, so opening it never resizes the session in your terminal. The header shows the project and, in a git repo, its branch like a shell prompt: <code>main ✱ ↑2</code> means uncommitted changes and 2 commits to push. The browser tab is titled <code>project: session title</code>.</p>
@@ -243,6 +262,7 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 		<h2 id="settings">Settings</h2>
 		<p>The gear at the top right opens the settings page:</p>
 		<ul>
+			<li><b>Default agent</b> selects the starting agent for new sessions on all devices. You can choose a different agent for one session. <b>Last used</b> remembers each device’s last choice.</li>
 			<li><b>Theme:</b> 25 dark themes, per device, with the browser tab's icon to match, and the home screen icon if you add the app after picking it (it stays blue with a theme per session), and a switch that gives each session a different one so you can tell them apart.</li>
 			<li><b>Servers:</b> <a href="#ntfy">phone alerts</a>, the <a href="#voice">server voice</a> and <a href="#stt">speech to text</a>. <b>Test</b> tries the values before you save them.</li>
 			<li><b>The rest:</b> car mode voice and speed, browser notifications, and on desktop the session hints and a wide mode for the chat and message box.</li>
@@ -254,7 +274,7 @@ launchctl load -w ~/Library/LaunchAgents/tether.plist</code></pre>
 		<h2 id="car">Car mode</h2>
 		<p>Turn it on from the chat menu, per session and per device.</p>
 		<ul>
-			<li>When a turn ends, Claude Haiku retells the reply in a line or two, without code, and it's read out loud.</li>
+			<li>When a turn ends, Claude Code uses Haiku to retell the reply in a line or two. For Codex, Car mode reads the first 50 words of the final answer or less, skipping code blocks. It works without Claude.</li>
 			<li>Permission prompts are read as "Claude wants to run a git command. Approve or deny?", and questions with their options.</li>
 			<li>In hands-free mode, when the chat you're viewing starts waiting on you, a distinct two-note "Claude needs you" cue plays, with a vibration on Android. It plays only for the session on screen, with its chat open, while the page is focused. While you're talking it only vibrates. The generic alert tone is skipped for a session car mode cues.</li>
 			<li>The first time hands-free listening needs the microphone allowed, it says "Allow the microphone on the screen first."</li>

@@ -95,6 +95,7 @@ function openShare(params) {
 	$('share-preview').value = text;
 	$('share-cut').hidden = !shareCut(parts);
 	$('share-none').hidden = rows.length > 0;
+	$('share-new').hidden = pick.claude === false && !pick.qwen && !pick.codex;
 	$('share-list').replaceChildren(...rows);
 	$('share-new').onclick = () => {
 		pendingShare = text;

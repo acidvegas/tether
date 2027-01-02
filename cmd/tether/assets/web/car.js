@@ -1033,8 +1033,8 @@ function pickOption(said, opts) {
 	const exact = labels.indexOf(s);
 	if (exact >= 0) return opts[exact];
 	if (/^(always|yes always|always allow|don't ask again)\b/.test(s)) return find(/don't ask again/);
-	if (/^(yes|yeah|yep|approve|approved|allow|ok|okay|sure|do it|go ahead)\b/.test(s)) return find(/^yes\b/);
-	if (/^(no|nope|deny|denied|don't|stop|reject)\b/.test(s)) return find(/^no\b/);
+	if (/^(yes|yeah|yep|approve|approved|allow|ok|okay|sure|do it|go ahead)\b/.test(s)) return find(view.codex ? /^allow once$/ : /^yes\b/);
+	if (/^(no|nope|deny|denied|don't|stop|reject)\b/.test(s)) return find(view.codex ? /^decline$/ : /^no\b/);
 	return opts[labels.findIndex((l) => l.length > 2 && s.includes(l))] || null;
 }
 
@@ -1103,6 +1103,16 @@ function sayAgain(r) {
 	else speak(r.text);
 }
 
+async function carReply(v) {
+	const r = await api(`/api/speech?${new URLSearchParams({ name: v.name })}`);
+	if (v.codex && r.text) {
+		const text = speakable(r.text);
+		const words = text.split(/\s+/);
+		r.text = words.length > 50 || text.length > 400 ? words.slice(0, 50).join(' ').slice(0, 400) + '… More on screen.' : text;
+	}
+	return r;
+}
+
 // Say again: the last thing car mode read out, or after a reload the last reply's summary.
 $('car-again').onclick = async () => {
 	const v = view;
@@ -1110,7 +1120,7 @@ $('car-again').onclick = async () => {
 	stopSpeaking();
 	let last = v.chat?.car?.last;
 	if (!last) {
-		try { last = await api(`/api/speech?${new URLSearchParams({ name: v.name })}`); } catch { speak('I could not get the last reply.'); return; }
+		try { last = await carReply(v); } catch { speak('I could not get the last reply.'); return; }
 		if (v !== view) return;
 	}
 	if (last.text) sayAgain(last);
@@ -1150,7 +1160,7 @@ $('car-item').onclick = () => {
 		localStorage.setItem(key, '1');
 		unlockSpeech();
 		speak("Car mode is on. I'll read replies out loud."); // speaking from a tap is what lets iPhones speak later without one
-		if (useServerVoice()) warmVoice();
+		if (useServerVoice() && !view.codex) warmVoice();
 		if (view.chat) view.chat.car = { state: view.chat.state, prompt: '' };
 	}
 	$('menu').hidden = true;
@@ -1181,7 +1191,10 @@ function promptSpeech(v, prompt) {
 	const tool = prompt.tool;
 	const name = tool?.name || '';
 	const sum = tool?.summary || '';
-	if (!tool) return `${prompt.question} ${prompt.options.map((o) => o.label).join(', or ')}?`;
+	if (!tool) {
+		const question = v.codex && prompt.question === 'Allow Codex to run this command?' ? `Allow Codex to run ${commandKind(prompt.body)}?` : prompt.question;
+		return `${question} ${prompt.options.map((o) => o.label).join(', or ')}?`;
+	}
 	const cmd = (tool.code || '').replace(/\s+/g, ' ').trim();
 	const isCmd = !sum || (cmd && cmd.startsWith(sum.replace(/…$/, '').slice(0, 30))); // no description: the summary is the command itself
 	const what = name === 'Bash' ? (isCmd ? `run ${commandKind(cmd)}` : `run a command: ${sum}`) : name ? `use ${name}${sum && !isCmd ? `: ${sum}` : ''}` : sum;
@@ -1213,11 +1226,11 @@ async function carUpdate(v, data, wasLive) {
 		// a new question, or the next one of several sent at once, which shows when the one before it is answered
 		const card = e.k === 'ask' ? c.asks.get(e.id) : e.k === 'result' ? c.asks.get(e.id)?.nextElementSibling : null;
 		if (!card?.questions?.length || card.matches('.done, .ask:not(.done) + .ask')) continue;
-		carSay(car, { text: questionSpeech(card.questions[0], 0, card.questions.length) }, here);
+		carSay(car, { text: questionSpeech(v, card.questions[0], 0, card.questions.length) }, here);
 	}
 	const openAsk = [...c.asks.values()].some((a) => !a.classList.contains('done')); // read out above, from the transcript
 	if (data.state === 'waiting' && data.prompt && !openAsk) {
-		const key = JSON.stringify([data.prompt.question, data.prompt.options.map((o) => o.label), data.prompt.tool?.id || '']);
+		const key = JSON.stringify([data.prompt.question, data.prompt.options.map((o) => o.label), data.prompt.tool?.id || data.prompt.key || '']);
 		if (key !== car.prompt) { car.prompt = key; carSay(car, { text: promptSpeech(v, data.prompt) }, here); }
 	} else car.prompt = '';
 	if (data.state !== 'waiting') car.pending = null; // answered, here or elsewhere
@@ -1226,7 +1239,7 @@ async function carUpdate(v, data, wasLive) {
 		cutNarration();
 		car.narration = '';
 		if (!here) { car.summaryDue = true; return; } // said when you come back to this tab
-		if (was === 'working') speak(DONE_CUES[Math.floor(Math.random() * DONE_CUES.length)]); // right away, while the summary is made
+		if (was === 'working' && !v.codex) speak(DONE_CUES[Math.floor(Math.random() * DONE_CUES.length)]); // right away, while the summary is made
 		await saySummary(v, car);
 	}
 }
@@ -1292,7 +1305,7 @@ function carLine(line) {
 const carHere = pageFocused;
 
 // What one question of a card sounds like: "Question 2 of 4: ...", or "Claude asks: ..." for one.
-const questionSpeech = (q, i, n) => `${n > 1 ? `Question ${i + 1} of ${n}:` : 'Claude asks:'} ${q.question} ${q.options.map((o) => o.label).join(', or ')}?`;
+const questionSpeech = (v, q, i, n) => `${n > 1 ? `Question ${i + 1} of ${n}:` : agentName(v.name) + ' asks:'} ${q.question} ${q.options.map((o) => o.label).join(', or ')}?`;
 
 // Says a prompt or question now, or keeps it for when you come back to this tab.
 function carSay(car, item, here) {
@@ -1305,7 +1318,7 @@ function carSay(car, item, here) {
 async function saySummary(v, car) {
 	car.summaryDue = false;
 	try {
-		const r = await api(`/api/speech?${new URLSearchParams({ name: v.name })}`);
+		const r = await carReply(v);
 		if (r.key !== car.spoken && carOn(v.name) && v === view) { // still in this session
 			car.spoken = r.key;
 			car.last = r;
@@ -1342,5 +1355,5 @@ document.addEventListener('visibilitychange', () => (document.visibilityState ==
 function carAskStep(v, qs, i) {
 	stopSpeaking();
 	if (!carOn(v.name) || v !== view || !carHere() || !v.chat.car) return;
-	carSay(v.chat.car, { text: i < qs.length ? questionSpeech(qs[i], i, qs.length) : 'That is all of them. Check your answers, then submit.' }, true);
+	carSay(v.chat.car, { text: i < qs.length ? questionSpeech(v, qs[i], i, qs.length) : 'That is all of them. Check your answers, then submit.' }, true);
 }

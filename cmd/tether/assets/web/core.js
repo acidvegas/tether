@@ -4,6 +4,8 @@
 
 'use strict';
 
+const isCodex = (name) => name.startsWith("codex-");
+
 const $ = (id) => document.getElementById(id);
 const enc = new TextEncoder();
 
@@ -28,6 +30,10 @@ const KEYS = {
 	1: '1', 2: '2', 3: '3', 4: '4',
 };
 const ARROWS = { up: 'A', down: 'B', right: 'C', left: 'D' };
+
+// Sessions are named after what they run: claude-<dir>-<n>, or qwen-<dir>-<n> for Qwen Code.
+const isQwen = (name) => name.startsWith('qwen-');
+const agentName = (name) => isCodex(name) ? 'Codex' : isQwen(name) ? 'Qwen' : 'Claude';
 
 let live = [];
 let recent = [];

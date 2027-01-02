@@ -444,6 +444,20 @@ async function renderServers() {
 	let data;
 	try {
 		data = await api('/api/settings');
+		let saved = data.sessions.values.DEFAULT_AGENT;
+		defaultAgent.value = saved;
+		defaultAgent.disabled = false;
+		defaultAgent.onchange = async () => {
+			const value = defaultAgent.value;
+			defaultAgent.disabled = true;
+			try {
+				if (await settingsPost('/api/settings', { group: 'sessions', values: { DEFAULT_AGENT: value } }, data.key ? 'key' : data.pin)) {
+					pick.defaultAgent = saved = value;
+				}
+			} catch (e) { toast(e.message); }
+			defaultAgent.value = saved;
+			defaultAgent.disabled = false;
+		};
 		const push = await api('/api/push');
 		Object.assign(data.ntfy, { paused: !push.on, muted: push.muted });
 	} catch (e) { toast(e.message); return; }
@@ -547,10 +561,10 @@ async function checkSetup() {
 		return r;
 	};
 	const h = data.hooks;
-	const hooks = row('Claude Code hooks', h.error || 'Without them tether can\'t show chats or what each session is doing');
-	box.replaceChildren(...[!data.tmux.ok && row('tmux', data.tmux.text), !data.claude.ok && row('Claude Code', data.claude.text), !h.ok && hooks].filter(Boolean));
+	const hooks = h && row('Claude Code hooks', h.error || 'Without them tether can\'t show chats or what each session is doing');
+	box.replaceChildren(...[!data.tmux.ok && row('tmux', data.tmux.text), data.claude && !data.claude.ok && row('Claude Code', data.claude.text), h && !h.ok && hooks].filter(Boolean));
 	box.hidden = !box.children.length;
-	if (h.ok || h.error) return;
+	if (!h || h.ok || h.error) return;
 	const add = el('button', 'btn primary', 'Add hooks');
 	hooks.lastChild.replaceWith(add);
 	add.onclick = () => {
@@ -572,6 +586,7 @@ async function checkSetup() {
 
 function openSettings() {
 	$('settings').hidden = false;
+	if (pick.claude === undefined) loadDirs();
 	scrollTo(0, 0);
 	renderThemes(); // the page is showing, so the theme row can be measured
 	renderServers();

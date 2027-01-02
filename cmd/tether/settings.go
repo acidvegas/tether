@@ -38,7 +38,19 @@ type envGroup struct {
 	check   func(cfg map[string]string) error
 }
 
+func sessionsConfigPath() string {
+	return filepath.Join(filepath.Dir(pushConfigPath()), "sessions.env")
+}
+
 var envGroups = map[string]envGroup{
+	"sessions": {sessionsConfigPath, []string{"DEFAULT_AGENT"}, nil, nil,
+		func(cfg map[string]string) error {
+			switch cfg["DEFAULT_AGENT"] {
+			case "", "claude", "qwen", "codex":
+				return nil
+			}
+			return errors.New("unknown default agent")
+		}},
 	"tts": {ttsConfigPath, []string{"TTS_PROVIDER", "TTS_URL", "TTS_KEY", "TTS_MODEL", "TTS_VOICE", "TTS_NAME"}, []string{"TTS_KEY"},
 		func(cfg map[string]string) string {
 			c := ttsDefaults(maps.Clone(cfg))
@@ -151,7 +163,7 @@ func (g envGroup) merge(values map[string]string) (map[string]string, error) {
 		}
 		next[k] = v
 	}
-	if g.addr(next) != g.addr(old) {
+	if g.addr != nil && g.addr(next) != g.addr(old) {
 		for _, k := range g.secrets {
 			if _, sent := values[k]; !sent && old[k] != "" {
 				return nil, errors.New("the server changed, so the saved key wasn't used: enter the key for the new one, or clear it")
@@ -277,7 +289,7 @@ func (s *server) handleTestSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g, ok := envGroups[req.Group]
-	if !ok {
+	if !ok || g.addr == nil {
 		httpError(w, errors.New("unknown setting"), http.StatusBadRequest)
 		return
 	}
@@ -525,6 +537,11 @@ func (s *server) handleSetup(w http.ResponseWriter, r *http.Request) {
 
 	var tm check
 	tm.OK, tm.Text = tmuxCheck(ctx)
+
+	if len(s.claude) == 0 {
+		writeJSON(w, map[string]any{"tmux": tm})
+		return
+	}
 
 	cl := check{Text: "Couldn't check the sign-in"}
 	cmd := exec.CommandContext(ctx, s.claude[0], "auth", "status")

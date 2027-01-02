@@ -7,6 +7,7 @@ Checks that tether still understands Claude Code's screen, with the Claude Code 
 
 Run it after a Claude Code update: tether reads prompts, the status line and the sign-in menu off the screen, so new wording can
 break it. It builds tether, runs it with its own home folder and tmux server, and needs no Claude login, so it costs no usage.
+Qwen Code is checked too if it's installed (TEST_QWEN picks another copy of it).
 
     ./tests/run.sh              every check
     ./tests/run.sh retry login  only the ones named
@@ -31,6 +32,7 @@ from fake_api import FakeAPI
 
 API_PORT = int(os.environ.get('TEST_API_PORT', 20002))
 PORT     = int(os.environ.get('TEST_PORT', 20001))
+QWEN     = os.environ.get('TEST_QWEN') or shutil.which('qwen')
 REPO     = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOCKET   = 'tether-offline-test'
 
@@ -453,6 +455,149 @@ async def check_plugin(bench: Bench):
 	await bench.last('Done.')
 
 
+async def check_qwen(bench: Bench):
+	'''Qwen Code works from the chat as well: trust, pictures, approvals, questions, stopping and failed requests.'''
+
+	work   = os.path.join(bench.root, 'qwen-work')
+	claude = bench.name
+	card   = bench.page.locator('#chat-log .ask:not(.done)')
+	answer = lambda: bench.page.evaluate("[...document.querySelectorAll('#chat-log .ask.done')].pop()?.innerText || ''")
+
+	async def request() -> str:
+		return bench.api.asked
+
+	os.makedirs(work)
+	bench.name = (await bench.page.evaluate('dir => api("/api/new", { dir, qwen: true })', work))['name']
+	try:
+		assert bench.name.startswith('qwen-'), f'named {bench.name}'
+		await bench.open()
+		await bench.until(bench.screen, lambda screen: 'trust this folder' in screen, 40, 'the trust screen')
+		await bench.card('Do you trust this folder?', 4) # the page is told, and doesn't wait for its next look 15s later
+		await bench.pick('Trust folder')
+		await bench.until(bench.screen, lambda screen: 'Type your message' in screen, 30, "Qwen Code's message box")
+		await asyncio.sleep(1)
+		await bench.send('hello')
+		await bench.last('Done.')
+		await bench.idle()
+		assert 'a chat page that draws pictures' in bench.api.asked, "Qwen wasn't told it can send pictures"
+
+		await bench.page.set_input_files('input[type=file]', os.path.join(REPO, 'docs', 'img', 'themes.webp'))
+		await bench.send('what is in this')
+		await bench.until(lambda: bench.page.locator('.msg-user-wrap .chat-img').count(), lambda count: count == 1, 10, 'the picture in the chat')
+		await bench.last('Done.')
+		await bench.idle()
+		assert '"image_url"' in bench.api.asked, "Qwen didn't get the picture"
+
+		for button, ran in (('No, suggest changes', False), ('Yes, allow once', True)):
+			bench.api.set(tool=('run_shell_command', {'command': 'touch allowed', 'description': 'Make a file', 'is_background': False}))
+			await bench.send(f'make a file: {button}')
+			assert 'touch allowed' in await bench.card('Allow execution', 10), 'the command is missing'
+			status = await bench.page.evaluate('name => ask("/api/send", { body: { name, text: "wait" } }).then((r) => r.status)', bench.name)
+			assert status == 409, f'a message sent over the prompt was answered with {status}: its Enter would allow the command'
+			await bench.pick(button)
+			await bench.idle()
+			assert os.path.exists(os.path.join(work, 'allowed')) == ran, f'"{button}" was pressed, and the command {"did not run" if ran else "ran"}'
+
+		question = {'question': 'Which color?', 'header': 'Color', 'multiSelect': False, 'options': [{'label': 'Red', 'description': 'Warm'}, {'label': 'Blue', 'description': 'Cold'}]}
+		several  = question | {'question': 'Which ones?', 'header': 'Ones', 'multiSelect': True}
+		for questions, picks in (([question], ['Blue']), ([question], ['Green']), ([several], ['Blue']), ([several], ['Pink']), ([question, several], ['Blue', 'Red']), ([question, several], ['Gray', 'Teal'])):
+			bench.api.set(tool=('ask_user_question', {'questions': questions}))
+			await bench.send('ask me')
+			for asked, pick in zip(questions, picks):
+				if pick in ('Red', 'Blue'):
+					await card.locator('.ask-opt', has_text=pick).click(timeout=15_000)
+					if asked['multiSelect']:
+						await card.locator('button', has_text='Next').click()
+				else:
+					await card.locator('.ask-other').fill(pick, timeout=15_000)
+					await card.locator('.ask-other').press('Enter')
+			if picks != ['Green']: # Enter was its Submit button
+				await card.locator('button', has_text='Submit').click()
+			await bench.until(answer, lambda text: all(pick in text for pick in picks), 20, f'the answer {picks}')
+			await bench.idle()
+			assert all(f'**{asked["header"]}**: {pick}' in bench.api.asked for asked, pick in zip(questions, picks)), f"Qwen didn't get the answer {picks}"
+
+		shell = lambda command: ('run_shell_command', {'command': command, 'description': 'Make a file', 'is_background': False})
+		bench.api.set(tool=[shell('touch one'), shell('touch two'), ('ask_user_question', {'questions': [question]})]) # it asks about them one by one
+		await bench.send('do all of it')
+		for command in ('touch one', 'touch two'):
+			await bench.until(lambda: bench.page.locator('.chat-status .ask-body').all_inner_texts(), lambda found: found == [command], 10, f'the card for {command}')
+			ask    = await bench.page.evaluate("name => api(`/api/chat?name=${name}&offset=-1`).then((d) => d.events.findLast((e) => e.k === 'ask').id)", bench.name)
+			status = await bench.page.evaluate('([name, id]) => ask("/api/answer", { body: { name, id, answers: [{ choices: [1], text: "" }] } }).then((r) => r.status)', [bench.name, ask])
+			assert status != 200 and not os.path.exists(os.path.join(work, command[6:])), f'answering the question allowed {command}'
+			await bench.pick('Yes, allow once')
+		await card.locator('.ask-opt', has_text='Blue').click(timeout=15_000)
+		await card.locator('button', has_text='Submit').click()
+		await bench.last('Done.')
+		await bench.idle()
+		assert os.path.exists(os.path.join(work, 'one')) and os.path.exists(os.path.join(work, 'two')), 'an allowed command did not run'
+
+		bench.api.set()
+		await run('tmux', '-L', SOCKET, 'send-keys', '-t', f'={bench.name}:', '!')
+		await bench.until(bench.screen, lambda screen: '!   Type your message' in screen, 5, 'shell mode')
+		await bench.send('touch ran')
+		await bench.until(request, lambda text: 'touch ran' in text, 10, 'the message sent in shell mode')
+		await bench.idle()
+		assert not os.path.exists(os.path.join(work, 'ran')), 'a message ran as a shell command'
+
+		with open(os.path.join(work, 'my notes.txt'), 'w') as file:
+			file.write('plums')
+		await bench.send('read @my\\ notes.txt') # Enter would pick from the list of files
+		await bench.until(request, lambda text: 'plums' in text, 10, 'the file in the message')
+		await bench.idle()
+
+		bench.api.set(tool=shell('tail -f /dev/null'))
+		await bench.send('hold on')
+		await bench.page.locator('.status-stop').wait_for(timeout=10_000)
+		await bench.until(bench.screen, lambda screen: 'tail -f /dev/null (' in screen, 10, 'the command to start')
+		await bench.send('first thing')
+		await bench.send('second thing')
+		bench.api.set()
+		await bench.page.locator('.status-stop').click()
+		await bench.until(request, lambda text: 'first thing' in text and 'second thing' in text, 10, 'the messages that waited')
+		await bench.idle()
+		shown = await bench.page.locator('#chat-log .msg-user').all_inner_texts()
+		assert sum(text.count('first thing') for text in shown) == 1 == sum(text.count('second thing') for text in shown), f'the messages that waited show as {shown[-3:]}'
+
+		bench.api.set(tool=('run_shell_command', {'command': 'touch waited; tail -f /dev/null', 'description': 'Wait', 'is_background': False}))
+		await bench.send('wait for me')
+		await bench.card('Allow execution')
+		await run('tmux', '-L', SOCKET, 'send-keys', '-t', f'={bench.name}:', '1') # in the terminal: no hook says it was answered
+		await bench.page.locator('.status-stop').wait_for(timeout=4_000)
+		await asyncio.sleep(1)
+		await bench.page.locator('.status-stop').click()
+		await bench.page.locator('.interrupted').wait_for(timeout=10_000)
+		await bench.idle()
+
+		bench.api.set(delay=20)
+		await bench.send('stopped before it answers')
+		await bench.until(bench.screen, lambda screen: 'esc to cancel' in screen, 10, 'the turn to start')
+		await bench.page.locator('.status-stop').click()
+		await bench.idle()
+		await asyncio.sleep(2)
+		assert 'esc to cancel' not in await bench.screen(), 'the stopped message was sent again'
+		bench.api.set()
+		await bench.send('carry on')
+		await bench.last('Done.')
+		await bench.idle()
+		assert 'answerscarry' not in bench.api.asked, 'the stopped message was joined to the next one'
+
+		bench.api.set('credit')
+		await bench.send('this one fails')
+		await bench.until(bench.status, lambda found: 'credit balance is too low' in found, 20, 'the error')
+		bench.api.set()
+		await bench.send('better now')
+		await bench.last('Done.')
+		await bench.until(bench.status, lambda found: not found, 10, 'the error to go')
+	except Exception:
+		print(await bench.screen())
+		await bench.page.screenshot(path=os.path.join(tempfile.gettempdir(), 'tether-test-qwen-session.png'))
+		raise
+	finally:
+		await bench.page.evaluate('name => api("/api/kill", { name })', bench.name)
+		bench.name = claude
+
+
 async def check_question(bench: Bench):
 	'''A question from Claude shows as a card, and the answer reaches it.'''
 
@@ -738,7 +883,7 @@ async def main(only: list) -> int:
 	:param only: Names of the checks to run; none runs them all.
 	'''
 
-	checks = {'trust': check_trust, 'permission': check_permission, 'question': check_question, 'activity': check_activity, 'mention': check_mention, 'side': check_side, 'todos': check_todos, 'agent': check_agent, 'rewind': check_rewind, 'connection': check_connection, 'ended': check_ended, 'retry': check_retry, 'errors': check_errors, 'stop': check_stop, 'joined': check_joined, 'fixes': check_fixes, 'shells': check_shells, 'pictures': check_pictures, 'plugin': check_plugin, 'login': check_login, 'alerts': check_alerts, 'background': check_background, 'running': check_running, 'queue': check_queue, 'mode': check_mode}
+	checks = {'trust': check_trust, 'permission': check_permission, 'question': check_question, 'qwen': check_qwen, 'activity': check_activity, 'mention': check_mention, 'side': check_side, 'todos': check_todos, 'agent': check_agent, 'rewind': check_rewind, 'connection': check_connection, 'ended': check_ended, 'retry': check_retry, 'errors': check_errors, 'stop': check_stop, 'joined': check_joined, 'fixes': check_fixes, 'shells': check_shells, 'pictures': check_pictures, 'plugin': check_plugin, 'login': check_login, 'alerts': check_alerts, 'background': check_background, 'running': check_running, 'queue': check_queue, 'mode': check_mode}
 	if unknown := set(only) - set(checks):
 		sys.exit(f'no such check: {", ".join(sorted(unknown))}. There is {", ".join(checks)}.')
 	api    = FakeAPI()
@@ -765,6 +910,9 @@ async def main(only: list) -> int:
 			await bench.open()
 			for name, check in checks.items():
 				if only and name not in only and name != 'trust': # every other check needs the folder trusted
+					continue
+				if name == 'qwen' and not QWEN:
+					print('SKIP  qwen: Qwen Code is not installed')
 					continue
 				try:
 					await check(bench)
@@ -815,6 +963,9 @@ def prepare(root: str) -> dict:
 		os.makedirs(os.path.dirname(path), exist_ok=True)
 		with open(path, 'w') as file:
 			json.dump(data, file)
+	os.makedirs(f'{root}/.qwen')
+	with open(f'{root}/.qwen/settings.json', 'w') as file:
+		json.dump({'$version': 4, 'general': {'enableAutoUpdate': False}, 'model': {'name': 'qwen3-vl-plus'}, 'privacy': {'usageStatisticsEnabled': False}, 'security': {'auth': {'selectedType': 'openai'}, 'folderTrust': {'enabled': True}}, 'telemetry': {'enabled': False}, 'tools': {'approvalMode': 'default'}}, file)
 	for folder in ('config/tether', 'state', 'work'):
 		os.makedirs(os.path.join(root, folder))
 	with open(os.path.join(root, 'config', 'tether', 'ntfy.env'), 'w') as file:
@@ -823,8 +974,8 @@ def prepare(root: str) -> dict:
 	with open(wrapper, 'w') as file:
 		file.write(f'#!/bin/sh\nexport CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_MAX_RETRIES=4\nexec "{os.path.realpath(shutil.which("claude"))}" --model claude-haiku-4-5 "$@"\n')
 	os.chmod(wrapper, 0o700)
-	env = {name: value for name, value in os.environ.items() if not name.startswith(('ANTHROPIC_', 'CLAUDE', 'TETHER_', 'TMUX'))}
-	return env | {'ANTHROPIC_API_KEY': key, 'ANTHROPIC_BASE_URL': f'http://127.0.0.1:{API_PORT}', 'CLAUDE_CONFIG_DIR': config, 'DISABLE_AUTOUPDATER': '1', 'HOME': root, 'TETHER_CLAUDE': wrapper, 'TETHER_TMUX_SOCKET': SOCKET, 'XDG_CONFIG_HOME': os.path.join(root, 'config'), 'XDG_STATE_HOME': os.path.join(root, 'state')}
+	env = {name: value for name, value in os.environ.items() if not name.startswith(('ANTHROPIC_', 'CLAUDE', 'OPENAI_', 'QWEN_', 'TETHER_', 'TMUX'))}
+	return env | {'ANTHROPIC_API_KEY': key, 'ANTHROPIC_BASE_URL': f'http://127.0.0.1:{API_PORT}', 'CLAUDE_CONFIG_DIR': config, 'DISABLE_AUTOUPDATER': '1', 'HOME': root, 'OPENAI_API_KEY': key, 'OPENAI_BASE_URL': f'http://127.0.0.1:{API_PORT}/v1', 'TETHER_CLAUDE': wrapper, 'TETHER_QWEN': QWEN or '', 'TETHER_TMUX_SOCKET': SOCKET, 'XDG_CONFIG_HOME': os.path.join(root, 'config'), 'XDG_STATE_HOME': os.path.join(root, 'state')}
 
 
 async def run(*command: str, check: bool = True, cwd: str = None) -> str:

@@ -75,7 +75,7 @@ function renderLive() {
 		avatar(c.avatar, s.name, dirName(s.cwd), iconURL(s.cwd, s.icon));
 		setText(c.title, s.title || s.prompt || dirName(s.cwd));
 		setText(c.time, ago(lastTouch(s)));
-		setText(c.sub, s.project || tilde(s.cwd));
+		setText(c.sub, (isCodex(s.name) || isQwen(s.name) ? agentName(s.name) + ' · ' : '') + (s.project || tilde(s.cwd)));
 		c.sub.title = tilde(s.cwd);
 		const n = unreadCount(s);
 		setText(c.unread, n > 99 ? '99+' : String(n));
@@ -165,7 +165,7 @@ function renderRecent() {
 		const top = el('div', 'row-top');
 		top.append(el('span', 'row-name', t.title || t.prompt), el('span', 'row-time', ago(t.modified)));
 		const bottom = el('div', 'row-bottom');
-		bottom.append(el('span', 'row-sub', tilde(t.cwd)));
+		bottom.append(el('span', 'row-sub', `${t.codex ? 'Codex · ' : t.qwen ? 'Qwen · ' : ''}${tilde(t.cwd)}`));
 		main.append(top, bottom);
 		row.append(av, main);
 		row.onclick = () => resume(t.id, row);
@@ -442,17 +442,41 @@ function watchEvents() {
 
 // New session sheet. Paths are relative to the root (~/dev), which is never typed or shown: recent
 // folders and a folder browser, or search over every repo when something is typed. Tapping a row
-// selects it; Start launches Claude there. Opening a folder selects it too.
+// selects it; Start launches the selected agent there. Opening a folder selects it too.
 const pick = { root: '', recent: [], repos: [], icons: {}, at: '', entries: [], sel: null, rows: [], opens: new Set(), recentN: 0, idx: -1 };
 const baseName = (rel) => rel.split('/').pop() || 'home';
 const parentOf = (rel) => rel.split('/').slice(0, -1).join('/');
 
 async function loadDirs() {
 	try {
-		Object.assign(pick, await api('/api/dirs'));
+		const data = await api('/api/dirs');
+		const changed = pick.defaultAgent !== data.defaultAgent;
+		Object.assign(pick, data);
+		renderAgentPicker(changed);
 		renderPick();
 	} catch { /* the browser still works */ }
 }
+
+const newAgent = $('new-agent');
+const defaultAgent = $('default-agent');
+for (const option of newAgent.options) defaultAgent.append(option.cloneNode(true));
+
+function renderAgentPicker(reset = false) {
+	const wasHidden = newAgent.parentElement.hidden;
+	const codex = pick.codex;
+	const available = { claude: pick.claude !== false, qwen: pick.qwen, codex };
+	for (const option of newAgent.options) option.disabled = !available[option.value];
+	for (const option of defaultAgent.options) option.disabled = !!option.value && !available[option.value];
+	newAgent.parentElement.hidden = !pick.qwen && !codex;
+	if (reset || wasHidden || newAgent.selectedOptions[0]?.disabled) {
+		const saved = available[pick.defaultAgent] ? pick.defaultAgent : localStorage.getItem('tether.agent')?.toLowerCase();
+		newAgent.value = available[saved] ? saved : ['claude', 'qwen', 'codex'].find((agent) => available[agent]) || 'claude';
+	}
+}
+
+newAgent.onchange = () => {
+	localStorage.setItem('tether.agent', newAgent.value);
+};
 
 async function browse(rel) {
 	try {
@@ -536,7 +560,7 @@ function renderPick() {
 	}
 	list.replaceChildren(...rows);
 	list.querySelector('.pick-row.on')?.scrollIntoView({ block: 'nearest' });
-	$('new-start').disabled = pick.sel === null;
+	$('new-start').disabled = pick.sel === null || newAgent.selectedOptions[0]?.disabled;
 }
 $('new-search').oninput = () => { pick.sel = null; renderPick(); }; // a new search drops the old highlight, so Enter can't start somewhere off the list
 
@@ -579,10 +603,11 @@ async function resume(id, btn) {
 
 $('new-btn').onclick = () => {
 	$('new-search').value = '';
+	renderAgentPicker(true);
 	loadDirs();
 	browse('');
 	$('new-dialog').showModal();
-	if (window.matchMedia('(pointer: coarse)').matches) $('new-search').blur(); // no keyboard until you tap search
+	if (!touch) $('new-search').focus();
 };
 
 // Rename runs Claude's own /rename, which saves the name in the transcript. While Claude is working the
@@ -649,7 +674,10 @@ $('new-form').onsubmit = async (e) => {
 	const btn = e.submitter;
 	if (btn) btn.disabled = true;
 	try {
-		const { name } = await api('/api/new', { dir: pick.sel ? `${pick.root}/${pick.sel}` : pick.root });
+		const { name } = await api('/api/new', {
+			dir: pick.sel ? `${pick.root}/${pick.sel}` : pick.root,
+			agent: newAgent.value,
+		});
 		startedShared(name);
 		$('new-dialog').close();
 		go(name);
@@ -694,7 +722,7 @@ $('recent-filter').onkeydown = async (e) => {
 		const top = el('div', 'row-top');
 		top.append(el('span', 'row-name', h.title || tilde(h.cwd)), el('span', 'row-time', ago(h.ts)));
 		const bottom = el('div', 'row-bottom');
-		bottom.append(el('span', 'row-sub msg-hit', `${h.role === 'user' ? 'You' : 'Claude'}: ${h.snippet}`));
+		bottom.append(el('span', 'row-sub msg-hit', `${h.role === 'user' ? 'You' : h.codex ? 'Codex' : h.qwen ? 'Qwen' : 'Claude'}: ${h.snippet}`));
 		main.append(top, bottom);
 		row.append(av, main);
 		row.dataset.key = `m:${h.id}:${h.ts}`;
@@ -709,7 +737,7 @@ $('recent-filter').onkeydown = async (e) => {
 
 function confirmKill(name) {
 	const dlg = $('confirm');
-	$('confirm-text').textContent = `This stops Claude in ${name}.`;
+	$('confirm-text').textContent = `This stops ${agentName(name)} in ${name}.`;
 	dlg.returnValue = '';
 	dlg.onclose = async () => {
 		document.activeElement?.blur(); // the dialog hands focus back to the button, which then stays lit

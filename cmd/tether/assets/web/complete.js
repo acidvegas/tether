@@ -26,6 +26,7 @@ const recentCmds = () => { try { return JSON.parse(localStorage.getItem(CMD_RECE
 
 function loadCommands(name) {
 	if (!name) return;
+	if (isCodex(name)) { ac.name = name; ac.list = []; return; } // /model and /permissions open local pickers
 	if (name !== ac.name) { ac.name = name; ac.list = []; } // another folder's project commands don't apply
 	const p = api(`/api/commands?${new URLSearchParams({ name })}`).then((d) => {
 		if (ac.loading !== p) return; // a newer request answers instead
@@ -179,7 +180,7 @@ function pickFile(c) {
 	const input = $('compose-input'), at = fileQuery(input.value, input.selectionStart);
 	closeCommands();
 	if (!at) return;
-	const end = at.from + 1 + at.q.length, put = `${fileMention(c.file, c.start)} `;
+	const end = at.from + 1 + at.q.length, put = `${fileMention(c.file, c.start, isQwen(view.name))} `;
 	input.value = input.value.slice(0, at.from) + put + input.value.slice(end).replace(/^ /, '');
 	input.focus();
 	input.setSelectionRange(at.from + put.length, at.from + put.length);

@@ -37,22 +37,24 @@ const (
 
 // ChatEvent is one item of the chat view, built from a session transcript.
 type ChatEvent struct {
-	K         string     `json:"k"` // user, queued, unqueued, text, thinking, tool, result, ask, compact, summary, cache, flagged, interrupt, ended, rewind
-	ID        string     `json:"id,omitempty"`
-	Text      string     `json:"text,omitempty"`
-	Name      string     `json:"name,omitempty"`
-	Summary   string     `json:"summary,omitempty"`
-	Img       string     `json:"img,omitempty"`      // "offset:block[:part]" of an image in the transcript, for /api/image
-	Code      string     `json:"code,omitempty"`     // a tool call's input: the command for Bash, JSON otherwise
-	Lang      string     `json:"lang,omitempty"`     // highlight.js language of Code
-	File      string     `json:"file,omitempty"`     // the file a tool call reads or changes, when the file browser can open it
-	FileLang  string     `json:"fileLang,omitempty"` // an edit's file language, for the code inside its diff
-	TS        string     `json:"ts,omitempty"`
-	Error     bool       `json:"error,omitempty"`
-	MS        int64      `json:"ms,omitempty"`    // how long a thinking block took, as Claude Code recorded it
-	Patch     []Hunk     `json:"patch,omitempty"` // an Edit or Write result: the change as Claude Code recorded it
-	Questions []Question `json:"questions,omitempty"`
-	N         int64      `json:"n,omitempty"` // a cache event: the input tokens the reply sent uncached
+	K         string       `json:"k"` // user, queued, unqueued, text, thinking, tool, result, ask, compact, summary, cache, flagged, interrupt, ended, rewind
+	ID        string       `json:"id,omitempty"`
+	Text      string       `json:"text,omitempty"`
+	Name      string       `json:"name,omitempty"`
+	Summary   string       `json:"summary,omitempty"`
+	Img       string       `json:"img,omitempty"`      // "offset:block[:part]" of an image in the transcript, for /api/image
+	Code      string       `json:"code,omitempty"`     // a tool call's input: the command for Bash, JSON otherwise
+	Lang      string       `json:"lang,omitempty"`     // highlight.js language of Code
+	File      string       `json:"file,omitempty"`     // the file a tool call reads or changes, when the file browser can open it
+	FileLang  string       `json:"fileLang,omitempty"` // an edit's file language, for the code inside its diff
+	TS        string       `json:"ts,omitempty"`
+	Error     bool         `json:"error,omitempty"`
+	MS        int64        `json:"ms,omitempty"`      // how long a thinking block took, as Claude Code recorded it
+	Patch     []Hunk       `json:"patch,omitempty"`   // an Edit or Write result: the change as Claude Code recorded it
+	Patches   []fileChange `json:"patches,omitempty"` // files in a Codex edit result
+	Questions []Question   `json:"questions,omitempty"`
+	Async     bool         `json:"async,omitempty"`
+	N         int64        `json:"n,omitempty"` // a cache event: the input tokens the reply sent uncached
 }
 
 // Hunk is one part of a file change: where it starts and its lines, each prefixed ' ', '-' or '+'.
@@ -64,13 +66,15 @@ type Hunk struct {
 
 // Question is one AskUserQuestion question.
 type Question struct {
-	Question    string `json:"question"`
-	Header      string `json:"header"`
-	MultiSelect bool   `json:"multiSelect"`
-	Options     []struct {
-		Label       string `json:"label"`
-		Description string `json:"description"`
-	} `json:"options"`
+	Question    string           `json:"question"`
+	Header      string           `json:"header"`
+	MultiSelect bool             `json:"multiSelect"`
+	Options     []QuestionOption `json:"options"`
+}
+
+type QuestionOption = struct {
+	Label       string `json:"label"`
+	Description string `json:"description"`
 }
 
 // readChat parses transcript lines from offset (or the last chatInitialBytes when offset < 0 or
@@ -119,6 +123,8 @@ func readChatFrom(path string, offset, before, window int64) ([]ChatEvent, int64
 		pos += int64(len(skipped))
 	}
 	first := pos
+	read := claudeLines(path)
+	codex := isCodexTranscript(path)
 	var events []ChatEvent
 	last := "" // the line the next one normally follows
 	for {
@@ -126,11 +132,13 @@ func readChatFrom(path string, offset, before, window int64) ([]ChatEvent, int64
 		if err != nil {
 			break // EOF or a partial last line: leave it for next time
 		}
+		size := int64(len(line))
+		line = read(line)
 		var l chainLine
 		if bytes.Contains(line, []byte(`"uuid":"`)) {
 			json.Unmarshal(line, &l)
 		}
-		evs := lineEvents(line, pos)
+		evs := transcriptEvents(line, pos, codex)
 		if l.Parent != last && slices.ContainsFunc(evs, func(e ChatEvent) bool { return e.K == "user" && e.ID != "" }) {
 			if id := undoneBy(f, pos, l.Parent); id != "" {
 				events = append(events, ChatEvent{K: "rewind", ID: id})
@@ -140,7 +148,7 @@ func readChatFrom(path string, offset, before, window int64) ([]ChatEvent, int64
 			last = l.UUID
 		}
 		events = append(events, evs...)
-		pos += int64(len(line))
+		pos += size
 	}
 	return events, first, pos, nil
 }
@@ -253,6 +261,10 @@ func modelName(id string) string {
 // lineEvents turns one transcript line into chat events; at is the line's byte offset, used to
 // point image events back at the line.
 func lineEvents(line []byte, at int64) []ChatEvent {
+	return transcriptEvents(line, at, false)
+}
+
+func transcriptEvents(line []byte, at int64, codex bool) []ChatEvent {
 	var l struct {
 		Type      string          `json:"type"`
 		Subtype   string          `json:"subtype"`
@@ -391,6 +403,7 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 		ToolUseID string          `json:"tool_use_id"`
 		Content   json.RawMessage `json:"content"`
 		IsError   bool            `json:"is_error"`
+		Patches   []fileChange    `json:"codex_patches"`
 	}
 	if json.Unmarshal(l.Message.Content, &blocks) != nil {
 		return nil
@@ -424,13 +437,21 @@ func lineEvents(line []byte, at int64) []ChatEvent {
 		case b.Type == "tool_use" && b.Name == "AskUserQuestion":
 			var in struct {
 				Questions []Question `json:"questions"`
+				Async     bool       `json:"async"`
 			}
 			json.Unmarshal(b.Input, &in)
-			events = append(events, ChatEvent{K: "ask", ID: b.ID, Questions: in.Questions})
+			events = append(events, ChatEvent{K: "ask", ID: b.ID, Questions: in.Questions, Async: in.Async})
 		case b.Type == "tool_use":
 			events = append(events, toolEvent(b.ID, b.Name, b.Input))
 		case b.Type == "tool_result":
-			ev := ChatEvent{K: "result", ID: b.ToolUseID, Text: clip(resultText(b.Content), chatResultMax), Error: b.IsError}
+			text := resultText(b.Content)
+			ev := ChatEvent{K: "result", ID: b.ToolUseID, Text: clip(text, chatResultMax), Error: b.IsError}
+			if codex {
+				ev.Patches = b.Patches
+				if len(ev.Patches) == 0 {
+					ev.Patches = codexFilePatches(text)
+				}
+			}
 			if part := firstImagePart(b.Content); part >= 0 {
 				ev.Img = fmt.Sprintf("%d:%d:%d", at, bi, part)
 			}
@@ -471,6 +492,8 @@ func toolEvent(id, name string, input json.RawMessage) ChatEvent {
 	var in struct {
 		FilePath string `json:"file_path"`
 		Notebook string `json:"notebook_path"`
+		Diff     string `json:"diff"`
+		Kind     string `json:"codex_kind"`
 	}
 	json.Unmarshal(input, &in)
 	if path := cmp.Or(in.FilePath, in.Notebook); filepath.IsAbs(path) {
@@ -479,7 +502,41 @@ func toolEvent(id, name string, input json.RawMessage) ChatEvent {
 	if lang == "diff" { // an edit: the file's language colours the code inside the diff
 		ev.FileLang = langForPath(in.FilePath)
 	}
+	if name == "Edit" && in.Diff != "" {
+		if hunks := codexFileHunks(in.Diff, in.Kind); len(hunks) > 0 {
+			ev.Code, ev.Lang = "", ""
+			ev.Patch, ev.FileLang = hunks, langForPath(in.FilePath)
+		} else {
+			ev.Code, ev.Lang = clip(in.Diff, chatCodeMax), langForPath(in.FilePath)
+		}
+	}
 	return ev
+}
+
+// Codex's bridge records each completed file as a path followed by its unified diff.
+func codexFilePatches(text string) []fileChange {
+	path, rest, ok := strings.Cut(text, "\n")
+	if !ok || !filepath.IsAbs(path) || !strings.HasPrefix(rest, "@@ ") {
+		return nil
+	}
+	var patches []fileChange
+	var diff strings.Builder
+	add := func() {
+		if hunks := codexFileHunks(diff.String(), ""); len(hunks) > 0 {
+			patches = append(patches, fileChange{Path: path, Lang: langForPath(path), Hunks: hunks})
+		}
+	}
+	for line := range strings.Lines(rest) {
+		if next := strings.TrimSuffix(line, "\n"); filepath.IsAbs(next) {
+			add()
+			diff.Reset()
+			path = next
+		} else {
+			diff.WriteString(line)
+		}
+	}
+	add()
+	return patches
 }
 
 // toolCode is the body shown inside a tool call: the command for Bash, the file content for Write
@@ -795,12 +852,14 @@ func sessionUsage(path string) (Usage, *CacheState) {
 	}
 	f.Seek(st.offset, io.SeekStart)
 	r := bufio.NewReaderSize(f, 1<<16)
+	read := claudeLines(path)
 	for {
 		line, err := r.ReadBytes('\n')
 		if err != nil { // a partial last line is read again next time
 			break
 		}
 		st.offset += int64(len(line))
+		line = read(line)
 		if !bytes.Contains(line, []byte(`"usage"`)) {
 			continue
 		}
@@ -959,7 +1018,9 @@ func promptTool(p Prompt, path string, hook *ChatEvent) *ChatEvent {
 			calls = append(calls, e)
 		}
 	}
-	squash := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	if p.qwen {
+		return qwenPromptTool(p, calls)
+	}
 	var best *ChatEvent
 	most := -1
 	for i, c := range calls {
@@ -1067,12 +1128,19 @@ func stopClaude(name, path string) error {
 	since := time.Now().UnixMilli()
 	interrupted := func() bool { at, _ := lastInterrupt(path); return at >= since }
 	drafted := hasDraft(name) // typed in the terminal: not ours to clear
+	queued := isQwen(name) && slices.ContainsFunc(paneLines(name), qwenQueueRe.MatchString)
 	for range 3 {
 		if err := pressKeys(name, []string{"Escape"}); err != nil {
 			return err
 		}
 		if !waitCleared(1500*time.Millisecond, func() bool { return interrupted() || paneActivity(name) == "" }) {
 			continue
+		}
+		if queued && !drafted { // they're in its box now, and start the next turn, as with Claude
+			if waitCleared(500*time.Millisecond, func() bool { return hasDraft(name) }) {
+				return pressKeys(name, []string{"Enter"})
+			}
+			return nil
 		}
 		if drafted || !waitCleared(500*time.Millisecond, func() bool { return interrupted() || hasDraft(name) }) || interrupted() {
 			return nil
@@ -1088,7 +1156,7 @@ func stopClaude(name, path string) error {
 		}
 		return nil
 	}
-	return errors.New("Claude didn't stop: try Esc in the terminal")
+	return errors.New(agentName(name) + " didn't stop: try Esc in the terminal")
 }
 
 // sendKeys types keys into the session one at a time, pausing so each is handled before the next.
@@ -1183,6 +1251,15 @@ func sendText(name, text string, now bool) error {
 		return err
 	}
 	target := "=" + name + ":"
+	if isQwen(name) {
+		if text == "" { // Enter would send the message it suggests in an empty box
+			return nil
+		}
+		if err := qwenReady(name); err != nil {
+			return err
+		}
+		text, now = qwenMessage(text), false // Enter alone gives it to the running turn
+	}
 	if text != "" {
 		pics, before := pictureCount(text), 0
 		if pics > 0 {
@@ -1194,6 +1271,9 @@ func sendText(name, text string, now bool) error {
 		time.Sleep(120 * time.Millisecond)
 		if pics > 0 {
 			waitCleared(10*time.Second, func() bool { return boxImages(name) >= before+pics })
+		}
+		if isQwen(name) && qwenMenu(name) { // it came up just now
+			return errQwenMenu
 		}
 	}
 	if now {
@@ -1245,6 +1325,9 @@ func paneActivity(name string) string {
 		return ""
 	}
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if isQwen(name) {
+		return qwenActivity(lines)
+	}
 	for i := len(lines) - 1; i >= 0 && i >= len(lines)-20; i-- {
 		if a := cmp.Or(activityText(lines[i]), retryText(lines[i:])); a != "" {
 			return a
@@ -1290,10 +1373,18 @@ type Prompt struct {
 	Key      string         `json:"key,omitempty"`  // which prompt this is, sent back with the answer
 	trust    bool           // the folder trust screen
 	cancel   bool           // the line under the options is Claude Code's "Esc to cancel" hint
+
+	qwen  bool   // Qwen Code's
+	call  string // Qwen Code: the line of the call it's about, "" when that's above the pane
+	shown string // Qwen Code: what's under that line
+	after int    // Qwen Code: how many calls it asks about next
 }
 
 // key tells prompts with the same question apart: the tool call it's about, or else what's on screen.
 func (p Prompt) key() string {
+	if p.qwen { // the same call can come twice in a turn
+		return labelHash(strconv.Itoa(p.after) + squash(p.Body))
+	}
 	if p.Tool != nil && p.Tool.ID != "" {
 		return p.Tool.ID
 	}
@@ -1361,7 +1452,11 @@ func panePrompt(name string) (Prompt, bool) {
 	if err != nil {
 		return Prompt{}, false
 	}
-	return screenPrompt(strings.Split(strings.TrimRight(out, "\n"), "\n"))
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if isQwen(name) {
+		return qwenPrompt(lines)
+	}
+	return screenPrompt(lines)
 }
 
 // screenPrompt is what the screen asks, a menu or the folder trust screen.

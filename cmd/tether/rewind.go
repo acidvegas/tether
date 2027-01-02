@@ -333,7 +333,7 @@ func (s *server) handleRewind(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("bad request"), http.StatusBadRequest)
 		return
 	}
-	l, ok := s.liveSessionNamed(req.Name)
+	l, ok := s.hookSessionNamed(req.Name)
 	path, started := sessionTranscript(req.Name)
 	if !ok || !started {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)

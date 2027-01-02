@@ -15,7 +15,7 @@ ERRORS = {
 
 
 class FakeAPI:
-	'''Stands in for the Claude API and for an ntfy server.'''
+	'''Stands in for the Claude API, for the OpenAI one Qwen Code uses, and for an ntfy server.'''
 
 	def __init__(self):
 		'''Start out answering every message with "Done."'''
@@ -63,6 +63,31 @@ class FakeAPI:
 		return events
 
 
+	def chat(self, request: dict) -> bytes:
+		'''
+		Build one answer as the OpenAI API has it, which is what Qwen Code asks.
+
+		:param request: The request Qwen Code sent.
+		'''
+
+		self.calls += 1
+		tools       = [tool['function']['name'] for tool in request.get('tools', [])]
+		if 'run_shell_command' in tools: # not one for the session's title or its memory
+			self.asked = json.dumps(request)
+		calls       = self.tool if isinstance(self.tool, list) else [self.tool] if self.tool else []
+		use         = calls and calls[0][0] in tools and request['messages'][-1]['role'] != 'tool'
+		answer      = {'role': 'assistant', 'content': None if use else self.text}
+		if use:
+			answer['tool_calls'] = [{'index': i, 'id': f'call_{self.calls}_{i}', 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(given)}} for i, (name, given) in enumerate(calls)]
+		reply = {'id': f'chat_{self.calls}', 'created': 1, 'model': request['model']}
+		usage = {'prompt_tokens': 1000, 'completion_tokens': 5, 'total_tokens': 1005}
+		stop  = 'tool_calls' if use else 'stop'
+		if not request.get('stream'):
+			return json.dumps(reply | {'object': 'chat.completion', 'choices': [{'index': 0, 'message': answer, 'finish_reason': stop}], 'usage': usage}).encode()
+		chunks = [{'choices': [{'index': 0, 'delta': answer, 'finish_reason': None}]}, {'choices': [{'index': 0, 'delta': {}, 'finish_reason': stop}]}, {'choices': [], 'usage': usage}]
+		return ''.join(f'data: {json.dumps(reply | {"object": "chat.completion.chunk"} | chunk)}\n\n' for chunk in chunks).encode() + b'data: [DONE]\n\n'
+
+
 	async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
 		'''
 		Answer one HTTP request and close the connection.
@@ -96,6 +121,13 @@ class FakeAPI:
 		if path == '/' and body: # ntfy takes alerts at its root
 			self.alerts.append(json.loads(body))
 			return 200, 'application/json', b'{}'
+		if path == '/v1/chat/completions':
+			request = json.loads(body)
+			await asyncio.sleep(self.delay)
+			if self.mode in ERRORS:
+				status, kind, message = ERRORS[self.mode]
+				return status, 'application/json', json.dumps({'error': {'type': kind, 'message': message}}).encode()
+			return 200, 'text/event-stream' if request.get('stream') else 'application/json', self.chat(request)
 		if not path.startswith('/v1/messages') or 'count_tokens' in path:
 			return 200, 'application/json', b'{"input_tokens": 10}'
 		await asyncio.sleep(self.delay)
@@ -111,7 +143,7 @@ class FakeAPI:
 		Choose how the next messages are answered.
 
 		:param mode: reply, refusal, or a key of ERRORS.
-		:param tool: The name and input of a tool to call before replying.
+		:param tool: The name and input of a tool to call before replying. For Qwen Code also a list of them, for one turn.
 		:param delay: Seconds before each answer.
 		:param text: What a reply says.
 		'''

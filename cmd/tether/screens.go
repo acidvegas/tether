@@ -169,6 +169,9 @@ var hintRe = regexp.MustCompile(`\x1b\[(?:0;)?2m`)
 // hasDraft reports whether someone left text in Claude Code's message box.
 func hasDraft(name string) bool {
 	out, _ := tmux("capture-pane", "-e", "-p", "-t", "="+name+":")
+	if isQwen(name) {
+		return qwenDraft(out)
+	}
 	return boxDraft(out)
 }
 
@@ -333,7 +336,7 @@ func (s *server) stopShell(name, path, id string) error {
 
 // handleShells lists a session's background commands.
 func (s *server) handleShells(w http.ResponseWriter, r *http.Request) {
-	l, ok := s.liveSessionNamed(r.URL.Query().Get("name"))
+	l, ok := s.hookSessionNamed(r.URL.Query().Get("name"))
 	if !ok {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
 		return
@@ -358,7 +361,7 @@ func (s *server) handleShellStop(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errSwitchUnderWay, http.StatusConflict)
 		return
 	}
-	l, ok := s.liveSessionNamed(req.Name)
+	l, ok := s.hookSessionNamed(req.Name)
 	path, started := sessionTranscript(req.Name)
 	if !ok || !started {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
@@ -411,7 +414,12 @@ var modelCache struct {
 
 // handleModels returns what /model offers, without the entry that only stands for another one.
 func (s *server) handleModels(w http.ResponseWriter, r *http.Request) {
-	l, ok := s.liveSessionNamed(r.URL.Query().Get("name"))
+	name := r.URL.Query().Get("name")
+	if isCodex(name) {
+		s.handleCodexAction(w, r, name, codexAction{Kind: "models", Model: r.URL.Query().Get("model")})
+		return
+	}
+	l, ok := s.hookSessionNamed(name)
 	if !ok {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
 		return
@@ -449,13 +457,18 @@ func (s *server) handleModels(w http.ResponseWriter, r *http.Request) {
 // it the default for every new one.
 func (s *server) handleModel(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name  string `json:"name"`
-		Label string `json:"label"`
+		Name                    string `json:"name"`
+		Label                   string `json:"label"`
+		ThreadID, Model, Effort string
 	}
 	if !readJSON(w, r, &req) {
 		return
 	}
-	l, ok := s.liveSessionNamed(req.Name)
+	if isCodex(req.Name) {
+		s.handleCodexAction(w, r, req.Name, codexAction{Kind: "model", ThreadID: req.ThreadID, Model: req.Model, Effort: req.Effort})
+		return
+	}
+	l, ok := s.hookSessionNamed(req.Name)
 	if !ok {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
 		return
@@ -560,7 +573,7 @@ func (s *server) handleSide(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errors.New("type a question"), http.StatusBadRequest)
 		return
 	}
-	if _, ok := s.liveSessionNamed(req.Name); !ok {
+	if _, ok := s.hookSessionNamed(req.Name); !ok {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
 		return
 	}
@@ -596,13 +609,19 @@ func screenMode(lines []string) string {
 // passes other modes, and one of them could let something through.
 func (s *server) handleMode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name string `json:"name"`
-		Mode string `json:"mode"`
+		Name      string `json:"name"`
+		Mode      string `json:"mode"`
+		ThreadID  string
+		Confirmed bool
 	}
 	if !readJSON(w, r, &req) {
 		return
 	}
-	l, ok := s.liveSessionNamed(req.Name)
+	if isCodex(req.Name) {
+		s.handleCodexAction(w, r, req.Name, codexAction{Kind: "mode", ThreadID: req.ThreadID, Mode: req.Mode, Confirmed: req.Confirmed})
+		return
+	}
+	l, ok := s.hookSessionNamed(req.Name)
 	if !ok {
 		httpError(w, errors.New("unknown session"), http.StatusNotFound)
 		return

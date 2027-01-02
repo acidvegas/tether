@@ -241,6 +241,7 @@ function drawChat(v, data) {
 		log.replaceChildren();
 		c.tools.clear();
 		c.asks.clear();
+		c.legacyAsk = null;
 		c.group = null;
 		c.prevTS = 0;
 		c.followed = null;
@@ -258,6 +259,20 @@ function drawChat(v, data) {
 		renderEvent(v, e);
 		if (e.k === 'user') c.turn = []; // what a turn changed is counted from its message on
 		c.turn.push(e);
+	}
+	const legacy = data.legacyQuestion;
+	if (legacy?.id !== c.legacyAsk?.id) {
+		if (c.legacyAsk && !c.legacyAsk.card.classList.contains('done')) {
+			c.legacyAsk.card.remove();
+			c.asks.delete(c.legacyAsk.id);
+		}
+		c.legacyAsk = null;
+		if (legacy) {
+			endGroup(v);
+			const card = askCard(v, legacy);
+			log.append(card);
+			c.legacyAsk = { id: legacy.id, card };
+		}
 	}
 	if (!data.more) showRewound(v, data);
 	showSendNow(v);
@@ -329,7 +344,7 @@ async function pollChat(v, now) {
 		if (log.children.length > (empty ? 1 : 0)) empty?.remove();
 		else if (!empty) log.append(el('div', 'chat-empty', data.transcript ? 'No messages yet' : 'Waiting for the session to start…'));
 		else empty.textContent = data.transcript ? 'No messages yet' : 'Waiting for the session to start…';
-		chatStatus(v, data.state, data.activity, data.prompt, data.login);
+		chatStatus(v, data.state, data.activity, data.prompt, data.login, data.error, data.notice);
 		carUpdate(v, data, c.live); // before c.live is set below: nothing from the first load is spoken
 		markSeen(v.name);
 		const s = live.find((x) => x.name === v.name);
@@ -519,6 +534,7 @@ function editCard(v, e) {
 
 // an edit's change: a diff for Edit and MultiEdit, the content for Write
 function editBody(e) {
+	if (e.patch?.length) return diffView(null, e.patch, e.fileLang);
 	return e.lang === 'diff' ? diffView(e.code.split('\n').map((l) => l[0] + l.slice(2)), null, e.fileLang) : e.code ? previewBlock(e.code, e.lang) : el('div');
 }
 
@@ -526,11 +542,17 @@ function editBody(e) {
 // new file has no patch and keeps its content; a failed or refused change shows why.
 function editResult(t, e) {
 	t.card.classList.remove('running');
-	if (e.patch?.length) {
-		const d = diffView(null, e.patch, t.e?.fileLang);
+	const [first, ...more] = e.patches || [];
+	const patch = first?.hunks || e.patch;
+	if (patch?.length) {
+		const d = diffView(null, patch, first?.lang || t.e?.fileLang);
 		t.body.replaceWith(d);
 		t.body = d;
-	} else if (e.error) {
+	}
+	for (const p of more) {
+		if (p.hunks?.length) t.card.append(el('div', 'tool-head', p.path), diffView(null, p.hunks, p.lang));
+	}
+	if (e.error) {
 		t.card.classList.add('failed');
 		t.card.append(previewBlock(e.text || 'failed', '', 'err'));
 	}
@@ -716,7 +738,8 @@ function uploadImages(v, text) {
 	if (!files.length) return { text, imgs: [] };
 	return { text: rest.replace(/^ +| +$/gm, '').trim(), imgs: files.map((f) => imageLink(`/api/upload?${new URLSearchParams({ name: v.name, file: f })}`)) };
 }
-const pendingMatch = (p, text) => p.text === text || p.text === unwrapPastes(text).trim() || (p.imgKey !== undefined && p.imgKey === imageTags(text));
+const atSpaces = (s) => s.replace(/ *@/g, '@'); // Qwen Code puts a space before every @
+const pendingMatch = (p, text) => atSpaces(p.text) === atSpaces(text) || p.text === unwrapPastes(text).trim() || (p.imgKey !== undefined && p.imgKey === imageTags(text));
 // A message sent with text left in Claude's box is joined to the end of it: the joined one is shown instead.
 const joinedMatch = (p, text) => unwrapPastes(text).trim().endsWith(p.text) || (!!p.imgKey && imageTags(text).endsWith(p.imgKey));
 
@@ -863,6 +886,7 @@ function renderEvent(v, e) {
 			break;
 		}
 		if (e.text) unshowSent(v, c.pending.find((p) => p.sent && joinedMatch(p, e.text.trim())));
+		if (e.text && isQwen(v.name)) c.pending.filter((p) => p.sent && `\n${atSpaces(e.text)}\n`.includes(`\n${atSpaces(p.text)}\n`)).forEach((p) => unshowSent(v, p)); // stopped, it takes the ones that waited as one
 		if (e.text) c.said.push(e.text.trim());
 		const wrap = el('div', 'msg-user-wrap');
 		const up = uploadImages(v, e.text && e.img ? dropImageTags(e.text) : e.text || '');
@@ -949,7 +973,7 @@ function renderEvent(v, e) {
 		head.append(el('span', 'tool-dot', '●'), el('span', 'tool-name', e.name), toolSum(v, e));
 		item.append(head);
 		if (e.code) item.append(previewBlock(e.code, e.lang));
-		if (e.name === 'Bash') item.append(backgroundButton(v));
+		if (e.name === 'Bash' && !isQwen(v.name) && !isCodex(v.name)) item.append(backgroundButton(v));
 		item.toolName = e.name;
 		g.body.append(item);
 		follow(c, item);
@@ -1028,6 +1052,27 @@ function askCard(v, e) {
 	const answered = (i) => picks[i].size > 0 || texts[i] !== '';
 	const answerLabel = (i) => [...[...picks[i]].sort((a, b) => a - b).map((n) => qs[i].options[n - 1].label), texts[i]].filter(Boolean).join(', ');
 
+	const questionBody = (q) => {
+		// Codex sends command approvals as async questions. Keep the original title for the reply.
+		if (e.async && q.options.length === 2 && q.options[0].label === 'Cancel' && q.options[1].label === 'Approve once') {
+			const approval = /^(Approve once in \/[^\r\n]*?\?) ([\s\S]+)$/.exec(q.question);
+			if (approval) {
+				const [, label, command] = approval;
+				const block = codeBlock(command, 'bash', 'ask-body');
+				const code = block.firstChild;
+				const program = /^(\s*)([\w./-]+)/.exec(command);
+				// Bash highlighting skips bare external commands such as git.
+				if (!code.firstElementChild && program) {
+					code.replaceChildren(program[1], el('span', 'hljs-title', program[2]), command.slice(program[0].length));
+				}
+				const body = document.createDocumentFragment();
+				body.append(el('div', 'ask-text', label), block);
+				return body;
+			}
+		}
+		return questionText(q.question);
+	};
+
 	const tabs = el('div', 'ask-tabs');
 	const panel = el('div', 'ask-panel');
 	const err = el('div', 'ask-err');
@@ -1058,6 +1103,7 @@ function askCard(v, e) {
 		err.textContent = '';
 		try {
 			await api('/api/answer', { name: v.name, id: e.id, answers });
+			if (v.chat.legacyAsk?.card === card) card.answered(qs.map((_, i) => answerLabel(i)).join(', '));
 			btn.textContent = 'Sent';
 			pollChat(v, true);
 		} catch (x) {
@@ -1097,20 +1143,21 @@ function askCard(v, e) {
 		if (active === qs.length) { // review tab
 			qs.forEach((q, k) => {
 				const row = el('div', 'ask-review');
-				row.append(questionText(q.question), el('div', answered(k) ? 'ask-pick' : 'ask-missing', answered(k) ? `→ ${answerLabel(k)}` : '→ not answered'));
+				row.append(questionBody(q), el('div', answered(k) ? 'ask-pick' : 'ask-missing', answered(k) ? `→ ${answerLabel(k)}` : '→ not answered'));
 				panel.append(row);
 			});
 			const b = el('button', 'btn', 'Submit');
 			b.disabled = !qs.every((q, k) => answered(k));
 			b.onclick = () => submit(b);
 			const foot = el('div', 'ask-foot');
-			foot.append(cancelButton(), b);
+			if (!e.async) foot.append(cancelButton());
+			foot.append(b);
 			panel.append(foot);
 			return;
 		}
 		const q = qs[i];
 		if (q.header) panel.append(el('div', 'ask-head', q.header.toUpperCase()));
-		panel.append(questionText(q.question));
+		panel.append(questionBody(q));
 		const opts = el('div', 'ask-opts');
 		const refresh = () => opts.querySelectorAll('.ask-opt').forEach((x, k) => x.classList.toggle('on', picks[i].has(k + 1)));
 		q.options.forEach((o, j) => {
@@ -1150,7 +1197,7 @@ function askCard(v, e) {
 		panel.append(other);
 		refresh();
 		const foot = el('div', 'ask-foot');
-		foot.append(cancelButton());
+		if (!e.async) foot.append(cancelButton());
 		if (tabbed) {
 			const next = el('button', 'btn', 'Next');
 			next.onclick = () => show(i + 1);
@@ -1171,7 +1218,7 @@ function askCard(v, e) {
 		tabs.remove();
 		err.remove();
 		panel.replaceChildren();
-		qs.forEach((q) => panel.append(questionText(q.question)));
+		qs.forEach((q) => panel.append(questionBody(q)));
 		panel.append(el('div', 'ask-answer', /^The user doesn't want to proceed/.test(text) ? 'Cancelled' : text));
 	};
 	show(draft.active);
@@ -1204,11 +1251,11 @@ function showActivity(txt, activity) {
 
 // The line under the chat: what Claude is doing right now (its live status line), a prompt the chat
 // can't show, or the session ending.
-function chatStatus(v, state, activity, prompt, login) {
+function chatStatus(v, state, activity, prompt, login, error, notice) {
 	const s = $('chat-status');
 	if (s.hidden) { delete s.dataset.key; s.classList.remove('working'); } // hidden when you left the chat: draw it again, also if nothing changed since
 	const openAsk = [...v.chat.asks.values()].some((a) => !a.classList.contains('done'));
-	const key = JSON.stringify([state, activity || '', prompt || null, openAsk, login || null]);
+	const key = JSON.stringify([state, activity || '', prompt || null, openAsk, login || null, error || null, notice || null]);
 	if (s.dataset.key === key) return; // unchanged: keep the card (and any error on it) as is
 	s.dataset.key = key;
 	// still working, only the timer moved: change the text and keep the stop button under the finger
@@ -1259,7 +1306,7 @@ function chatStatus(v, state, activity, prompt, login) {
 		const term = el('button', 'btn', 'Open terminal');
 		term.onclick = () => setMode(v, 'term');
 		const foot = el('div', 'ask-foot');
-		if (tool) { // Claude Haiku explains the call in a sentence or two
+		if (tool && !isQwen(v.name) && !isCodex(v.name)) { // Claude Haiku explains the call in a sentence or two
 			const ex = el('button', 'btn ghost', 'What does this do?');
 			ex.onclick = async () => {
 				ex.disabled = true;
@@ -1286,20 +1333,23 @@ function chatStatus(v, state, activity, prompt, login) {
 		s.classList.toggle('retrying', retrying);
 		const stop = el('button', 'status-stop');
 		stop.type = 'button';
-		stop.title = hotkeys.KEY_STOP ? `Stop Claude (${hotkeys.KEY_STOP})` : 'Stop Claude';
-		stop.setAttribute('aria-label', 'Stop Claude');
+		stop.title = `Stop ${agentName(v.name)}${hotkeys.KEY_STOP ? ` (${hotkeys.KEY_STOP})` : ''}`;
+		stop.setAttribute('aria-label', `Stop ${agentName(v.name)}`);
 		stop.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 		stop.onclick = () => stopSpeaking() || api('/api/key', { name: v.name, key: 'escape' }).catch((e) => toast(e.message));
 		const t = el('span', 'status-text');
 		showActivity(t, activity);
 		s.append(t, stop);
-	} else if (state === 'waiting' && !openAsk) {
+	} else if (notice || (state === 'waiting' && !openAsk)) {
 		s.classList.add('waiting');
 		const b = el('button', 'btn', 'Open terminal');
 		b.onclick = () => setMode(v, 'term');
-		s.append(el('span', null, 'Claude is waiting on a prompt the chat view cannot show.'), b);
+		s.append(el('span', null, notice || `${agentName(v.name)} is waiting on a prompt the chat view cannot show.`), b);
 	} else if (state === 'ended') {
 		s.textContent = 'session ended';
+	} else if (error) { // Qwen Code's transcript doesn't say that a request failed
+		s.classList.add('failed');
+		s.textContent = `⚠️ ${error}`;
 	} else {
 		s.hidden = true;
 		return;

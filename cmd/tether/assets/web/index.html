@@ -96,6 +96,12 @@
 		<h1 class="set-title">Settings</h1>
 	</header>
 	<section class="set-sec">
+		<h2 class="set-label">New sessions</h2>
+		<div class="set-card">
+			<label class="set-row"><span class="set-name">Default agent<small>Applies to all devices</small></span><select id="default-agent" disabled><option value="">Last used</option></select></label>
+		</div>
+	</section>
+	<section class="set-sec">
 		<h2 class="set-label">Notifications</h2>
 		<div id="srv-ntfy"></div>
 		<div class="set-card">
@@ -246,9 +252,16 @@
 	</form>
 </section>
 
-<dialog id="new-dialog" class="dialog new-dialog">
+<dialog id="new-dialog" class="dialog new-dialog" aria-labelledby="new-title">
 	<form id="new-form" autocomplete="off">
-		<p class="dialog-title">New session</p>
+		<p class="dialog-title" id="new-title" tabindex="-1" autofocus>New session</p>
+		<label class="new-agent" hidden>Agent
+			<select id="new-agent">
+				<option value="claude">Claude Code</option>
+				<option value="qwen">Qwen Code</option>
+				<option value="codex">Codex</option>
+			</select>
+		</label>
 		<input id="new-search" type="search" placeholder="Search projects" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="search">
 		<div id="new-list" class="pick-list"></div>
 		<div class="dialog-actions">
@@ -309,6 +322,22 @@
 	<p class="dialog-title">Go back to before this message?</p>
 	<div id="rewind-body"></div>
 	<div class="dialog-actions"><button type="button" class="btn ghost" id="rewind-close">Cancel</button></div>
+</dialog>
+
+<dialog id="codex-model-dialog" class="dialog sheet" aria-labelledby="codex-model-title">
+	<div class="sheet-body">
+		<h2 class="sheet-title" id="codex-model-title" tabindex="-1" autofocus>Model and effort</h2>
+		<div id="codex-model" class="seg" role="radiogroup" aria-label="Model" hidden></div>
+		<div id="codex-effort-row" class="sheet-row" hidden>
+			<span class="sheet-label" id="codex-effort-title">Reasoning effort</span>
+			<div id="codex-effort" class="seg" role="radiogroup" aria-labelledby="codex-effort-title"></div>
+		</div>
+		<p class="ask-err" id="codex-model-err" role="status"></p>
+		<div class="sheet-actions">
+			<button type="button" class="btn primary sheet-wide" id="codex-model-apply">Switch</button>
+			<button type="button" class="btn sheet-wide" id="codex-model-close">Close</button>
+		</div>
+	</div>
 </dialog>
 
 <dialog id="perm-dialog" class="dialog">

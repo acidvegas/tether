@@ -495,6 +495,7 @@ button.set-row { appearance: none; border: 0; background: none; text-align: left
 }
 .menu[hidden] { display: none; }
 .menu button { font: 500 15px/1 var(--ui); color: var(--text); background: none; border: none; text-align: left; padding: 12px; border-radius: 9px; cursor: pointer; }
+.menu button[hidden] { display: none; }
 .menu button:active { background: var(--surface); }
 .menu button.danger { color: var(--danger); }
 .menu button:disabled { opacity: 0.4; }
@@ -666,7 +667,10 @@ a.file-row:active { background: var(--surface-2); }
 .msg-user-wrap.queued .msg-user { opacity: 0.6; }
 .msg-user-wrap.queued .msg-user:has(.send-now) { opacity: 1; background: color-mix(in srgb, var(--bubble-out) 60%, var(--bg)); } /* as dim, but its button doesn't look disabled */
 .msg-user-wrap.unsent .msg-user { opacity: 1; background: color-mix(in srgb, var(--danger) 55%, var(--bg)); }
+.unsent .msg-time { font-size: 12px; color: #fff; }
+.unsent-error { white-space: normal; text-align: left; margin-bottom: 6px; }
 .unsent-btn { margin-left: 8px; padding: 4px 10px; border: 0; border-radius: 999px; background: rgb(255 255 255 / 0.18); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.unsent .unsent-btn { padding: 8px 12px; }
 
 .msg-ai {
 	align-self: flex-start;
@@ -842,7 +846,7 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .status-stop:active { opacity: 0.75; }
 .chat-status.working::before { content: ""; flex: none; width: 24px; height: 6px; background: radial-gradient(circle, var(--text-2) 2.2px, transparent 2.7px) 0 0 / 8px 6px repeat-x; animation: typing 1.2s steps(3) infinite; }
 .chat-status.compacting::before { width: 12px; height: 12px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; background: none; animation: conn-spin 0.8s linear infinite; }
-.chat-status.retrying { color: var(--warn); }
+.chat-status.retrying, .chat-status.failed { color: var(--warn); }
 .chat-status.waiting { background: var(--surface); border: 1px solid var(--danger); border-radius: 14px; padding: 12px; color: var(--text); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .chat-status.has-prompt { margin-top: 6px; }
 .chat-status.has-prompt .tool-head { margin-bottom: 8px; font-size: 0.92em; }
@@ -1044,6 +1048,8 @@ pre.has-copy { position: relative; padding-top: 30px; }
 /* new session sheet */
 .new-dialog { width: min(92vw, 440px); }
 .new-dialog .dialog-title { margin-bottom: 12px; }
+.new-agent:not([hidden]) { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font: 500 14px var(--ui); }
+.new-agent select, #default-agent { flex: 1; padding: 8px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 .pick-list { margin: 8px -20px 0; height: min(52dvh, 440px); overflow-y: auto; }
 .pick-sec { font-size: 12px; font-weight: 700; letter-spacing: 0.05em; color: var(--text-3); text-transform: uppercase; padding: 12px 20px 6px; }
 .pick-crumbs { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 20px 8px; background: var(--surface); }
@@ -1172,6 +1178,15 @@ pre.has-copy { position: relative; padding-top: 30px; }
 .model-btn.busy, .model-btn:focus-visible { outline: none; color: var(--accent-hi); }
 .menu .model-item { display: flex; justify-content: space-between; gap: 18px; white-space: nowrap; }
 .model-now { color: var(--text-2); }
+#codex-model-title:focus { outline: none; }
+#codex-model { flex-direction: column; flex: none; max-height: min(300px, 45dvh); overflow-y: auto; }
+#codex-model .seg-opt { flex: none; text-align: left; padding: 0 10px; }
+#codex-effort { flex-wrap: wrap; }
+#codex-effort .seg-opt { flex: 1 0 22%; }
+@media (max-width: 899px) {
+	.codex .perm-chip { display: none; }
+	.codex .model-now { max-width: calc(100vw - 130px); overflow: hidden; text-overflow: ellipsis; }
+}
 .menu .model-item[hidden], .view[data-mode="term"] .model-item, .view[data-mode="files"] .model-item { display: none; }
 @media (max-width: 899px) { .model-btn:not(.busy) { display: none; } } /* phones: in the menu instead, but a switch under way still shows */
 .view-proj { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; } /* gives way once the branch has, which shrinks first */
@@ -1180,6 +1195,11 @@ pre.has-copy { position: relative; padding-top: 30px; }
 	.view-bar .menu { margin-left: auto; }
 	.view-bar .menu .model-item { display: none; }
 	.view[data-mode="chat"] .view-bar:has(.ctx-bar:not([hidden])) .view-title { max-width: calc(50% - 141px - 100px); } /* clear of the context bar in the middle */
+}
+@media (min-width: 900px) and (max-width: 1350px) {
+	.view.codex[data-mode="chat"] .ctx-bar:not([hidden]) { position: relative; inset: auto; transform: none; min-width: 0; }
+	.codex .view-bar .menu { flex: none; }
+	.codex .view-title { min-width: min(40vw, 440px); }
 }
 .view:is([data-mode="term"], [data-mode="files"]) :is(.model-btn, .perm-chip, #side-item), .model-btn[hidden], .perm-chip[hidden] { display: none; } /* chat only, like the context bar */
 .sheet[data-part="effort"] #sheet-model-row, .sheet[data-part="effort"] #sheet-effort-label, .sheet[data-part="model"] #sheet-effort-row, .sheet[data-part="model"] #sheet-ultra, .sheet[data-part="model"] #sheet-ultra-why { display: none; }

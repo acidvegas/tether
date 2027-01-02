@@ -146,6 +146,8 @@ func turnPush(name string, kind json.RawMessage, text string) (push, title, body
 	var k string
 	json.Unmarshal(kind, &k)
 	switch {
+	case k != "" && isQwen(name):
+		return pushError, name + " stopped", clip(strings.Trim(text, "[]"), 300)
 	case k == "authentication_failed":
 		return pushLogin, name + " needs you to sign in", "Claude Code's login expired. Open the session in Tether to sign in again."
 	case k != "" && (strings.Contains(text, "anthropic.com/legal/aup") || strings.Contains(text, "'s safeguards flagged")):
@@ -153,7 +155,7 @@ func turnPush(name string, kind json.RawMessage, text string) (push, title, body
 	case k != "":
 		return pushError, name + " stopped", errorText(kind, text)
 	}
-	return pushDone, name + " finished", clip(cmp.Or(strings.TrimSpace(text), "Claude finished its turn."), 300)
+	return pushDone, name + " finished", clip(cmp.Or(strings.TrimSpace(text), agentName(name)+" finished its turn."), 300)
 }
 
 // pushedDir holds one file per session whose "needs you" alert is still on the phone.
