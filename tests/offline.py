@@ -449,6 +449,8 @@ async def check_glasses(bench: Bench):
 			assert request['toolName'] == 'Bash' and f'touch glasses-{choice}' in request['detail'], f'the prompt does not say what for: {request}'
 			assert (await app.ask('/api/prompt', sessionId=app.name, text='1'))[0] == 409, 'a message went into the menu'
 			assert (await app.ask('/api/permission-response', sessionId=app.name, decision=choice, requestId='stale'))[0] == 409, 'an answer to another prompt was taken'
+			assert [option['key'] for option in request['options']] == ['allow', 'deny'], f'something can be allowed for good: {request}'
+			assert (await app.ask('/api/permission-response', sessionId=app.name, decision='allowAlways', requestId=request['requestId']))[0] == 400, 'it was allowed for good'
 			status, reply = await app.ask('/api/permission-response', sessionId=app.name, decision=choice, requestId=request['requestId'])
 			assert status == 200, f'the answer was refused: {status} {reply}'
 			await app.message('result')
@@ -483,8 +485,9 @@ async def check_glasses(bench: Bench):
 		bench.api.set(tool=('ExitPlanMode', {}))
 		for answer in ('use bricks', 'Yes, manually approve edits'):
 			await app.send('show me the plan')
-			assert (await app.message('text_delta'))['text'] == '1. Build a "shed"', 'the plan is not there'
+			assert (await app.message('text_delta'))['text'].startswith('1. Build a "shed"'), 'the plan is not there'
 			request = await app.message('user_question')
+			assert not any('auto' in option['label'] for option in request['questions'][0]['options']), f'later edits can be allowed too: {request}'
 			assert answer in [option['label'] for option in request['questions'][0]['options']] + ['use bricks'], f'the choices are wrong: {request}'
 			status, reply = await app.ask('/api/question-response', sessionId=app.name, answer=answer, requestId=request['requestId'])
 			assert status == 200, f'the answer was refused: {status} {reply}'
@@ -505,6 +508,32 @@ async def check_glasses(bench: Bench):
 		await app.send('go on')
 		assert (await app.message('user_prompt'))['text'] == 'go on', 'the stopped message was sent again'
 		await app.message('result')
+
+		first, bench.name = bench.name, app.name
+		await bench.open()
+		await bench.page.locator('#view-state', has_text='idle').wait_for(timeout=10_000)
+		await bench.page.locator('#menu-btn').click()
+		await bench.page.locator('#private-item', has_text='Hide from glasses').click()
+		await bench.page.locator('.toast', has_text='Private').wait_for(timeout=5_000)
+		named    = app.name
+		sessions = (await app.ask('/api/sessions'))[1]['sessions']
+		app.name = next(session['id'] for session in sessions if session['title'] == 'Private session')
+		assert named not in json.dumps(sessions) and 'glasses' not in json.dumps(sessions), f'a private session has its name in the list: {sessions}'
+		assert (await app.ask('/api/prompt', sessionId=app.name, text='hi'))[0] == 409, 'a private session takes a message'
+		app.seen = 0
+		await app.ask(f'/api/status?sessionId={app.name}')
+		bench.api.set(tool=('Bash', {'command': 'touch very-secret', 'description': 'Make a secret file'}))
+		await bench.send('a secret')
+		assert 'needs you' in (await app.message('text_delta'))['text'], 'it does not say that Claude waits'
+		assert (await app.ask(f'/api/status?sessionId={app.name}'))[1]['state'] == 'awaiting', 'it does not wait'
+		assert (await app.ask('/api/permission-response', sessionId=app.name, decision='allow'))[0] == 409, 'a private prompt was answered'
+		await bench.pick('Yes')
+		assert 'has finished' in (await app.message('result'))['text'], 'it does not say that Claude has finished'
+		said = json.dumps((await app.ask(f'/api/messages?sessionId={app.name}'))[1])
+		assert 'secret' not in said and named not in said and 'Done.' not in said, f'a private session talks: {said}'
+		app.name = named
+		bench.name = first
+		await bench.home()
 	finally:
 		await run('tmux', '-L', SOCKET, 'kill-session', '-t', f'={app.name}', check=False)
 	await run(tether, 'glasses', '--off', env=bench.env)

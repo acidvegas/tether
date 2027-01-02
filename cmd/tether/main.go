@@ -36,9 +36,9 @@ const usage = `usage: tether <command> [args]
   key [--code|--remove n]  list the passkeys that sign in, make a one-time code to sign in without one, or remove one
   version                  say which version this is
   pin [--clear|--signout]  set the web UI's PIN, remove it, or sign every device out
-  glasses [--new|--off] [-listen addr] [-url address]
+  glasses [--new|--off] [-listen addr] [-url address] [-name name]
                            pair Even Realities G2 glasses over Tailscale: shows the QR code to scan;
-                           --new unpairs the ones paired so far, --off turns it off
+                           --new unpairs the phone paired so far, --off turns it off
 `
 
 func main() {

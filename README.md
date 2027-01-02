@@ -53,7 +53,7 @@ Every interactive Claude Code session runs inside its own tmux session, and a sm
 - **Side questions** (`/btw`) answered in their own window, without interrupting Claude.
 - **Autocomplete** for slash commands (built-ins, skills, plugins) and for your project's files with `@`.
 - **Phone alerts** over ntfy when Claude needs you, finishes or stops on an error, with Approve and Deny buttons on the notification. Finished turns are quieter than the rest.
-- **Even G2 glasses**: read your sessions, answer Claude and send it messages from Even Realities glasses, over Tailscale.
+- **Even G2 glasses**: read your sessions, answer Claude and send it messages from Even Realities glasses, over Tailscale. One phone only, with secrets hidden and private sessions kept off them.
 - **App icon shortcuts**: long-press the installed app's icon for a new session or the one waiting on you.
 - **Share into a session** from other apps (Android WebAPK installs): the text lands in the message box, never sent for you.
 - **Turn edits**: a folded card of the files a turn changed, each opening its diff, and "Ask about this line" from a diff.

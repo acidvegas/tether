@@ -739,7 +739,29 @@ $('files-item').onclick = () => {
 	localStorage.setItem('tether.mode', 'chat');
 	go(view.name);
 };
-$('menu-btn').onclick = (e) => { e.stopPropagation(); carMenu(); $('menu').hidden = !$('menu').hidden; };
+// A private session shows nothing of itself on the Even G2 glasses or in a phone alert. Only there when
+// glasses are paired, or to turn it off again.
+const GLASSES_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="14" r="3.5"/><circle cx="17.5" cy="14" r="3.5"/><path d="M10 13.5a2.2 2.2 0 0 1 4 0M3 13l1.5-6H6M21 13l-1.5-6H18"/></svg>';
+function privateMenu() {
+	const s = view && live.find((x) => x.name === view.name);
+	const label = s?.private ? 'Show on glasses' : 'Hide from glasses';
+	$('private-item').hidden = !s || !(s.private || sessions.data.glasses);
+	$('private-item').innerHTML = GLASSES_SVG + `<span class="label">${label}</span>`;
+	$('private-item').title = label;
+}
+$('private-item').onclick = async () => {
+	const s = view && live.find((x) => x.name === view.name);
+	if (!s) return;
+	const on = !s.private;
+	try {
+		await api('/api/private', { name: s.name, on });
+		s.private = on;
+		toast(on ? 'Private: glasses and phone alerts only say that Claude needs you or has finished' : 'This session is on the glasses again');
+	} catch (err) {
+		toast(err.message);
+	}
+};
+$('menu-btn').onclick = (e) => { e.stopPropagation(); carMenu(); privateMenu(); $('menu').hidden = !$('menu').hidden; };
 $('menu').addEventListener('click', () => { $('menu').hidden = true; });
 document.addEventListener('click', (e) => { if (!$('menu').hidden && !e.target.closest('#menu')) $('menu').hidden = true; });
 // Desktop (real keyboard): Enter sends, Shift-Enter adds a line. Phones: the return key adds a line

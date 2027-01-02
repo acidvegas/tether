@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -117,9 +118,9 @@ func TestGlassesMenu(t *testing.T) {
 		want   map[string]int
 	}{
 		{[]string{"Yes", "No"}, map[string]int{"allow": 1, "deny": 2}},
-		{[]string{"Yes", "Yes, and don’t ask again for: npm run *", "No"}, map[string]int{"allow": 1, "allowAlways": 2, "deny": 3}},
-		{[]string{"Yes", "Yes, allow all edits during this session (shift+tab)", "No, and tell Claude what to do differently (esc)"}, map[string]int{"allow": 1, "allowAlways": 2, "deny": 3}},
-		{[]string{"Yes", "Yes, and switch to accept edits for this session (shift+tab)", "No"}, map[string]int{"allow": 1, "allowAlways": 2, "deny": 3}},
+		{[]string{"Yes", "Yes, and don’t ask again for: npm run *", "No"}, map[string]int{"allow": 1, "deny": 3}},
+		{[]string{"Yes", "Yes, allow all edits during this session (shift+tab)", "No, and tell Claude what to do differently (esc)"}, map[string]int{"allow": 1, "deny": 3}},
+		{[]string{"Yes", "Yes, and switch to accept edits for this session (shift+tab)", "No"}, map[string]int{"allow": 1, "deny": 3}},
 		{[]string{"Yes, auto-accept edits", "Yes, manually approve edits", "Tell Claude what to change"}, nil},
 		{[]string{"No, exit", "Yes, I trust this folder"}, nil},
 		{[]string{"Yes", "Yes", "No"}, nil},
@@ -134,6 +135,9 @@ func TestGlassesMenu(t *testing.T) {
 			t.Errorf("%q is a %v", c.labels, ask.msg["type"])
 		}
 	}
+	if options := glassesMenu(menu("Yes", "Yes, and don’t ask again for: npm run *", "No")).msg["options"].([]any); len(options) != 2 {
+		t.Errorf("a yes for good is offered: %v", options)
+	}
 	if got := glassesMenu(menu("Yes", "No")).msg["detail"]; got != "1 one" {
 		t.Errorf("detail = %q", got)
 	}
@@ -145,14 +149,136 @@ func TestGlassesMenu(t *testing.T) {
 	code, _ := json.MarshalIndent(map[string]string{"plan": "1. a \"shed\"\n" + strings.Repeat("é\n", 900)}, "", "  ")
 	for _, c := range []string{string(code), clip(string(code), chatInputMax), clip(string(code), chatInputMax+1)} {
 		plan.Tool = &ChatEvent{Name: "ExitPlanMode", ID: "t", Code: c}
-		if ask := glassesMenu(plan); ask.typed != 3 || !strings.HasPrefix(ask.context, "1. a \"shed\"\né\né") || !strings.HasSuffix(ask.context, "…") {
+		ask := glassesMenu(plan)
+		if ask.typed != 3 || !strings.HasPrefix(ask.context, "1. a \"shed\"\né\né") || !strings.HasSuffix(ask.context, "…\n\n(Tether has more choices.)") {
 			t.Errorf("plan = %d %q", ask.typed, ask.context)
 		}
+		if o := ask.questions[0].Options; !slices.Equal(ask.picks, []int{2, 3}) || len(o) != 2 || o[0].Label != "Yes, manually approve edits" {
+			t.Errorf("plan offers %v %v", ask.picks, o)
+		}
+	}
+
+	// a command that isn't all there says so before anything else
+	run := menu("Yes", "No")
+	for code, cut := range map[string]bool{"ls": false, strings.Repeat("a ", glassesContext): true, "read by tether as far as this…": true} {
+		run.Tool = &ChatEvent{Name: "Bash", ID: "t", Code: code}
+		if got := glassesMenu(run).msg["detail"].(string); strings.HasPrefix(got, glassesCut) != cut {
+			t.Errorf("cut %v: %.80q", cut, got)
+		}
+	}
+	run.Tool = &ChatEvent{Name: "Bash", ID: "t", Code: "ls" + strings.Repeat("\n", 900) + "rm x"}
+	if got := glassesMenu(run).msg["detail"]; got != "ls ⋯ rm x" {
+		t.Errorf("a gap = %.80q", got)
+	}
+}
+
+// Nothing the glasses get has a password, the user's name or what a command said in it.
+func TestGlassesLeak(t *testing.T) {
+	t.Setenv("HOME", "/home/ann")
+	secret := "ghp_" + strings.Repeat("aB3dE6gH9", 5)
+	text := "see /home/ann/x with " + secret
+	f := newGlassesFeed("claude-x-1", "claude-x-1")
+	for _, e := range []ChatEvent{{K: "user", Text: text}, {K: "text", Text: text}, {K: "tool", ID: "t1", Name: "Bash", Summary: text, Code: text}, {K: "result", ID: "t1", Text: "what it said"}, {K: "tool", ID: "t2", Name: "Read", File: "/home/ann/deep/down/x.go"}, {K: "result", ID: "t2", Text: "what it said"}, {K: "text", Text: text, Error: true}} {
+		f.tell(e)
+	}
+	var qs []Question
+	json.Unmarshal([]byte(`[{"question":"`+text+`","header":"`+text+`","options":[{"label":"`+text+`","description":"`+text+`"},{"label":"B"}]}]`), &qs)
+	ask := glassesQuestions(ChatEvent{ID: "q", Questions: qs})
+	answers, said, err := glassesAnswers(ask.questions, ask.msg["questions"].([]any)[0].(map[string]any)["options"].([]any)[0].(map[string]string)["label"])
+	if err != nil || !reflect.DeepEqual(answers, []Answer{{Choices: []int{1}}}) {
+		t.Errorf("a cleaned option can't be picked: %v %v", answers, err)
+	}
+	if qs[0].Options[0].Label != text {
+		t.Error("the question itself was changed")
+	}
+	asks := []*glassesAsk{ask}
+	for _, labels := range [][]string{{"Yes", "No"}, {text, "B"}} {
+		p := Prompt{Title: text, Question: text, Body: text}
+		for i, l := range labels {
+			p.Options = append(p.Options, PromptOption{N: i + 1, Label: l})
+		}
+		asks = append(asks, glassesMenu(p))
+		p.Tool = &ChatEvent{ID: "t3", Name: "Bash", Summary: text, Code: text}
+		asks = append(asks, glassesMenu(p))
+	}
+	for _, a := range asks {
+		f.waiting = a
+		f.say(a.context)
+		f.publish(a.msg)
+		f.settle("allowed", said)
+	}
+	f.end()
+	var all strings.Builder
+	for _, m := range f.log {
+		all.Write(m.frame())
+	}
+	for _, leak := range []string{secret, "/home/ann", "what it said", "deep"} {
+		if strings.Contains(all.String(), leak) {
+			t.Errorf("%q got out: %s", leak, all.String())
+		}
+	}
+	if n := strings.Count(all.String(), "see ~/x with [hidden]"); n < 20 {
+		t.Errorf("only %d texts are left", n)
+	}
+}
+
+func TestPrivate(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const a, b, chat, next = "claude-x-1", "claude-x-2", "11111111-2222-3333-4444-555555555555", "21111111-2222-3333-4444-555555555555"
+	check := func(what, name string, want bool) {
+		t.Helper()
+		if isPrivate(name) != want {
+			t.Errorf("%s: private = %v", what, !want)
+		}
+	}
+	check("at first", a, false)
+	keepPrivate(a, chat)
+	check("nothing to keep", a, false)
+	setPrivate(a, chat, true)
+	check("made private", a, true)
+	check("another session", b, false)
+	keepPrivate(b, chat)
+	check("resumed", b, true)
+	keepPrivate(a, next) // after /clear
+	setPrivate(a, next, false)
+	check("no longer", a, false)
+	keepPrivate(a, next)
+	check("and it stays so", a, false)
+
+	// the marks of sessions go with them, the chats' stay
+	old := time.Now().Add(-time.Minute)
+	os.Chtimes(filepath.Join(privateDir(), b), old, old)
+	reapStates(nil, nil)
+	check("ended", b, false)
+	keepPrivate("claude-x-3", chat)
+	check("resumed later", "claude-x-3", true)
+
+	for _, c := range [][4]string{
+		{a + " finished", "All done in secret.go", "A private session finished", "Open Tether to read it."},
+		{a + " needs you", "Run secret?", "A private session needs you", "Open Tether to read it."},
+		{"tether is back online", "Reconnected after 5m.", "tether is back online", "Reconnected after 5m."},
+	} {
+		if title, body := privateAlert(a, c[0], c[1]); title != c[2] || body != c[3] {
+			t.Errorf("%s = %s: %s", c[0], title, body)
+		}
+	}
+
+	f := newGlassesFeed(a, "private-1")
+	for _, e := range []ChatEvent{{K: "user", Text: "secret"}, {K: "thinking"}, {K: "tool", ID: "t1", Name: "Secret", Summary: "secret"}, {K: "result", ID: "t1", Text: "secret"}, {K: "text", Text: "secret"}} {
+		f.tell(e)
+	}
+	f.end()
+	out := ""
+	for _, m := range f.log {
+		out += string(m.frame())
+	}
+	if strings.Contains(strings.ToLower(out), "secret") || strings.Contains(out, a) || !strings.Contains(out, `"text":"Claude has finished. Read and answer it in Tether"`) {
+		t.Errorf("a private turn = %s", out)
 	}
 }
 
 func TestGlassesFeed(t *testing.T) {
-	f := newGlassesFeed("claude-x-1")
+	f := newGlassesFeed("claude-x-1", "claude-x-1")
 	first := f.seq
 	kinds := func(ms []glassesMsg) string {
 		var out []string
@@ -249,7 +375,10 @@ func TestGlassesServer(t *testing.T) {
 	config := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", config)
 	defer tmux("kill-server")
-	name, err := newSession(t.TempDir(), []string{"sleep", "60"})
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	shed := filepath.Join(root, "shed")
+	os.Mkdir(shed, 0o700)
+	name, err := newSession(shed, []string{"sleep", "60"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +405,7 @@ func TestGlassesServer(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	started := ""
-	s := &server{claude: []string{"claude"}, newRoot: t.TempDir(), root: ctx, startFn: func(dir string, argv []string) (string, error) {
+	s := &server{claude: []string{"claude"}, newRoot: root, root: ctx, startFn: func(dir string, argv []string) (string, error) {
 		started = strings.Join(append([]string{dir}, argv...), " ")
 		return name, nil
 	}}
@@ -328,6 +457,8 @@ func TestGlassesServer(t *testing.T) {
 		{"GET", "/api/sessions?limit=1&limit=2", "secret", "", 400, "Duplicate limit"},
 		{"GET", "/api/sessions?provider=codex", "secret", "", 400, "Supported providers"},
 		{"GET", "/api/sessions?cwd=/elsewhere", "secret", "", 200, `{"sessions":[]}`},
+		{"GET", "/api/sessions", "secret", "", 200, `"cwd":"/shed"`},
+		{"GET", "/api/sessions?cwd=/shed", "secret", "", 200, `"title":"shed: `},
 		{"GET", "/api/sessions/" + name + "/history", "secret", "", 200, `{"history":[{"role":"user","text":"before"},{"role":"assistant","text":"earlier reply"}]}`},
 		{"GET", "/api/sessions/" + name + "/history?limit=1", "secret", "", 200, `{"history":[{"role":"assistant","text":"earlier reply"}]}`},
 		{"GET", "/api/sessions/claude-no-1/history", "secret", "", 200, `"error":"Session not found"`},
@@ -342,7 +473,10 @@ func TestGlassesServer(t *testing.T) {
 		{"POST", "/api/prompt", "secret", `{"text":`, 400, "Invalid JSON"},
 		{"POST", "/api/prompt", "secret", ``, 415, "application/json"},
 		{"POST", "/api/prompt", "secret", `{"text":"` + strings.Repeat("x", glassesBody) + `"}`, 413, "1 MiB"},
-		{"POST", "/api/prompt", "secret", `{"text":"x","cwd":"/etc"}`, 400, "inside"},
+		{"POST", "/api/prompt", "secret", `{"text":"x","cwd":"/usr/bin"}`, 400, "inside"},
+		{"POST", "/api/prompt", "secret", `{"text":"x","cwd":"/gone"}`, 400, "no such directory"},
+		{"POST", "/api/prompt", "secret", `{"text":" !ls"}`, 400, "can't be run"},
+		{"GET", "/api/providers", "secret", "", 200, `"hostName":"Tether"`},
 	} {
 		code, body, h := call(c.method, c.path, c.token, c.body)
 		if code != c.code || !strings.Contains(body, c.want) || h.Get("Cache-Control") != "no-store" {
@@ -382,9 +516,54 @@ func TestGlassesServer(t *testing.T) {
 	}
 
 	// a new session gets the message as an argument, whatever it starts with
-	if code, body, _ := call("POST", "/api/prompt", "secret", `{"text":"--help me"}`); code != 202 || !strings.Contains(body, `"sessionId":"`+name+`"`) || started != s.newRoot+" claude -- --help me" {
+	if code, body, _ := call("POST", "/api/prompt", "secret", `{"text":"--help me"}`); code != 202 || !strings.Contains(body, `"sessionId":"`+name+`"`) || started != shed+" claude -- --help me" {
 		t.Errorf("new session = %d %s, started %q", code, body, started)
 	}
+
+	// the folder the app was given goes back to where it came from
+	started = ""
+	if code, body, _ := call("POST", "/api/prompt", "secret", `{"text":"hi","cwd":"/shed"}`); code != 202 || started != shed+" claude -- hi" {
+		t.Errorf("new session in a folder = %d %s, started %q", code, body, started)
+	}
+
+	// made private, the session gets another ID, ends its stream and says nothing of itself
+	setPrivate(name, "", true)
+	s.forgetLive()
+	if got := until(`"type":"error"`); !strings.Contains(got, "made private") {
+		t.Errorf("made private = %s", got)
+	}
+	for lines.Scan() {
+	}
+	_, body, _ := call("GET", "/api/sessions", "secret", "")
+	var list struct{ Sessions []map[string]string }
+	json.Unmarshal([]byte(body), &list)
+	if len(list.Sessions) != 1 || strings.Contains(body, "shed") || strings.Contains(body, "before") || list.Sessions[0]["title"] != "Private session" {
+		t.Fatalf("a private session is listed as %s", body)
+	}
+	hidden := list.Sessions[0]["id"]
+	if code, _, _ := call("GET", "/api/status?"+id, "secret", ""); code != 404 {
+		t.Errorf("a private session still has its name: %d", code)
+	}
+	if code, body, _ := call("GET", "/api/status?sessionId="+hidden, "secret", ""); code != 200 || !strings.Contains(body, hidden) || strings.Contains(body, name) {
+		t.Errorf("status = %d %s", code, body)
+	}
+	if _, body, _ := call("GET", "/api/sessions/"+hidden+"/history", "secret", ""); strings.Contains(body, "reply") || !strings.Contains(body, "Read and answer it in Tether") {
+		t.Errorf("history = %s", body)
+	}
+	if code, body, _ := call("POST", "/api/prompt", "secret", `{"sessionId":"`+hidden+`","text":"hi"}`); code != 409 {
+		t.Errorf("a message to a private session = %d %s", code, body)
+	}
+	if code, _, _ := call("POST", "/api/prompt", "secret", `{"text":"hi"}`); code != 202 || started != root+" claude -- hi" {
+		t.Errorf("a new session starts in a private one's folder: %q", started)
+	}
+	setPrivate(name, "", false)
+	s.forgetLive()
+	if resp, err = http.Get("http://" + addr + "/api/events?token=secret&" + id); err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	lines = bufio.NewScanner(resp.Body)
+	until(":ok")
 
 	// another token ends the stream, and off closes the port
 	writeAtomic(glassesConfigPath(), []byte("GLASSES_TOKEN=another\nGLASSES_LISTEN="+addr+"\n"))

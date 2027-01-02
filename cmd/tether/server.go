@@ -181,6 +181,7 @@ func serve(listen string, skipPermissions, insecure bool, newRoot string) error 
 	mux.HandleFunc("POST /api/unsent/dismiss", s.handleUnsentDismiss)
 	mux.HandleFunc("POST /api/online", s.handleOnline)
 	mux.HandleFunc("POST /api/rename", s.handleRename)
+	mux.HandleFunc("POST /api/private", s.handlePrivate)
 	mux.HandleFunc("POST /api/answer", once(s.handleAnswer))
 	mux.HandleFunc("POST /api/key", s.handleKey)
 	mux.HandleFunc("POST /api/prompt", once(s.handlePrompt))
@@ -406,6 +407,7 @@ type liveSession struct {
 	Icon       string    `json:"icon,omitempty"` // version of the repo's icon, for /api/icon
 	Project    string    `json:"project"`        // the repo's folder name, or the folder's outside a repo
 	Repo       bool      `json:"repo"`           // Cwd is inside a git repo
+	Private    bool      `json:"private"`        // kept off the glasses
 }
 
 func (s *server) live() ([]liveSession, map[string]bool, error) {
@@ -451,6 +453,7 @@ func scanLive(keep func(string) bool) ([]liveSession, map[string]bool, error) {
 		ls := liveSession{Name: l.Name, State: sessionState(l, st), Cwd: l.Cwd, SessionID: st.SessionID, Created: l.Created, Attached: l.Attached}
 		_, ls.Icon, _ = repoIcon(l.Cwd)
 		ls.Project = projectName(l.Cwd)
+		ls.Private = isPrivate(l.Name)
 		_, _, ls.Repo = gitRoot(l.Cwd)
 		if t, ok := transcripts.byPath(st.Transcript); ok {
 			ls.Title, ls.Prompt, ls.Updated = t.Title, t.Prompt, t.Modified
@@ -495,7 +498,7 @@ func (s *server) handleSessions(w http.ResponseWriter, r *http.Request) {
 			recent = append(recent, t)
 		}
 	}
-	writeJSON(w, map[string]any{"live": live, "recent": recent, "limits": planLimits(), "version": version, "build": buildID(), "updates": availableUpdates(), "loginExpires": loginExpiring(loginWarning), "unsent": listUnsent()})
+	writeJSON(w, map[string]any{"live": live, "recent": recent, "limits": planLimits(), "version": version, "build": buildID(), "updates": availableUpdates(), "loginExpires": loginExpiring(loginWarning), "unsent": listUnsent(), "glasses": readEnv(glassesConfigPath())["GLASSES_TOKEN"] != ""})
 }
 
 // handleDocs returns the contents list and text of the website's documentation page, for the page's own.
@@ -685,7 +688,9 @@ func (s *server) handleResume(w http.ResponseWriter, r *http.Request) {
 	if c, ok := loadChoice(t.ID); ok {
 		argv = append(argv, choiceFlags(c)...)
 	}
-	s.start(w, dir, argv)
+	if name, ok := s.start(w, dir, argv); ok {
+		keepPrivate(name, t.ID) // the hook does it too, a moment later
+	}
 }
 
 // start launches a session and answers with its name; ok says whether it started.

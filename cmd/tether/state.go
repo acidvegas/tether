@@ -231,6 +231,7 @@ func cmdHook() {
 	if in.Event == "SessionStart" {
 		fmt.Println(picturesHint)
 	}
+	keepPrivate(name, in.SessionID)
 	last := readStates()[name]
 	prev := last.State
 	st := hookToState(in.Event, in.Tool, in.NotificationType)
@@ -588,7 +589,7 @@ func reapStates(live []Session, keep func(name string) bool) {
 		}
 	}
 	// files uploaded from the page, the web-use and seen marks, queued renames and context use go away with their session
-	for _, dir := range []string{uploadsDir(), webUseDir(), seenDir(), renameDir(), contextDir(), modelDir(), argvDir(), heldDir()} {
+	for _, dir := range []string{uploadsDir(), webUseDir(), seenDir(), renameDir(), contextDir(), modelDir(), argvDir(), heldDir(), privateDir()} {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
 			if alive[e.Name()+".json"] || alive[e.Name()] || kept(e.Name()) { // context files are named like the session's

@@ -6,9 +6,9 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -40,15 +40,21 @@ import (
 // makes the token the app pairs with. The app connects to a plain HTTP address, so tether only listens
 // where that's safe: on this machine's Tailscale address, which encrypts what goes over it, or on
 // loopback with something else in front.
+//
+// Even's app reads everything that is sent, so it gets no more than the glasses need: no output of
+// commands, no full paths, nothing about the computer, passwords and keys hidden (see redact.go), and
+// next to nothing of a private session (see private.go). Only the phone that is paired gets in (see
+// glassesdoor.go), and it can allow things once, not for good.
 
 const (
 	glassesPort   = "3457" // even-terminal has 3456, and both can run
 	glassesAgent  = "claude"
 	glassesBody   = 1 << 20 // most a request may send
 	glassesFollow = 3 * time.Second
+	glassesName   = "Tether" // what the app calls this computer, unless it's given another name
 )
 
-// glassesConfigPath holds GLASSES_TOKEN, and GLASSES_LISTEN and GLASSES_URL when they were set.
+// glassesConfigPath holds GLASSES_TOKEN, and GLASSES_LISTEN, GLASSES_URL and GLASSES_NAME when they were set.
 func glassesConfigPath() string { return filepath.Join(filepath.Dir(pushConfigPath()), "glasses.env") }
 
 // tailscaleIP is this machine's Tailscale IPv4 address. Other networks use the same range, so it has to be on
@@ -168,6 +174,7 @@ func cmdGlasses(args []string) error {
 	off := fs.Bool("off", false, "turn it off and unpair every pair of glasses")
 	listen := fs.String("listen", "", "listen here, not on the Tailscale address: 127.0.0.1:"+glassesPort+" with a proxy in front, or \"tailscale\" to go back")
 	base := fs.String("url", "", "the address the phone connects to, if it isn't the one tether listens on")
+	name := fs.String("name", "", "what the app calls this computer, when you pair more than one (default "+glassesName+")")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -175,10 +182,13 @@ func cmdGlasses(args []string) error {
 		return err
 	}
 	if fs.NArg() > 0 {
-		return errors.New("usage: tether glasses [--new | --off] [-listen addr] [-url address]")
+		return errors.New("usage: tether glasses [--new | --off] [-listen addr] [-url address] [-name name]")
 	}
 	if *off {
 		if err := os.Remove(glassesConfigPath()); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if err := forgetPhone(); err != nil {
 			return err
 		}
 		fmt.Println("Off: glasses can't connect any more. Run tether glasses to pair them again")
@@ -202,7 +212,13 @@ func cmdGlasses(args []string) error {
 		}
 		cfg["GLASSES_URL"] = u.Scheme + "://" + u.Host
 	}
+	if n := strings.Join(strings.Fields(*name), " "); n != "" {
+		cfg["GLASSES_NAME"] = n
+	}
 	if cfg["GLASSES_TOKEN"] == "" || *fresh {
+		if err := forgetPhone(); err != nil {
+			return err
+		}
 		k := make([]byte, 16)
 		rand.Read(k)
 		cfg["GLASSES_TOKEN"] = hex.EncodeToString(k)
@@ -219,7 +235,7 @@ func cmdGlasses(args []string) error {
 		at = "http://" + addr
 	}
 	text := "# written by tether glasses\n"
-	for _, k := range []string{"GLASSES_TOKEN", "GLASSES_LISTEN", "GLASSES_URL"} {
+	for _, k := range []string{"GLASSES_TOKEN", "GLASSES_LISTEN", "GLASSES_URL", "GLASSES_NAME"} {
 		if cfg[k] != "" {
 			text += k + "=" + cfg[k] + "\n"
 		}
@@ -228,8 +244,13 @@ func cmdGlasses(args []string) error {
 		return err
 	}
 
-	host, _ := os.Hostname()
-	link := pairingURL(at, cfg["GLASSES_TOKEN"], host)
+	link := pairingURL(at, cfg["GLASSES_TOKEN"], cmp.Or(cfg["GLASSES_NAME"], glassesName))
+	switch phone := pairedPhone(cfg["GLASSES_TOKEN"]); {
+	case phone == brokenPhone:
+		return fmt.Errorf("%s can't be read: run tether glasses --new, and scan the new code", glassesPhonePath())
+	case phone != "":
+		fmt.Printf("A phone is paired already: %s. This code works on that one only. For another phone, run tether glasses --new\n\n", phone)
+	}
 	fmt.Println("Pair your Even Realities G2 glasses with this computer:")
 	fmt.Println()
 	fmt.Println("  1. Turn on Tailscale on your phone, signed in to the same account as this computer.")
@@ -244,7 +265,13 @@ func cmdGlasses(args []string) error {
 	fmt.Println("  Or type it in:  address", at)
 	fmt.Println("                  token  ", cfg["GLASSES_TOKEN"])
 	fmt.Println()
-	fmt.Println("Whoever has this code can type into Claude, so don't share it. tether glasses --off turns it off.")
+	if netip.MustParseAddrPort(addr).Addr().IsLoopback() {
+		fmt.Println("Every device comes through this computer here, so tether can't tell them apart: whoever is on your")
+		fmt.Println("Tailscale network and has this code can type into Claude. Don't share it. tether glasses --off turns it off.")
+	} else {
+		fmt.Println("The first phone to connect with this code is the only one that can. Until then, don't share it: it can")
+		fmt.Println("type into Claude. tether glasses --off turns it off.")
+	}
 	fmt.Println()
 	if !glassesAnswer(addr, 10*time.Second) {
 		return fmt.Errorf("nothing answers on %s yet: start the web UI, or restart it if it was running before this version was installed, and look in its log", addr)
@@ -280,14 +307,14 @@ func (s *server) runGlasses(ctx context.Context) {
 	tick := time.NewTicker(glassesFollow)
 	defer tick.Stop()
 	for {
-		want, token, addr := "", "", ""
+		want, token, addr, name := "", "", "", ""
 		if cfg := readEnv(glassesConfigPath()); cfg["GLASSES_TOKEN"] != "" {
 			var err error
 			if addr, err = glassesListen(cfg); err != nil {
 				say("glasses: " + err.Error())
 			} else {
-				token = cfg["GLASSES_TOKEN"]
-				want = addr + " " + token
+				token, name = cfg["GLASSES_TOKEN"], cmp.Or(cfg["GLASSES_NAME"], glassesName)
+				want = addr + " " + token + " " + name
 			}
 		}
 		if want != running {
@@ -300,7 +327,7 @@ func (s *server) runGlasses(ctx context.Context) {
 				if ln, err := net.Listen("tcp", addr); err != nil {
 					say("glasses: " + err.Error())
 				} else {
-					stop, running, said = s.serveGlasses(ctx, ln, token), want, ""
+					stop, running, said = s.serveGlasses(ctx, ln, token, name), want, ""
 					log.Printf("glasses: listening on %s", addr)
 				}
 			}
@@ -317,9 +344,9 @@ func (s *server) runGlasses(ctx context.Context) {
 }
 
 // serveGlasses answers the app on ln until the function it returns is called, which also ends its streams.
-func (s *server) serveGlasses(ctx context.Context, ln net.Listener, token string) (stop func()) {
+func (s *server) serveGlasses(ctx context.Context, ln net.Listener, token, name string) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
-	g := &glasses{s: s, ctx: ctx, token: sha256.Sum256([]byte(token)), feeds: map[string]*glassesFeed{}}
+	g := &glasses{s: s, ctx: ctx, name: name, door: newGlassesDoor(token), salt: []byte(token), feeds: map[string]*glassesFeed{}}
 	srv := &http.Server{Handler: stalled(g), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 	go srv.Serve(ln)
 	return func() {
@@ -329,11 +356,14 @@ func (s *server) serveGlasses(ctx context.Context, ln net.Listener, token string
 }
 
 // glasses is the API the Even Realities app talks to. A session's ID in it is its tether name, which stays
-// the same when /clear or a resume gives the session another transcript.
+// the same when /clear or a resume gives the session another transcript. A private session has one that
+// says nothing.
 type glasses struct {
-	s     *server
-	ctx   context.Context
-	token [32]byte // its hash
+	s    *server
+	ctx  context.Context
+	name string // what it calls this computer
+	door *glassesDoor
+	salt []byte // for the IDs of private sessions
 
 	mu    sync.Mutex
 	feeds map[string]*glassesFeed
@@ -346,19 +376,6 @@ type glassesError struct {
 }
 
 func (e glassesError) Error() string { return e.text }
-
-func (g *glasses) allowed(r *http.Request) bool {
-	token := ""
-	if auth := r.Header.Get("Authorization"); auth != "" { // a wrong one isn't made up for by the address
-		if kind, t, ok := strings.Cut(auth, " "); ok && strings.EqualFold(kind, "bearer") {
-			token = t
-		}
-	} else if t := r.URL.Query()["token"]; len(t) == 1 {
-		token = t[0]
-	}
-	sum := sha256.Sum256([]byte(token))
-	return token != "" && subtle.ConstantTimeCompare(sum[:], g.token[:]) == 1
-}
 
 func (g *glasses) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
@@ -384,9 +401,11 @@ func (g *glasses) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]string{"status": "ok"})
 		return
 	}
-	if !g.allowed(r) {
-		h.Set("WWW-Authenticate", "Bearer")
-		refuse(http.StatusUnauthorized, "auth_failed", "Unauthorized")
+	if err := g.door.enter(r); err != nil {
+		if err.status == http.StatusUnauthorized {
+			h.Set("WWW-Authenticate", "Bearer")
+		}
+		refuse(err.status, "auth_failed", err.text)
 		return
 	}
 
@@ -437,9 +456,12 @@ func (g *glasses) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !errors.As(err, &e) {
 			e.status = http.StatusInternalServerError
 		}
-		httpError(w, err, e.status)
+		httpError(w, errors.New(glassesText(err.Error())), e.status)
 	}
 }
+
+// glassesText is a text the way the glasses get it.
+func glassesText(s string) string { return tildeHome(redact(s)) }
 
 // glassesQuery refuses a value given twice, and another agent than Claude.
 func glassesQuery(r *http.Request) error {
@@ -497,17 +519,16 @@ func readGlassesInput(w http.ResponseWriter, r *http.Request) (in glassesInput, 
 }
 
 func (g *glasses) providers(w http.ResponseWriter, r *http.Request) error {
-	host, _ := os.Hostname()
 	writeJSON(w, map[string]any{
 		"providers":         []any{map[string]string{"id": glassesAgent, "displayName": "Claude"}},
 		"extra":             map[string]string{"expose": "off"},
 		"preferredProvider": glassesAgent,
-		"hostName":          clip(host, 30),
+		"hostName":          clip(g.name, 30),
 	})
 	return nil
 }
 
-// info says which model the newest session runs and Claude Code's version. The account stays out of it.
+// info says which model the newest session runs. The account and Claude Code's version stay out of it.
 func (g *glasses) info(w http.ResponseWriter, r *http.Request) error {
 	model := "Claude"
 	if live, _, err := g.s.live(); err == nil && len(live) > 0 && g.s.sw != nil {
@@ -515,17 +536,35 @@ func (g *glasses) info(w http.ResponseWriter, r *http.Request) error {
 			model = cmp.Or(m.Name, modelName(m.ID))
 		}
 	}
-	ver := "Unknown"
-	if len(g.s.claude) > 0 {
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-		defer cancel()
-		if out, err := exec.CommandContext(ctx, g.s.claude[0], "--version").Output(); err == nil {
-			ver, _, _ = strings.Cut(strings.TrimSpace(string(out)), " ")
-		}
-	}
-	writeJSON(w, map[string]any{"account": map[string]string{}, "model": model, "provider": glassesAgent, "version": ver, "extra": map[string]string{"expose": "off"}})
+	writeJSON(w, map[string]any{"account": map[string]string{}, "model": model, "provider": glassesAgent, "version": "Unknown", "extra": map[string]string{"expose": "off"}})
 	return nil
 }
+
+// id is what the app calls a session.
+func (g *glasses) id(name string) string {
+	if !isPrivate(name) {
+		return name
+	}
+	mac := hmac.New(sha256.New, g.salt)
+	mac.Write([]byte(name))
+	return "private-" + hex.EncodeToString(mac.Sum(nil)[:8])
+}
+
+// glassesProject is the name of a session's project: its repo's folder, or the one it's in.
+func glassesProject(l liveSession) string {
+	dir := l.Cwd
+	if root, _, ok := gitRoot(dir); ok {
+		dir = root
+	}
+	if home, _ := os.UserHomeDir(); dir == home {
+		return "home" // its name is the user's
+	}
+	return filepath.Base(dir)
+}
+
+// glassesFolder is what the app gets as a session's folder: the project's name, written like the full
+// path it expects. It comes back in the app's requests.
+func glassesFolder(l liveSession) string { return "/" + glassesProject(l) }
 
 // sessionTime is when something was last said in a session, or when it started.
 func sessionTime(l liveSession) time.Time {
@@ -557,17 +596,18 @@ func (g *glasses) sessions(w http.ResponseWriter, r *http.Request) error {
 		if int64(len(list)) >= limit {
 			break
 		}
-		if cwd != "" && filepath.Clean(cwd) != l.Cwd {
-			continue
+		id, title, folder := g.id(l.Name), glassesPrivate, "/private"
+		if id == l.Name {
+			title = strings.Join(strings.Fields(glassesText(cmp.Or(l.Title, l.Prompt))), " ")
+			title, folder = glassesProject(l)+": "+clip(cmp.Or(title, "New session"), 100), glassesFolder(l)
 		}
-		title := clip(strings.Join(strings.Fields(cmp.Or(l.Title, l.Prompt)), " "), 100)
-		if title == "" {
-			title = "New session"
+		if cwd != "" && filepath.Clean(cwd) != folder {
+			continue
 		}
 		state := map[string]string{"working": "busy", "waiting": "awaiting"}[l.State]
 		list = append(list, map[string]any{
-			"id": l.Name, "title": l.Project + ": " + title, "timestamp": sessionTime(l).UTC().Format("2006-01-02T15:04:05.000Z"),
-			"cwd": l.Cwd, "provider": glassesAgent, "status": cmp.Or(state, "idle"),
+			"id": id, "title": title, "timestamp": sessionTime(l).UTC().Format("2006-01-02T15:04:05.000Z"),
+			"cwd": folder, "provider": glassesAgent, "status": cmp.Or(state, "idle"),
 		})
 	}
 	writeJSON(w, map[string]any{"sessions": list})
@@ -581,11 +621,14 @@ func (g *glasses) history(w http.ResponseWriter, r *http.Request, id string) err
 		return err
 	}
 	said := []map[string]string{}
-	if _, ok := g.session(id); !ok {
+	l, ok := g.session(id)
+	if !ok {
 		writeJSON(w, map[string]any{"history": said, "error": "Session not found"})
 		return nil
 	}
-	if path, ok := sessionTranscript(id); ok {
+	if id != l.Name {
+		said = append(said, map[string]string{"role": "assistant", "text": glassesPrivate + ". " + glassesElsewhere})
+	} else if path, ok := sessionTranscript(l.Name); ok {
 		events, _, err := readChat(path, -1)
 		if err != nil {
 			writeJSON(w, map[string]any{"history": said, "error": "History unavailable"})
@@ -593,7 +636,7 @@ func (g *glasses) history(w http.ResponseWriter, r *http.Request, id string) err
 		}
 		for _, e := range events {
 			if role := map[string]string{"user": "user", "text": "assistant"}[e.K]; role != "" && strings.TrimSpace(e.Text) != "" {
-				said = append(said, map[string]string{"role": role, "text": e.Text})
+				said = append(said, map[string]string{"role": role, "text": glassesText(e.Text)})
 			}
 		}
 	}
@@ -601,14 +644,14 @@ func (g *glasses) history(w http.ResponseWriter, r *http.Request, id string) err
 	return nil
 }
 
-// session finds a live session. Unlike liveSessionNamed it doesn't count as using it: a stream stays
-// open while nobody looks.
-func (g *glasses) session(name string) (liveSession, bool) {
+// session finds the live session the app calls id. Unlike liveSessionNamed it doesn't count as using it: a
+// stream stays open while nobody looks.
+func (g *glasses) session(id string) (liveSession, bool) {
 	live, _, err := g.s.live()
-	if err != nil || !validName(name) {
+	if err != nil || id == "" {
 		return liveSession{}, false
 	}
-	i := slices.IndexFunc(live, func(l liveSession) bool { return l.Name == name })
+	i := slices.IndexFunc(live, func(l liveSession) bool { return g.id(l.Name) == id })
 	if i < 0 {
 		return liveSession{}, false
 	}
@@ -616,22 +659,23 @@ func (g *glasses) session(name string) (liveSession, bool) {
 }
 
 // feed returns the messages of a live session, and starts to follow it if nobody did yet.
-func (g *glasses) feed(name string) (*glassesFeed, error) {
-	if name == "" {
+func (g *glasses) feed(id string) (*glassesFeed, error) {
+	if id == "" {
 		return nil, glassesError{http.StatusBadRequest, "sessionId must be a nonempty string"}
 	}
 	g.mu.Lock()
-	f := g.feeds[name]
+	f := g.feeds[id]
 	if f != nil && f.use() {
 		g.mu.Unlock()
 		return f, nil
 	}
-	if _, ok := g.session(name); !ok {
+	l, ok := g.session(id)
+	if !ok {
 		g.mu.Unlock()
 		return nil, glassesError{http.StatusNotFound, "Session not found"}
 	}
-	f = newGlassesFeed(name)
-	g.feeds[name] = f
+	f = newGlassesFeed(l.Name, id)
+	g.feeds[id] = f
 	g.mu.Unlock()
 	f.follow(g)
 	<-f.ready // so what it says first is right
@@ -641,8 +685,8 @@ func (g *glasses) feed(name string) (*glassesFeed, error) {
 func (g *glasses) forget(f *glassesFeed) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.feeds[f.name] == f {
-		delete(g.feeds, f.name)
+	if g.feeds[f.id] == f {
+		delete(g.feeds, f.id)
 	}
 }
 
@@ -651,7 +695,7 @@ func (g *glasses) status(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, map[string]string{"state": f.state(), "provider": glassesAgent, "sessionId": f.name})
+	writeJSON(w, map[string]string{"state": f.state(), "provider": glassesAgent, "sessionId": f.id})
 	return nil
 }
 
@@ -664,7 +708,7 @@ func (g *glasses) messages(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, map[string]any{"messages": f.after(after), "state": f.state(), "provider": glassesAgent, "sessionId": f.name})
+	writeJSON(w, map[string]any{"messages": f.after(after), "state": f.state(), "provider": glassesAgent, "sessionId": f.id})
 	return nil
 }
 
@@ -718,6 +762,9 @@ func (g *glasses) prompt(w http.ResponseWriter, r *http.Request) error {
 	if strings.TrimSpace(in.Text) == "" || strings.Contains(in.Text, "\x00") {
 		return glassesError{http.StatusBadRequest, "text must be a nonempty string"}
 	}
+	if strings.HasPrefix(strings.TrimSpace(in.Text), "!") { // Claude Code runs what follows without asking
+		return glassesError{http.StatusBadRequest, "Commands that start with ! can't be run from the glasses"}
+	}
 	name := in.SessionID
 	if name == "" {
 		if name, err = g.startSession(in.Cwd, in.Text); err != nil {
@@ -731,11 +778,14 @@ func (g *glasses) prompt(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		if f.private() {
+			return glassesError{http.StatusConflict, glassesPrivate + ". " + glassesElsewhere}
+		}
 		if f.state() == "awaiting" { // the text would land in the menu
 			return glassesError{http.StatusConflict, "Claude is waiting for an answer first"}
 		}
-		g.s.liveSessionNamed(name) // it's in use, so alerts for it go out
-		if _, status, err := g.s.sendMessage(name, in.Text, false); err != nil {
+		g.s.liveSessionNamed(f.name) // it's in use, so alerts for it go out
+		if _, status, err := g.s.sendMessage(f.name, in.Text, false); err != nil {
 			return glassesError{status, err.Error()}
 		}
 		f.submitted()
@@ -746,22 +796,29 @@ func (g *glasses) prompt(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// startSession starts Claude on a first message. Without a folder it's the one of the newest session, and
-// it has to be one the web UI can start sessions in too.
+// startSession starts Claude on a first message. Without a folder it's the one of the newest session that
+// isn't private, and it has to be one the web UI can start sessions in too.
 func (g *glasses) startSession(cwd, text string) (string, error) {
 	dir := g.s.newRoot
-	if cwd != "" {
-		if dir = cwd; !filepath.IsAbs(dir) {
-			dir = filepath.Join(g.s.newRoot, dir)
-		}
-	} else if live, _, err := g.s.live(); err == nil && len(live) > 0 {
+	live, _, err := g.s.live()
+	if err != nil {
+		return "", err
+	}
+	live = slices.DeleteFunc(slices.Clone(live), func(l liveSession) bool {
+		return isPrivate(l.Name) || cwd != "" && glassesFolder(l) != filepath.Clean(cwd)
+	})
+	if len(live) > 0 {
 		if d := newestSession(live).Cwd; d != "" {
-			if _, err := checkDir(d, g.s.newRoot); err == nil {
+			if _, err := checkDir(d, g.s.newRoot); err == nil || cwd != "" {
 				dir = d
 			}
 		}
+	} else if cwd != "" {
+		if dir = cwd; !filepath.IsAbs(dir) || filepath.Dir(dir) == "/" { // one the app was given, whose session has ended
+			dir = filepath.Join(g.s.newRoot, dir)
+		}
 	}
-	dir, err := checkDir(dir, g.s.newRoot)
+	dir, err = checkDir(dir, g.s.newRoot)
 	if err != nil {
 		return "", glassesError{http.StatusBadRequest, err.Error()}
 	}
@@ -829,7 +886,7 @@ func (g *glasses) permission(w http.ResponseWriter, r *http.Request) error {
 		f.answered(ask, "", nil)
 		return err
 	}
-	f.answered(ask, map[string]string{"allow": "allowed", "allowAlways": "always", "deny": "denied"}[in.Decision], nil)
+	f.answered(ask, map[string]string{"allow": "allowed", "deny": "denied"}[in.Decision], nil)
 	writeJSON(w, map[string]bool{"ok": true})
 	return nil
 }
@@ -893,10 +950,11 @@ func (g *glasses) reply(f *glassesFeed, ask *glassesAsk, answer string) (map[str
 		if len(answers[0].Choices) != 1 {
 			return nil, glassesError{http.StatusBadRequest, "Pick one of the options"}
 		}
-		if answers[0].Choices[0] == ask.typed {
+		n := ask.picks[answers[0].Choices[0]-1]
+		if n == ask.typed {
 			return nil, glassesError{http.StatusBadRequest, "Say what to change"}
 		}
-		return said, g.pick(f, ask, answers[0].Choices[0])
+		return said, g.pick(f, ask, n)
 	}
 	path, _ := sessionTranscript(f.name)
 	if now, ok := pendingAsk(path); !ok || now.ID != ask.event.ID {

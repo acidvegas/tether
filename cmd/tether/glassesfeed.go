@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -22,9 +23,17 @@ const (
 	glassesUnused  = 10 * time.Minute // how long a session is followed with no stream open
 	glassesTick    = 500 * time.Millisecond
 	glassesGrace   = 10 * time.Second // how long a message may take to start a turn
-	glassesOutput  = 2000             // characters of a tool's input and output that are sent
 	glassesContext = 1500             // characters of what a menu is about
 )
+
+// What a private session says.
+const (
+	glassesPrivate   = "Private session"
+	glassesElsewhere = "Read and answer it in Tether"
+)
+
+// glassesCut goes before a command that isn't all there, as what you'd allow could be in the rest.
+const glassesCut = "CUT SHORT. Read all of it in Tether before you allow it.\n\n"
 
 // glassesMsg is one message to the app, with a "type" and, once published, its "id".
 type glassesMsg map[string]any
@@ -32,7 +41,8 @@ type glassesMsg map[string]any
 // glassesFeed follows one live session and tells it as the app's messages: what's new in the transcript,
 // what Claude asks, and when a turn starts and ends.
 type glassesFeed struct {
-	name  string
+	name  string        // tether's name for the session
+	id    string        // the app's, which is another one when the session is private
 	ready chan struct{} // closed once it has caught up with the session
 
 	// what the messages were read from: only step uses these
@@ -76,14 +86,17 @@ type glassesAsk struct {
 	event     *ChatEvent     // the questions' tool call, nil for a menu
 	prompt    Prompt         // the menu
 	keys      map[string]int // the choices offered for a permission, and the options they press
+	picks     []int          // the options offered for another menu
 	typed     int            // the option that takes text of your own, 0 when there is none
 	questions []Question
 }
 
-func newGlassesFeed(name string) *glassesFeed {
+func newGlassesFeed(name, id string) *glassesFeed {
 	// The app drops a message whose ID it has seen, so they have to go up across restarts too
-	return &glassesFeed{name: name, ready: make(chan struct{}), tools: map[string]ChatEvent{}, seq: time.Now().UnixMilli(), subs: map[*glassesSub]bool{}, used: time.Now()}
+	return &glassesFeed{name: name, id: id, ready: make(chan struct{}), tools: map[string]ChatEvent{}, seq: time.Now().UnixMilli(), subs: map[*glassesSub]bool{}, used: time.Now()}
 }
+
+func (f *glassesFeed) private() bool { return f.id != f.name }
 
 // follow keeps the messages up to date until the session ends or nobody has used it for a while.
 func (f *glassesFeed) follow(g *glasses) {
@@ -157,6 +170,13 @@ func (f *glassesFeed) step(g *glasses) bool {
 		f.end()
 		return false
 	}
+	if isPrivate(f.name) != f.private() { // it has another ID now
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.publish(glassesMsg{"type": "error", "message": "This session was made private or not private. Pick it from the list again"})
+		f.end()
+		return false
+	}
 	st := readStates()[f.name]
 	ask := glassesAsking(f.name) // before the transcript, so a tool call comes before the question about it
 	path, _ := sessionTranscript(f.name)
@@ -207,12 +227,17 @@ func (f *glassesFeed) step(g *glasses) bool {
 			f.settle("resolved", nil) // answered somewhere else
 		}
 		if ask != nil && f.waiting == nil {
+			if f.private() {
+				ask = &glassesAsk{id: ask.id, context: "Claude needs you. " + glassesElsewhere}
+			}
 			f.begin()
 			f.waiting = ask
 			if ask.context != "" {
 				f.say(ask.context)
 			}
-			f.publish(ask.msg)
+			if ask.msg != nil {
+				f.publish(ask.msg)
+			}
 		}
 	}
 
@@ -252,14 +277,14 @@ func (f *glassesFeed) end() {
 		if f.stopped {
 			text = "Interrupted by user"
 		}
-		f.publish(glassesMsg{"type": "result", "success": !f.stopped && !f.failed, "text": text, "sessionId": f.name, "provider": glassesAgent, "durationMs": max(0, time.Since(f.started).Milliseconds())})
+		f.publish(glassesMsg{"type": "result", "success": !f.stopped && !f.failed, "text": text, "sessionId": f.id, "provider": glassesAgent, "durationMs": max(0, time.Since(f.started).Milliseconds())})
 	}
 	f.turn = false
 	f.status("idle")
 }
 
 func (f *glassesFeed) status(state string) {
-	f.publish(glassesMsg{"type": "status", "state": state, "sessionId": f.name, "provider": glassesAgent})
+	f.publish(glassesMsg{"type": "status", "state": state, "sessionId": f.id, "provider": glassesAgent})
 }
 
 // say publishes something as Claude's words.
@@ -271,6 +296,22 @@ func (f *glassesFeed) say(text string) {
 
 // tell publishes one event of the transcript.
 func (f *glassesFeed) tell(e ChatEvent) {
+	if f.private() { // only that Claude is at it, and then that it has finished
+		switch e.K {
+		case "user":
+			f.begin()
+			f.asked, f.last, f.failed, f.stopped = true, "", false, false
+		case "text", "flagged":
+			f.begin()
+			f.last, f.failed = "Claude has finished. "+glassesElsewhere, e.Error
+			if e.Error {
+				f.last = "Claude stopped on an error. " + glassesElsewhere
+			}
+		case "interrupt":
+			f.stopped = true
+		}
+		return
+	}
 	switch e.K {
 	case "user":
 		text := e.Text
@@ -301,13 +342,7 @@ func (f *glassesFeed) tell(e ChatEvent) {
 			return
 		}
 		delete(f.tools, e.ID)
-		input := map[string]string{}
-		if t.Name == "Bash" {
-			input["command"] = clip(t.Code, glassesOutput)
-		} else if t.File != "" {
-			input["file_path"] = t.File
-		}
-		f.publish(glassesMsg{"type": "tool_end", "name": t.Name, "toolId": e.ID, "summary": glassesSummary(t), "detail": map[string]any{"input": input, "output": clip(e.Text, glassesOutput)}})
+		f.publish(glassesMsg{"type": "tool_end", "name": t.Name, "toolId": e.ID, "summary": glassesSummary(t)}) // not what came out of it
 	case "interrupt":
 		f.stopped = true
 	}
@@ -317,6 +352,9 @@ func (f *glassesFeed) tell(e ChatEvent) {
 func (f *glassesFeed) settle(decision string, answers map[string]string) {
 	ask := f.waiting
 	f.waiting = nil
+	if ask.msg == nil { // it was only told that there is something
+		return
+	}
 	if ask.msg["type"] == "user_question" {
 		if answers == nil {
 			answers = map[string]string{}
@@ -327,8 +365,14 @@ func (f *glassesFeed) settle(decision string, answers map[string]string) {
 	f.publish(glassesMsg{"type": "permission_result", "requestId": ask.id, "toolName": ask.msg["toolName"], "summary": ask.msg["description"], "decision": decision})
 }
 
-// publish numbers a message, keeps it and sends it to every stream.
+// publish numbers a message, keeps it and sends it to every stream. Every text in it goes through
+// glassesText here, so none can be forgotten.
 func (f *glassesFeed) publish(m glassesMsg) {
+	for k, v := range m {
+		if !slices.Contains(glassesIDs, k) {
+			m[k] = glassesClean(v)
+		}
+	}
 	f.seq++
 	m["id"] = f.seq
 	f.log = append(f.log, m)
@@ -353,6 +397,35 @@ func (f *glassesFeed) publish(m glassesMsg) {
 		}
 		sub.poke()
 	}
+}
+
+// glassesIDs are the parts of a message that have to stay as they are.
+var glassesIDs = []string{"id", "type", "state", "provider", "sessionId", "requestId", "toolUseId", "toolId"}
+
+func glassesClean(v any) any {
+	switch v := v.(type) {
+	case string:
+		return glassesText(v)
+	case []any:
+		out := make([]any, len(v))
+		for i, e := range v {
+			out[i] = glassesClean(e)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, e := range v {
+			out[k] = glassesClean(e)
+		}
+		return out
+	case map[string]string:
+		out := make(map[string]string, len(v))
+		for k, e := range v {
+			out[glassesText(k)] = glassesText(e)
+		}
+		return out
+	}
+	return v
 }
 
 // frame is a message as an event of the stream, where the ID has a line of its own.
@@ -499,6 +572,14 @@ func glassesAsking(name string) *glassesAsk {
 
 // glassesQuestions is Claude's questions as the app shows them.
 func glassesQuestions(ask ChatEvent) *glassesAsk {
+	ask.Questions = slices.Clone(ask.Questions)
+	for i, q := range ask.Questions { // cleaned here too, as the answer names an option by what the app shows
+		q.Question, q.Header, q.Options = glassesText(q.Question), glassesText(q.Header), slices.Clone(q.Options)
+		for j, o := range q.Options {
+			q.Options[j].Label = glassesText(o.Label)
+		}
+		ask.Questions[i] = q
+	}
 	return &glassesAsk{id: ask.ID, event: &ask, questions: ask.Questions, msg: questionMsg(ask.ID, ask.ID, ask.Questions, true)}
 }
 
@@ -515,7 +596,8 @@ func questionMsg(id, tool string, qs []Question, freeText bool) glassesMsg {
 }
 
 // glassesMenu is a menu on screen as the app shows it: a permission when it's a plain yes, a yes for good
-// and a no, and otherwise, like for a plan, a question with all of its options.
+// and a no, and otherwise, like for a plan, a question with its options. What answers later questions too
+// isn't offered: that is for tether, where you see all of it.
 func glassesMenu(p Prompt) *glassesAsk {
 	labels := p.Question
 	for _, o := range p.Options {
@@ -527,6 +609,7 @@ func glassesMenu(p Prompt) *glassesAsk {
 	}
 	ask := &glassesAsk{id: "menu-" + labelHash(labels) + "-" + p.key(), prompt: p}
 	if ask.keys = permissionKeys(p.Options); ask.keys != nil {
+		delete(ask.keys, "allowAlways")
 		name, about, detail := cmp.Or(p.Title, "Claude"), p.Question, menuBody(p.Body)
 		if p.Tool != nil {
 			name, about = p.Tool.Name, glassesSummary(*p.Tool)
@@ -535,12 +618,12 @@ func glassesMenu(p Prompt) *glassesAsk {
 			}
 		}
 		options := []any{}
-		for _, key := range []string{"allow", "allowAlways", "deny"} {
+		for _, key := range []string{"allow", "deny"} {
 			if n := ask.keys[key]; n > 0 {
 				options = append(options, map[string]string{"key": key, "text": p.Options[n-1].Label})
 			}
 		}
-		ask.msg = glassesMsg{"type": "permission_request", "requestId": ask.id, "toolUseId": tool, "toolName": name, "description": about, "detail": clip(detail, glassesContext), "options": options}
+		ask.msg = glassesMsg{"type": "permission_request", "requestId": ask.id, "toolUseId": tool, "toolName": name, "description": about, "detail": glassesDetail(detail), "options": options}
 		return ask
 	}
 	q := Question{Question: p.Question, Header: clip(p.Title, 40)}
@@ -549,17 +632,37 @@ func glassesMenu(p Prompt) *glassesAsk {
 		q.Header, ask.context = "Plan", cmp.Or(planText(p.Tool.Code), ask.context)
 	}
 	for i, o := range p.Options {
+		if lasting(o.Label) {
+			continue
+		}
 		if strings.HasPrefix(o.Label, "Tell Claude what to change") {
 			ask.typed = i + 1
 		}
+		ask.picks = append(ask.picks, i+1)
 		q.Options = append(q.Options, struct {
 			Label       string `json:"label"`
 			Description string `json:"description"`
-		}{Label: o.Label})
+		}{Label: glassesText(o.Label)})
 	}
-	ask.questions, ask.context = []Question{q}, clip(ask.context, glassesContext)
+	q.Question = glassesText(q.Question)
+	ask.questions, ask.context = []Question{q}, clip(glassesText(ask.context), glassesContext)
+	if len(ask.picks) < len(p.Options) {
+		ask.context = strings.TrimSpace(ask.context + "\n\n(Tether has more choices.)")
+	}
 	ask.msg = questionMsg(ask.id, tool, ask.questions, ask.typed > 0)
 	return ask
+}
+
+// glassesGap is enough empty room to push the rest of a command out of sight.
+var glassesGap = regexp.MustCompile(`\s{12,}`)
+
+// glassesDetail is what you're asked to allow, and says so first when it isn't all of it.
+func glassesDetail(text string) string {
+	cut := clip(glassesGap.ReplaceAllString(glassesText(text), " ⋯ "), glassesContext)
+	if strings.HasSuffix(cut, "…") { // here, or by what it was read from
+		return glassesCut + cut
+	}
+	return cut
 }
 
 // planText is the plan in an ExitPlanMode call, also when the call was too long to keep whole.
@@ -589,6 +692,12 @@ func menuBody(body string) string {
 	return strings.Join(lines, "\n")
 }
 
+// lasting says whether a menu's option allows more than what is asked now.
+func lasting(label string) bool {
+	l := strings.ReplaceAll(strings.ToLower(label), "’", "'")
+	return !strings.HasPrefix(l, "no") && slices.ContainsFunc([]string{"don't ask again", "this session", "always", "all future", "auto-accept", "accept edits", "auto mode", "bypass", "skip permissions"}, func(s string) bool { return strings.Contains(l, s) })
+}
+
 // permissionKeys sorts a menu's options into allow, allowAlways and deny. It returns nil for a menu
 // that is anything else, so that no option is left out or taken for another.
 func permissionKeys(options []PromptOption) map[string]int {
@@ -597,7 +706,7 @@ func permissionKeys(options []PromptOption) map[string]int {
 		l := strings.ReplaceAll(strings.ToLower(o.Label), "’", "'")
 		key := ""
 		switch {
-		case strings.HasPrefix(l, "yes, ") && (strings.Contains(l, "don't ask again") || strings.Contains(l, "this session") || strings.Contains(l, "always allow")):
+		case strings.HasPrefix(l, "yes, ") && lasting(l):
 			key = "allowAlways"
 		case l == "yes":
 			key = "allow"
