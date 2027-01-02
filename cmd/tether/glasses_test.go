@@ -476,6 +476,8 @@ func TestGlassesServer(t *testing.T) {
 		{"POST", "/api/prompt", "secret", `{"text":"x","cwd":"/usr/bin"}`, 400, "inside"},
 		{"POST", "/api/prompt", "secret", `{"text":"x","cwd":"/gone"}`, 400, "no such directory"},
 		{"POST", "/api/prompt", "secret", `{"text":" !ls"}`, 400, "can't be run"},
+		{"POST", "/api/prompt", "secret", `{"text":"\u001b\u0000 !ls"}`, 400, "can't be run"},
+		{"POST", "/api/prompt", "secret", `{"text":"\u0000"}`, 400, "text must be"},
 		{"GET", "/api/providers", "secret", "", 200, `"hostName":"Tether"`},
 	} {
 		code, body, h := call(c.method, c.path, c.token, c.body)

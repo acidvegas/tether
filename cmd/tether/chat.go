@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 const (
@@ -1138,10 +1139,22 @@ func sendFirstKey(name, key string) error {
 	return nil // the caller checks that the menu closed
 }
 
+// typed is text without control characters, which would be keys in a terminal: one can even end the paste
+// it is in, and then the rest counts as typed. Line breaks and tabs stay.
+func typed(text string) string {
+	text = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text)
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, text)
+}
+
 // pasteText puts text into the session, with paste-buffer's options for how.
 func pasteText(name, text, how string) error {
 	buf := "tether-" + name
-	if _, err := tmuxIn(text, "load-buffer", "-b", buf, "-"); err != nil {
+	if _, err := tmuxIn(typed(text), "load-buffer", "-b", buf, "-"); err != nil {
 		return err
 	}
 	_, err := tmux("paste-buffer", how, "-d", "-b", buf, "-t", "="+name+":")

@@ -4,7 +4,9 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -18,7 +20,12 @@ func TestGlassesDoor(t *testing.T) {
 	const phone, other, proxy = "100.101.1.1", "100.101.2.2", "127.0.0.1"
 	try := func(d *glassesDoor, from, code string) int {
 		r, _ := http.NewRequest("GET", "http://x/api/sessions", nil)
-		r.RemoteAddr = from + ":5000"
+		r.RemoteAddr = netip.AddrPortFrom(netip.MustParseAddr(from), 5000).String()
+		at := net.IPv4(100, 101, 102, 103)
+		if from == proxy {
+			at = net.IPv4(127, 0, 0, 1)
+		}
+		r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: at, Port: 3457}))
 		if code != "" {
 			r.Header.Set("Authorization", "Bearer "+code)
 		}
@@ -76,6 +83,19 @@ func TestGlassesDoor(t *testing.T) {
 	if got := pairedPhone("proxied"); got != "" {
 		t.Errorf("the proxy is paired: %q", got)
 	}
+
+	// Linux also answers on the Tailscale address for a device on the home network that sends it there
+	d = newGlassesDoor("new")
+	for _, from := range []string{"192.168.1.20", "10.0.0.5", "fe80::1", "8.8.8.8", "::ffff:192.168.1.20"} {
+		want("not over Tailscale, "+from, try(d, from, "new"), 403)
+	}
+	r, _ := http.NewRequest("GET", "http://x/api/sessions?token=new", nil)
+	r.RemoteAddr = "127.0.0.1:5000"
+	r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.IPv4(100, 101, 102, 103), Port: 3457}))
+	if err := d.enter(r); err == nil || err.status != 403 {
+		t.Errorf("this machine on the Tailscale address: %v", err)
+	}
+	want("the phone after all that", try(d, phone, "new"), 200)
 
 	// nobody gets in on a file that says nothing
 	os.WriteFile(glassesPhonePath(), []byte("garbage"), 0o600)

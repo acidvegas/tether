@@ -392,6 +392,10 @@ func (g *glasses) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusForbidden, "unknown_host", "Unknown host")
 		return
 	}
+	if _, _, err := glassesSender(r); err != nil { // it doesn't get to know what is here either
+		refuse(err.status, "auth_failed", err.text)
+		return
+	}
 	switch r.URL.Path {
 	case "/":
 		h.Set("Content-Type", "text/plain; charset=utf-8")
@@ -759,7 +763,7 @@ func (g *glasses) prompt(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(in.Text) == "" || strings.Contains(in.Text, "\x00") {
+	if in.Text = typed(in.Text); strings.TrimSpace(in.Text) == "" {
 		return glassesError{http.StatusBadRequest, "text must be a nonempty string"}
 	}
 	if strings.HasPrefix(strings.TrimSpace(in.Text), "!") { // Claude Code runs what follows without asking

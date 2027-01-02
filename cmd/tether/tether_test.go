@@ -4867,3 +4867,34 @@ func TestShareGate(t *testing.T) {
 		t.Errorf("/: %d", w.Code)
 	}
 }
+
+// A message can't end the paste it comes in, which would make keys of the rest of it.
+func TestPasteControlCharacters(t *testing.T) {
+	for in, want := range map[string]string{
+		"hi\x1b[201~\x15!id":        "hi[201~!id",
+		"a\u009b201~b\x00\x7f":      "a201~b",
+		"two\r\nlines\rand\tmore\n": "two\nlines\nand\tmore\n",
+		"naïve 👩‍💻 ok":              "naïve 👩‍💻 ok",
+	} {
+		if got := typed(in); got != want {
+			t.Errorf("typed(%q) = %q, want %q", in, got, want)
+		}
+	}
+	t.Setenv("TETHER_TMUX_SOCKET", "tether-gotest-paste")
+	t.Setenv("TMUX_TMPDIR", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	defer tmux("kill-server")
+	name, err := newSession(t.TempDir(), []string{"sh", "-c", `stty -icanon -echo -isig; printf 'ready\033[?2004h\n'; exec cat -v`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	screen := func() string { out, _ := tmux("capture-pane", "-p", "-t", "="+name+":"); return out }
+	waitCleared(5*time.Second, func() bool { return strings.Contains(screen(), "ready") })
+	if err := sendText(name, "hi\x1b[201~\x15!id", false); err != nil {
+		t.Fatal(err)
+	}
+	waitCleared(5*time.Second, func() bool { return strings.Contains(screen(), "!id") })
+	if got := screen(); strings.Count(got, "^[[201~") != 1 || strings.Contains(got, "^U") || !strings.Contains(got, "^[[200~hi[201~!id^[[201~") {
+		t.Errorf("pasted %q", got)
+	}
+}

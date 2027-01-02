@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -85,18 +86,32 @@ func glassesToken(r *http.Request) string {
 	return ""
 }
 
+// glassesSender is the address a request came from, and whether it's a device's own. It isn't when tether
+// listens on loopback: then every device comes through a proxy on this machine. Anything else that isn't
+// Tailscale is refused, as Linux also takes what a device on the home network sends to the Tailscale address.
+func glassesSender(r *http.Request) (ip netip.Addr, known bool, err *glassesError) {
+	from, bad := netip.ParseAddrPort(r.RemoteAddr)
+	ip = from.Addr().Unmap().WithZone("")
+	at, _ := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+	switch {
+	case bad == nil && isTailscale(ip):
+		return ip, true, nil
+	case bad == nil && ip.IsLoopback() && at != nil && at.IP.IsLoopback():
+		return ip, false, nil
+	}
+	return ip, false, &glassesError{http.StatusForbidden, "Connect over Tailscale"}
+}
+
 // enter lets a request in, or says why not.
 func (d *glassesDoor) enter(r *http.Request) *glassesError {
+	ip, known, refused := glassesSender(r)
+	if refused != nil {
+		return refused
+	}
 	token := glassesToken(r)
 	if token == "" {
 		return &glassesError{http.StatusUnauthorized, "Unauthorized"}
 	}
-	from, err := netip.ParseAddrPort(r.RemoteAddr)
-	if err != nil {
-		return &glassesError{http.StatusForbidden, "Unknown device"}
-	}
-	ip := from.Addr().Unmap().WithZone("")
-	known := isTailscale(ip) // else it's a proxy on this machine, which every device comes through
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
